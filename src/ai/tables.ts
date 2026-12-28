@@ -18,16 +18,17 @@ export type Span = {
   until: string
   notes: string[]
 }
-/** An engine can say 31 November, and the year 1 or 9999 for a time without a beginning or an end. */
+/** An engine can say 31 November, and the year 1 for a time without a beginning. */
 const realDay = (date: string) =>
   !date.startsWith('20') ? '' : !Number.isNaN(weekday(date)) ? date : /^\d{4}-(?:0[1-9]|1[0-2])-/.test(date) ? monthEnd(date.slice(0, 7)) : ''
 
 /** The days that count. What is still to come counts only when the question is about nothing else. */
 export function spanOf(from: string, to: string, today: string, months = MONTHS): Span {
-  let [first, last] = [realDay(from), realDay(to)]
-  if (first && last && first > last) [first, last] = [last, first]
-  // Nobody reports so far ahead: this is a time without an end, too.
-  if (!last || last > shiftDay(today, 400)) last = first > today ? monthEnd(first.slice(0, 7)) : today
+  if (from && to && from > to) [from, to] = [to, from]
+  // 9999, or a year for which nobody reports yet, is a time without an end. What still comes until the end of the next month is enough.
+  const open = /^\d/.test(to) && to > shiftDay(today, 400), soon = monthEnd(shiftDay(monthEnd(today.slice(0, 7)), 1).slice(0, 7))
+  let first = realDay(from), last = open ? '' : realDay(to)
+  if (!last) last = first > today ? monthEnd(first.slice(0, 7)) : open ? soon : today
   const until = first <= today && last > today ? last : '', end = until ? today : last
   const start = `${recentMonths(end, months)[months - 1]}-01`, notes: string[] = []
   if (!first) notes.push(`Only the last ${months} months.`)

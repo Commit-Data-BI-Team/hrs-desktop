@@ -22,6 +22,8 @@ export function begin(port: number, host: string, { client, email }: Known, hint
     response_type: 'code', redirect_uri: back, scope: 'openid profile email offline_access resource.invoke ' + PLAN, resource: RESOURCE,
     state, nonce, code_challenge_method: 'S256', code_challenge: createHash('sha256').update(proof).digest('base64url')
   })
+  // Windows opens no address of more than 2081 signs. Without the token the person chooses the account on the page.
+  if (String(asked).length > 1950) asked.delete('id_token_hint')
   return { address: (root ? AUTHORIZE.replace('https:/', root) : AUTHORIZE) + '?' + asked, back, state, nonce, proof, client }
 }
 /** What came back, as the whole address or only the part behind its question mark. "form": it does not belong to this attempt. */
@@ -50,6 +52,8 @@ function tokens(status: number, answer: Json, old?: Tokens): Tokens {
   if (status !== 200 || ![access, refresh, id].every(one => typeof one === 'string' && one)) throw new Problem('key')
   return { access, refresh, id, until: Date.now() + (Number(seconds) || 3600) * 1000 }
 }
+/** The clock of a computer can be some minutes behind. */
+const BEHIND = 300
 /** Who signed in. Nothing in the token counts before its signature and everything that ties it to this attempt is right. */
 async function identity(token: string, client: string, nonce: string, root?: string) {
   const { answer } = await auth('/.well-known/jwks.json', root)
@@ -57,7 +61,7 @@ async function identity(token: string, client: string, nonce: string, root?: str
     const [head, body, signature] = token.split('.'), read = (part: string) => JSON.parse(Buffer.from(part, 'base64url').toString()), { alg, kid } = read(head), said = read(body)
     const keys = answer.keys.filter((key: Json) => key.kid === kid && key.kty === 'RSA'), now = Date.now() / 1000, to = [said.aud].flat()
     if (alg === 'RS256' && kid && keys.length === 1 && verify('RSA-SHA256', Buffer.from(`${head}.${body}`), createPublicKey({ key: keys[0], format: 'jwk' }), Buffer.from(signature, 'base64url'))
-      && said.iss === 'https://' + HOST && to.includes(client) && (to.length === 1 || said.azp === client) && said.exp > now - 5 && said.iat < now + 5 && said.nonce === nonce && said.sub && typeof said.sub === 'string')
+      && said.iss === 'https://' + HOST && to.includes(client) && (to.length === 1 || said.azp === client) && said.exp > now - 5 && said.iat < now + BEHIND && said.nonce === nonce && said.sub && typeof said.sub === 'string')
       return { sub: said.sub as string, email: String(said.email ?? '') }
   } catch { /* the same as a wrong one */ }
   throw new Problem('key')

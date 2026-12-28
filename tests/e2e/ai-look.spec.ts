@@ -201,8 +201,10 @@ test('times are repaired, and what is still to come does not count', () => {
   expect(span('', '', 3)).toEqual({ from: '2026-10-01', to: TODAY, until: '', notes: 1 })
   expect(span('nonsense', '2026-13-45')).toEqual({ from: '2026-01-01', to: TODAY, until: '', notes: 1 })
   // A time without a beginning or an end, as an engine can write it.
-  for (const end of ['2030-12-31', '2099-12-31', '9999-12-31']) expect(span('2026-12-01', end), end).toEqual({ from: '2026-12-01', to: TODAY, until: '', notes: 0 })
-  for (const always of ['0001-01-01', '1970-01-01', '9999-12-01']) expect(span(always, '9999-12-31'), always).toEqual({ from: '2026-01-01', to: TODAY, until: '', notes: 1 })
+  for (const end of ['2030-12-31', '2099-12-31', '9999-12-31']) expect(span('2026-12-01', end), end).toEqual({ from: '2026-12-01', to: TODAY, until: '2027-01-31', notes: 0 })
+  expect(span('2028-03-01', '9999-12-31')).toEqual({ from: '2028-03-01', to: '2028-03-31', until: '', notes: 0 })
+  expect(span('9999-12-31', '2026-12-01')).toEqual({ from: '2026-12-01', to: TODAY, until: '2027-01-31', notes: 0 })
+  for (const always of ['0001-01-01', '1970-01-01', '9999-12-01']) expect(span(always, '9999-12-31'), always).toEqual({ from: '2026-01-01', to: TODAY, until: '2027-01-31', notes: 1 })
   // The year that ends next month is still this year.
   expect(span('2026-02-01', '2027-01-31')).toEqual({ from: '2026-02-01', to: TODAY, until: '2027-01-31', notes: 0 })
 })
@@ -391,6 +393,8 @@ test('meetings by customer, by person and by week, each once in the sum', async 
   expect((await look({ about: 'meetings', by: 'week' })).rows.map(row => row.slice(0, 2))).toEqual([['1–5 Dec', '1'], ['6–12 Dec', '1'], ['13–19 Dec', '3'], ['20–23 Dec', '1']])
   // A title that names the customer is enough, and so is somebody who took part.
   expect(column(await look({ about: 'meetings', customers: ['Globex'], list: true, to: '2026-12-31' }), 'Meeting')).toEqual(['Globex kickoff', 'Globex demo'])
+  // From today on, as an engine can write it.
+  expect(column(await look({ about: 'meetings', list: true, from: TODAY, to: '9999-12-31' }), 'Meeting')).toEqual(['Orchid planning', 'Globex demo'])
   expect(column(await look({ about: 'meetings', people: ['נועה'], list: true }), 'Meeting')).toEqual(['Design review'])
   expect(column(await look({ about: 'meetings', words: 'review', list: true }), 'Meeting')).toEqual(['Design review'])
   expect(await look({ about: 'meetings', customers: ['Initech'] })).toMatchObject({ rows: [], notes: ['"Initech" fits no meeting.'] })

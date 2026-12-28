@@ -161,7 +161,8 @@ function fault(status: number, answer: Json): [AiProblem | 'model', boolean] {
   if (/spend_limit|usage_limit|budget|key_limit|quota_exceeded|\b(?:2300|2309|231[0-3])\b/.test(codes) || /API usage limits/.test(said)) return ['limit', false]
   if (status === 402 || /credit_balance_exhausted|insufficient_quota|failed_precondition/.test(codes) || (status === 400 || status === 403) && /credit/i.test(said)) return ['credit', false]
   if (status === 401 || status === 403 || status === 400 && /api key/i.test(said)) return ['key', false]
-  if (status === 404 || /model_not_found|invalid_model/.test(codes)) return ['model', false]
+  // Claude has models for organisations only that let it keep the data for a while.
+  if (status === 404 || /model_not_found|invalid_model/.test(codes) || /data retention/i.test(said)) return ['model', false]
   if (status === 413) return ['limit', false]
   if (status === 429) return [/\b(?:3505|3801)\b/.test(codes) ? 'busy' : 'limit', true]
   if (/does not match the expected schema/.test(said)) return ['form', false]

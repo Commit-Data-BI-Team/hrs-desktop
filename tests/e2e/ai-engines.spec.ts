@@ -22,7 +22,7 @@ const to = (engine: Service, more: Partial<Access> = {}): Access => ({ key: KEY,
 const word = async (work: Promise<unknown>) => { try { await work; return 'ok' } catch (error) { return error instanceof Problem ? error.word : String(error) } }
 /** What a list has to look like, and which way each engine is asked. */
 const EXPECTED: Record<Exclude<Service, 'chatgpt'>, { names: string[]; says: Array<[string, AiProblem | 'model', number]> }> = {
-  claude: { names: ['Opus 5.6', 'Sonnet 5.6', 'Haiku 5.5'], says: [['credit', 'credit', 1], ['limit', 'limit', 2], ['spent', 'limit', 1], ['busy', 'busy', 2], ['gone', 'model', 1], ['refused', 'refused', 1], ['cut', 'form', 2]] },
+  claude: { names: ['Opus 5.6', 'Sonnet 5.6', 'Haiku 5.5'], says: [['credit', 'credit', 1], ['limit', 'limit', 2], ['spent', 'limit', 1], ['busy', 'busy', 2], ['gone', 'model', 1], ['retention', 'model', 1], ['refused', 'refused', 1], ['cut', 'form', 2]] },
   openai: { names: ['GPT-6.3 Astra', 'GPT-6.2 Sol', 'GPT-6.1 Terra', 'GPT-6 Luna'], says: [['credit', 'credit', 1], ['limit', 'limit', 2], ['spent', 'limit', 1], ['busy', 'busy', 2], ['gone', 'model', 1], ['refused', 'refused', 1], ['cut', 'form', 2]] },
   gemini: { names: ['Gemini Helium', 'Gemini 4 Carbon', 'Gemini 4 Neon', 'Gemini 3.8 Flash'], says: [['credit', 'credit', 1], ['limit', 'limit', 2], ['spent', 'limit', 1], ['busy', 'busy', 2], ['gone', 'model', 1], ['refused', 'refused', 1], ['cut', 'form', 2]] },
   grok: { names: ['Grok 4.7', 'Grok 4.5'], says: [['credit', 'credit', 1], ['limit', 'limit', 2], ['busy', 'busy', 2], ['gone', 'model', 1], ['refused', 'refused', 1], ['cut', 'form', 2]] },
@@ -144,6 +144,9 @@ test.describe('the own plan of ChatGPT', () => {
     expect(ai.registered).toHaveLength(1)
     const again = new URL(begin(first.known, first.tokens.id).address).searchParams
     expect([again.get('client_id'), again.get('agent_name_hint'), again.get('id_token_hint'), again.get('login_hint')]).toEqual([first.known.client, null, first.tokens.id, 'dana@example.invalid'])
+    // Windows does not open a longer address.
+    const long = begin(first.known, 'x'.repeat(1500)).address
+    expect([long.length < 2081, new URL(long).searchParams.get('id_token_hint'), new URL(long).searchParams.get('login_hint')]).toEqual([true, null, 'dana@example.invalid'])
   })
 
   test('the pasted text may be the whole address, a part of it or have spaces, but it belongs to this attempt', async () => {
@@ -158,6 +161,9 @@ test.describe('the own plan of ChatGPT', () => {
       ai.claims = claims
       expect([claims, await word(signIn())]).toEqual([claims, 'key'])
     }
+    // The clock of this computer is four minutes behind.
+    ai.claims = { iat: Date.now() / 1000 + 240 }
+    expect((await signIn()).known.sub).toBe('user-invented')
     ai.claims = {}
     const attempt = begin(), { code, client } = chatgpt.cameBack(attempt, ai.allow(attempt.address)), real = globalThis.fetch
     // The same token with another signature, and one that says it needs none.
@@ -248,6 +254,18 @@ test.describe('the account', () => {
     ai.meet('gone')
     expect(await it.ask('turn', call)).toMatchObject({ step: { kind: 'answer' } })
     expect(await it.ask('state')).toMatchObject({ modelName: 'Opus 5.6', problem: null })
+  })
+
+  test('an organisation that may not use the newest Claude gets the next one', async () => {
+    const it = app()
+    ai.meet('retention')
+    expect(await it.ask('connect', 'claude', KEY)).toMatchObject({ engine: 'claude', modelName: 'Sonnet 5.6', problem: null })
+    // Also when the organisation decides that later.
+    await it.ask('models')
+    expect(await it.ask('model', 'claude-opus-5-6')).toMatchObject({ modelName: 'Opus 5.6' })
+    ai.meet('retention')
+    expect(await it.ask('turn', call)).toMatchObject({ step: { kind: 'answer' } })
+    expect(await it.ask('state')).toMatchObject({ modelName: 'Sonnet 5.6', problem: null })
   })
 
   test('the state tells what the last request met, and a new request ends the one before', async () => {

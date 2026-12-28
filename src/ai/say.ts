@@ -5,6 +5,7 @@ import type { ListRow } from '../smartRequest'
 import type { AiAnswer, AiCall, AiProblem, Answer, Query, Step, Table, Turn } from './contract'
 import { lengthOf, writeFacts, type Facts, type Numbers } from './facts'
 import { lookUp, type LookSource } from './look'
+import { namedIn, withoutDays } from './hours'
 import { wrongNumbers } from './numbers'
 import { editsOf, keepGuesses, rowsOf, wrongRows } from './rows'
 import { NEW_TALK, talk, type Talk } from './talk'
@@ -34,20 +35,25 @@ export function recent(turns: Turn[]) {
   return rest
 }
 
-const kindOf = (turn: Turn | undefined): Step['kind'] | undefined => { try { return turn?.from === 'engine' ? JSON.parse(turn.text).kind : undefined } catch { return undefined } }
-/** It has a length or hours of its own. "Yes, add it" still speaks of the question before it. */
+const stepOf = (turn: Turn | undefined): Partial<Step> => { try { return turn?.from === 'engine' ? JSON.parse(turn.text) ?? {} : {} } catch { return {} } }
+/** It has a length or hours of its own. "Yes, add it" and "log it on 3.12" still speak of the question before them. */
 const OWN_HOURS = /\d|(?<!\p{L})[ובלכ]{0,2}(?:שעה|שעתיים|שעות|שע['׳]|חצי|כל\s+ה?יום)(?!\p{L})|\b(?:hours?|half|(?:all|whole|full)\s+day)\b/iu
 /**
  * What the person wrote about the reports of the last step. now: since the step before it that is done. lately: for a change
  * since the draft began. A step that went back to the engine does not count, and neither does a question of the engine.
+ * earlier: the times that they named for the reports of the steps before.
  */
 export function heardIn(turns: Turn[]) {
   const before = turns.slice(0, -1), done = before.flatMap((turn, i) => {
-    const kind = kindOf(turn), next = before[i + 1]
-    return next?.from === 'person' && (['report', 'change', 'edit'].includes(kind ?? '') || (kind === 'answer' && OWN_HOURS.test(next.text))) ? [{ i, kind }] : []
+    const step = stepOf(turn), { kind } = step, next = before[i + 1]
+    return next?.from === 'person' && (['report', 'change', 'edit'].includes(kind ?? '') || (kind === 'answer' && OWN_HOURS.test(withoutDays(next.text)))) ? [{ i, kind, step }] : []
   })
-  const since = (step: number) => before.slice((done[step]?.i ?? -1) + 1).flatMap(({ from, text }) => from === 'person' ? [text] : []).join('\n'), now = since(done.length - 1)
-  return { now, lately: kindOf(turns[turns.length - 1]) === 'change' ? since(done.map(({ kind }) => kind).lastIndexOf('report') - 1) : now }
+  /** The words behind this step, as far as another one. */
+  const since = (step: number, end = before.length) => before.slice((done[step]?.i ?? -1) + 1, end).flatMap(({ from, text }) => from === 'person' ? [text] : []).join('\n')
+  /** The step before the draft of this step began. */
+  const start = (kind: Step['kind'] | undefined, steps: typeof done) => (kind === 'change' ? steps.map(step => step.kind).lastIndexOf('report') : steps.length) - 1
+  const earlier = done.flatMap(({ i, kind, step }, n) => kind === 'answer' ? [] : namedIn([...step.rows ?? [], ...step.edits ?? []], since(start(kind, done.slice(0, n)), i)))
+  return { now: since(done.length - 1), lately: since(start(stepOf(turns[turns.length - 1]).kind, done)), earlier }
 }
 
 type Ask = (call: AiCall) => Promise<AiAnswer>

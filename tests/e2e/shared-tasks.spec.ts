@@ -7,16 +7,32 @@ import { button, day, days, lastMonth, month, pickDay, preview, row, run, smart,
 test.setTimeout(150_000)
 const TASK = '00000000-0000-4000-8000-000000000001'
 const note = (page: Page) => page.locator('.sbp-note')
-/** The rule of the database (migration 006): nothing is reserved in a shared task for a day before it was made. */
+/**
+ * The rules of the database (migration 006): nothing is reserved in a shared task for a day before it was made, and what is
+ * used, what other saves hold and the new hours have to fit into its cap. A hold goes when it is released, or after 15 minutes.
+ */
 const strict = (app: Ctx['app']) => app.evaluate(({ ipcMain }) => {
-  const x = (globalThis as any).fixture, inIsrael = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Jerusalem' })
+  const x = Object.assign((globalThis as any).fixture, { holds: [] }), inIsrael = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Jerusalem' })
+  const sum = (rows: any[], of: (row: any) => number) => rows.reduce((n, row) => n + of(row), 0)
   ipcMain.removeHandler('supabase:reserveReportCapacity')
   ipcMain.handle('supabase:reserveReportCapacity', (_e, p: any) => {
-    const task = p.sharedTaskId && x.shared[0]
-    if (task && p.reportDate < inIsrael.format(new Date(task.createdAt))) throw Error('Shared task changed. Refresh before logging.')
+    const task = p.sharedTaskId && x.shared.find((t: any) => (t.id ?? '00000000-0000-4000-8000-000000000001') === p.sharedTaskId), first = task && inIsrael.format(new Date(task.createdAt))
+    if (task && p.reportDate < first) throw Error('Shared task changed. Refresh before logging.')
     if (!task?.cappedHours && !x.shared[0]?.projectCappedHours) throw Error('Shared cap changed. Refresh before logging.')
-    x.reserved.push(p)
-    return 'hold-' + x.reserved.length
+    const counts = (row: any, id: string) => id === p.sharedTaskId && row.date >= first
+    if (task?.cappedHours && (x.usageBase[p.sharedTaskId] ?? 0) + sum(x.server().filter((r: any) => counts(r, r.shared)), r => r.minutes * 60) +
+      sum(x.holds.filter((h: any) => counts(h, h.task)), h => h.seconds) + p.seconds > task.cappedHours * 3600) throw Error('Shared task cap reached or reserved')
+    const project = x.shared[0]?.projectCappedHours
+    if (project && (x.usageBase[p.project] ?? 0) + sum(x.server().filter((r: any) => r.customer === p.customer), r => r.minutes * 60) + sum(x.holds, h => h.seconds) + p.seconds > project * 3600) throw Error('Project cap reached or reserved')
+    const id = 'hold-' + x.reserved.push(p)
+    x.holds.push({ id, task: p.sharedTaskId, date: p.reportDate, seconds: p.seconds })
+    return id
+  })
+  ipcMain.removeHandler('supabase:releaseReportCapacity')
+  ipcMain.handle('supabase:releaseReportCapacity', (_e, id: string) => {
+    if (x.releaseFails) throw Error('fetch failed')
+    x.released.push(id)
+    x.holds = x.holds.filter((h: any) => h.id !== id)
   })
 })
 /** The team server keeps what was deleted there too, and it revives such a task for everybody whose computer does not say that it only repeats itself. */
@@ -240,7 +256,7 @@ test('the first day that a colleague moves while a report is being saved counts 
 test('a report that only the team server refuses leaves the first day of its task where it was', async () => run({
   shared: [{ cappedHours: 14, projectName: 'Portal', createdAt: days[3] + 'T06:00:00Z', createdBy: 'fixture-id' }]
 }, async ({ app, page, get, hours }) => {
-  // Hours of colleagues that this person does not see.
+  // A colleague is saving hours in it that are not counted yet.
   await app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler('supabase:reserveReportCapacity')
     ipcMain.handle('supabase:reserveReportCapacity', (_e, p) => { (globalThis as any).fixture.reserved.push(p); throw Error('Shared task cap reached or reserved') })
@@ -248,7 +264,7 @@ test('a report that only the team server refuses leaves the first day of its tas
   await lastMonth(page)
   await preview(page, `Acme Launch page 9-12 ${days[1]}`)
   await button(page, 'Log work').click()
-  await expect(smart(page).getByRole('alert')).toContainText('Launch page has less than 3:00 left of its cap. The hours of colleagues count too.', { timeout: 30_000 })
+  await expect(smart(page).getByRole('alert')).toContainText('Launch page has 14:00 left, but other hours are being saved in it right now. Try again in a few minutes.', { timeout: 30_000 })
   const x = await get()
   expect([x.starts, held(x as any), Object.values(await hours()).flat()]).toEqual([[], [[days[3], TASK, 180]], []])
 }))
@@ -321,6 +337,127 @@ test('a report on the task of HRS moves to a shared task of an earlier or a late
   expect((await hours())[days[1]]).toEqual(['101 09:00 12:00 Prepared the page', '102 13:00 14:00 Triage'])
   expect([x.starts, held(x as any)]).toEqual([[[TASK, days[1]]], [[days[3], TASK, 180]]])
   expect(x.worklogs.map((w: any) => [w.issueKey, w.started.slice(0, 10), w.seconds])).toEqual([['DEMO-7', days[1], 3 * 3600]])
+}))
+
+/** Puts the first report of the open day into the shared task, with other times. */
+async function intoTask(page: Page, from: string, to: string) {
+  await button(page, 'Edit').first().click()
+  const form = page.locator('.re-form')
+  await form.getByLabel('Customer and task').click()
+  await page.getByRole('option', { name: /Launch page/ }).first().click()
+  await form.getByLabel('Start').fill(from)
+  await form.getByLabel('End').fill(to)
+  await form.getByRole('button', { name: 'Save', exact: true }).click()
+  return form
+}
+
+test('the last hours of a cap can be used again after a save that HRS did not answer', async () => run({
+  shared: [{ cappedHours: 12, projectName: 'Portal', createdAt: days[0] + 'T06:00:00Z', createdBy: 'fixture-id' }], usageBase: { [TASK]: 10 * 3600 }
+}, async ({ app, page, get, set, web, hours }) => {
+  await strict(app)
+  await web(days[1], [row(101, '09:00', '13:00', 'Prepared the page')])
+  await set({ mode: { [days[1]]: 'lost' } })
+  await lastMonth(page)
+  await dayNames(page, days[1])
+  await intoTask(page, '09:00', '11:00')
+  await expect(page.getByText('HRS did not save this change. Try again.')).toBeVisible({ timeout: 30_000 })
+  // HRS has nothing of it, so nothing is held for it either.
+  await expect.poll(async () => (await get()).holds, { timeout: 15_000 }).toEqual([])
+  await set({ mode: {} })
+  await expect(await intoTask(page, '09:00', '11:00')).toBeHidden({ timeout: 30_000 })
+  await expect.poll(async () => inTeam(await get())[1], { timeout: 30_000 }).toEqual([['Launch page', TASK]])
+  expect([(await hours())[days[1]], (await get()).holds]).toEqual([['101 09:00 11:00 Prepared the page'], []])
+}))
+
+test('nothing is held any more when HRS had saved a report without an answer', async () => run({
+  shared: [{ cappedHours: 6, projectName: 'Portal', createdAt: days[0] + 'T06:00:00Z', createdBy: 'fixture-id' }]
+}, async ({ app, page, get, set, web }) => {
+  await strict(app)
+  await web(days[1], [row(101, '09:00', '13:00', 'Prepared the page')])
+  await set({ mode: { [days[1]]: 'unclear' } })
+  await lastMonth(page)
+  await dayNames(page, days[1])
+  await intoTask(page, '09:00', '13:00')
+  await expect.poll(async () => { const x = await get(); return [x.reserved.length, inTeam(x)[1], x.holds] }, { timeout: 30_000 }).toEqual([1, [['Launch page', TASK]], []])
+}))
+
+test('hours are not counted twice once the team has a report that it got later', async () => run({
+  shared: [{ cappedHours: 6, projectName: 'Portal', createdAt: days[0] + 'T06:00:00Z', createdBy: 'fixture-id' }], sbFail: [days[1]]
+}, async ({ app, page, get, set, hours }) => {
+  await strict(app)
+  await lastMonth(page)
+  await preview(page, `Acme Launch page 9-13 ${days[1]}`)
+  await button(page, 'Log work').click()
+  await expect(smart(page)).toContainText('Report saved', { timeout: 30_000 })
+  // Until the team has it, its hours are held.
+  expect((await get()).holds.map((h: any) => h.seconds / 60)).toEqual([240])
+  await set({ sbFail: [], releaseFails: true })
+  await page.reload()
+  await expect.poll(async () => inTeam(await get())[1], { timeout: 30_000 }).toEqual([['Launch page', TASK]])
+  // The server did not hear that they are free. The next save says it again.
+  await set({ releaseFails: false })
+  await lastMonth(page)
+  await preview(page, `Acme Launch page 9-11 ${days[2]}`)
+  await button(page, 'Log work').click()
+  await expect(smart(page)).toContainText('Report saved', { timeout: 30_000 })
+  expect([(await hours())[days[2]], inTeam(await get())[2], (await get()).holds]).toEqual([['101 09:00 11:00 שוטף'], [['Launch page', TASK]], []])
+}))
+
+test('hours that somebody else holds right now are told as such', async () => run({
+  shared: [{ cappedHours: 12, projectName: 'Portal', createdAt: days[3] + 'T06:00:00Z', createdBy: 'fixture-id' }], usageBase: { [TASK]: 10 * 3600 }
+}, async ({ app, page, get, set, web, hours }) => {
+  await strict(app)
+  const theirs = { id: 'somebody', task: TASK, date: days[4], seconds: 1800 }
+  await set({ holds: [theirs] })
+  await web(days[1], [row(101, '09:00', '13:00', 'Prepared the page')])
+  await lastMonth(page)
+  await dayNames(page, days[1])
+  const form = await intoTask(page, '09:00', '11:00')
+  await expect(form.getByRole('alert')).toHaveText('The change was not saved. Launch page has 2:00 left, but other hours are being saved in it right now. Try again in a few minutes.', { timeout: 30_000 })
+  const x = await get()
+  expect([x.starts, x.holds, (await hours())[days[1]]]).toEqual([[], [theirs], ['101 09:00 13:00 Prepared the page']])
+  // They made the cap smaller meanwhile, and this computer does not know it yet.
+  await set({ holds: [], shared: [{ ...x.shared[0], cappedHours: 11 }] })
+  await form.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(form.getByRole('alert')).toHaveText('The change was not saved. Launch page has 1:00 left of its 11:00 cap and needs 2:00.', { timeout: 30_000 })
+  await set({ shared: [{ ...x.shared[0], cappedHours: 12 }] })
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await page.waitForTimeout(500)
+  await form.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(form).toBeHidden({ timeout: 30_000 })
+  expect([(await get()).starts, (await hours())[days[1]]]).toEqual([[[TASK, days[1]]], ['101 09:00 11:00 Prepared the page']])
+}))
+
+test('a report that moves into a shared task of its own project brings the project only what it gains', async () => run({
+  shared: [{ cappedHours: 8, createdAt: days[3] + 'T06:00:00Z', createdBy: 'fixture-id', projectCappedHours: 20, projectBudgetCreatedAt: '2025-01-01T00:00:00Z' }],
+  usageBase: { 'Website revamp': 19 * 3600 }
+}, async ({ app, page, get, set, web, hours }) => {
+  await strict(app)
+  const theirs = { id: 'somebody', task: null, date: days[1], seconds: 3600 }
+  await set({ holds: [theirs] })
+  await web(days[1], [row(101, '09:00', '12:00', 'Prepared the page')])
+  await web(days[2], [row(101, '09:00', '11:00', 'Wrote the texts')])
+  await web(days[4], [row(101, '09:00', '12:00', 'Checked the page')])
+  await lastMonth(page)
+  await dayNames(page, days[1])
+  // One hour longer. The last hour of the project is being taken by somebody else.
+  const form = await intoTask(page, '09:00', '13:00')
+  await expect(form.getByRole('alert')).toHaveText('The change was not saved. Acme Labs / Website revamp has less than 1:00 left of its cap. The hours of colleagues count too.', { timeout: 30_000 })
+  await set({ holds: [] })
+  await form.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(form).toBeHidden({ timeout: 30_000 })
+  expect(held(await get() as any)).toEqual([[days[3], null, 60]])
+  // The other one only moves. The project is full, and it has these hours already.
+  await page.keyboard.press('Escape')
+  await dayNames(page, days[2])
+  await expect(await intoTask(page, '09:00', '11:00')).toBeHidden({ timeout: 30_000 })
+  await expect.poll(async () => { const teams = inTeam(await get()); return [teams[1], teams[2]] }, { timeout: 30_000 }).toEqual([[['Launch page', TASK]], [['Launch page', TASK]]])
+  const now = await hours()
+  expect([now[days[1]], now[days[2]], (await get()).holds, (await get()).reserved.length]).toEqual([['101 09:00 13:00 Prepared the page'], ['101 09:00 11:00 Wrote the texts'], [], 1])
+  // Into the task itself no more fits than its cap.
+  await page.keyboard.press('Escape')
+  await dayNames(page, days[4])
+  await expect((await intoTask(page, '09:00', '12:00')).getByRole('alert')).toContainText('has 2:00 left of its 8:00 cap and needs 3:00.', { timeout: 30_000 })
 }))
 
 test('days before a capped shared task began are saved and do not count in it when a colleague made it', async () => run({

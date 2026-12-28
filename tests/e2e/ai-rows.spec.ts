@@ -187,6 +187,79 @@ test('an hour that was named stays, also for the report behind it, and in a chan
   expect(times('Acme today 9-12\nNorthwind 5 hours', [['Northwind 5 hours', '17:42-22:42']], { lately: 'Northwind 5 hours' })).toEqual([300])
 })
 
+test('a named hour is never taken for something else', () => {
+  type Part = [string, string, string?]
+  const times = (said: string, parts: Part[], more: { on?: typeof facts; kind?: Step['kind']; lately?: string; now?: string; tables?: Table[] } = {}) =>
+    rowsOf(step({ kind: more.kind ?? 'report', rows: parts.map(([own, at, date]) => row({ said: own, date: date ?? '2026-12-20', from: at.split('-')[0], to: at.split('-')[1] })) }), more.on ?? facts, said, more)
+      .map(({ from, to, durationMinutes }) => from ? `${from}-${to}` : durationMinutes)
+  const stay = (said: string, parts: Part[], more: Parameters<typeof times>[2] = {}) => expect(times(said, parts, more), said).toEqual(parts.map(([, at]) => at))
+  // A word that ends like "ה-13", and Thursday.
+  for (const said of ['פגישה עם משה 8-9', 'שיחה עם שלמה 8-9 נורת\'ווינד', 'יום ה 8-9 נורת\'ווינד', 'ביום ה 8 עד 9 נורת\'ווינד', 'פגישה עם משה 8, שעה אחת']) stay(said, [[said, '08:00-09:00']])
+  const half = 'ימים א-ה 8-17 חצי נורת\'ווינד וחצי גלים'
+  stay(half, [[half, '08:00-12:30'], [half, '12:30-17:00'], [half, '08:00-12:30', '2026-12-21'], [half, '12:30-17:00', '2026-12-21']])
+  for (const said of ['נורת\'ווינד מה-13 לחודש 5 שעות', 'נורת\'ווינד ב-ה 13, 5 שעות', 'נורת\'ווינד מה13 עד ה17, 5 שעות']) expect(times(said, [[said, '17:42-22:42']]), said).toEqual([300])
+  // The hours stand in front of the date.
+  for (const said of ['Northwind 8-17 Dec 23', 'נורת\'ווינד 8-17, 23 בדצמבר', 'נורת\'ווינד 8-17, 13-17 לחודש', 'Northwind 8h-17h', 'Northwind 8:00h-17:00h', 'Northwind 08:00:00 17:00:00', 'Northwind 8 to 17, Dec 23']) stay(said, [[said, '08:00-17:00']])
+  stay('Northwind 7-4 December 23rd', [['Northwind 7-4 December 23rd', '07:00-16:00']])
+  stay('Northwind and Acme 8-17 Dec 23, half each', [['Northwind and Acme 8-17 Dec 23, half each', '08:00-12:30'], ['Northwind and Acme 8-17 Dec 23, half each', '12:30-17:00']])
+  expect(times('8-17 Dec Northwind 5 hours a day', [['8-17 Dec Northwind 5 hours a day', '17:42-22:42']])).toEqual([300])
+  // What follows the days is a length and no day.
+  for (const length of ['Dec 4.5 hours a day', 'Dec 4,5 h', 'בדצמבר 4.5 שעות ביום', 'בדצמבר 4.5 שע ביום', 'לחודש 4.5 שעות', 'Dec, 4.5 hours'])
+    expect(times(`Northwind 13-17 ${length}`, [[`Northwind 13-17 ${length}`, '17:42-22:12'], [`Northwind 13-17 ${length}`, '08:12-12:42', '2026-12-23']]), length).toEqual([270, 270])
+  expect(times('Northwind 13-17 Dec 5 full days', [['Northwind 13-17 Dec 5 full days', '09:42-18:42']])).toEqual([540])
+  // A list of notes, and a quarter to eight.
+  const notes = '8:30: Northwind\n9:00: Acme\n13:00: גלים'
+  stay(notes, [['8:30: Northwind', '08:30-09:00'], ['9:00: Acme', '09:00-13:00'], ['13:00: גלים', '13:00-17:00']])
+  stay('מ-8: נורת\'ווינד 3 שעות, גלים שעתיים', [['מ-8: נורת\'ווינד 3 שעות', '08:00-11:00'], ['גלים שעתיים', '11:00-13:00']])
+  stay('ברבע ל-8 נורת\'ווינד, שעה', [['ברבע ל-8 נורת\'ווינד, שעה', '07:45-08:45']])
+  // A shorter day keeps the start of the others, and what follows a break is still behind it.
+  stay('Sunday to Tuesday 8-17 Northwind, on Tuesday only 6 hours', [['Sunday to Tuesday 8-17 Northwind', '08:00-17:00'], ['Sunday to Tuesday 8-17 Northwind', '08:00-17:00', '2026-12-21'], ['on Tuesday only 6 hours', '08:00-14:00', '2026-12-22']])
+  stay('17-19 נורת\'ווינד, חצי שעה הפסקה, גלים שעתיים', [['17-19 נורת\'ווינד', '17:00-19:00'], ['חצי שעה הפסקה, גלים שעתיים', '19:30-21:30']])
+  // The night and the early morning.
+  for (const said of ['תקלה לפנות בוקר, שעתיים נורת\'ווינד', 'נורת\'ווינד לפנות בוקר']) stay(said, [[said, '04:00-06:00']])
+  for (const said of ['תורנות לילה נורת\'ווינד', 'נורת\'ווינד במוצאי שבת', 'נורת\'ווינד במוצ"ש', 'Northwind on the late shift', 'שבת ערב נורת\'ווינד', 'נורת\'ווינד לקראת ערב']) stay(said, [[said, '19:00-23:00']])
+  // The list as the app shows it has both times in one cell.
+  const list = { title: '', head: ['Day', 'Time', 'Project', 'Task', 'Comment', 'Hours'], rows: [['Thu 3 Dec', '08:00–17:00', 'Northwind / Core', 'Triage', 'x', '9:00']], total: [], notes: [] }
+  for (const said of ['log them today as well', 'תרשום את זה גם להיום']) stay(said, [[said, '08:00-17:00']], { tables: [list] })
+  // A change moves a report, whatever the word for it is. One that comes on top of it is not moved.
+  const change = (was: string, said: string, parts: Part[]) => times(said, parts, { on: know(was.split(' ').map(at => draftRow('2026-12-20', at.split('-')[0], at.split('-')[1], 'r-103', 'x', { suggested: true }))), kind: 'change' })
+  for (const move of ['הכל שעה קודם', 'an hour sooner', 'start when the others start']) expect(change('09:00-18:00', `Northwind all day\n${move}`, [['', '08:00-17:00']]), move).toEqual(['08:00-17:00'])
+  for (const pause of ['תוסיף הפסקה של חצי שעה ביניהם', 'add a half-hour break between them'])
+    for (const at of ['12:30-18:30', '12:30-18:00']) expect(change('09:00-12:00 12:00-18:00', `Northwind 3 hours, Acme 6 hours\n${pause}`, [['', '09:00-12:00'], ['', at]]), pause).toEqual(['09:00-12:00', at])
+  expect(change('09:00-12:00', 'Northwind 3 hours\nadd Acme, 3 hours', [['', '09:00-12:00'], ['add Acme, 3 hours', '18:20-21:20']])).toEqual([180, '09:00-12:00'])
+  expect(change('09:00-12:00', 'Northwind 3 hours\nat random hours please', [['', '18:20-21:20']])).toEqual([180])
+  // Other hours were asked for, but nobody said these.
+  for (const other of ['not the same hours every day', 'שלא יהיו אותן שעות כל יום', 'תגוון את השעות', 'vary the start', 'תשנה את השעות', 'make the hours look more natural'])
+    expect(times(`Northwind 5 hours a day\n${other}`, [['', '17:42-22:42'], ['', '08:17-13:17', '2026-12-23']], { kind: 'change', on: know(['2026-12-20', '2026-12-23'].map(date => draftRow(date, '09:00', '14:00', 'r-103', 'x', { suggested: true }))) }), other).toEqual([300, 300])
+})
+
+test('the same once more has the hours of the step before, as long as somebody named them', () => {
+  const engine = (rows: Partial<StepRow>[], kind: Step['kind'] = 'report') => ({ from: 'engine' as const, text: JSON.stringify(step({ kind, rows: rows.map(row) })) }), person = (text: string) => ({ from: 'person' as const, text })
+  const again = (turns: Turn[]) => {
+    const last = JSON.parse(turns[turns.length - 1].text) as Step
+    return rowsOf(last, facts, turns.flatMap(({ from, text }) => from === 'person' ? [text] : []).join('\n'), heardIn(turns)).map(({ from, to, durationMinutes }) => from ? `${from}-${to}` : durationMinutes)
+  }
+  const same = (first: string, at: string) => {
+    const [from, to] = at.split('-')
+    return again([person(first), engine([{ date: '2026-12-03', said: first, from, to }]), person('אותו דבר ב-4.12'), engine([{ date: '2026-12-04', said: 'אותו דבר ב-4.12', from, to }])])
+  }
+  expect(same('3.12 נורת\'ווינד 8-17', '08:00-17:00')).toEqual(['08:00-17:00'])
+  expect(same('3.12 נורת\'ווינד מ-19:00 שעתיים', '19:00-21:00')).toEqual(['19:00-21:00'])
+  expect(same('3.12 נורת\'ווינד 5 שעות', '17:42-22:42')).toEqual([300])
+  // Only one of the two had hours. The app has drawn the others.
+  const two = (date: string, said: string): Partial<StepRow>[] => [{ date, said, from: '09:00', to: '12:00' }, { date, said, task: 't1', from: '17:42', to: '22:42' }]
+  const mixed = [person('3.12 Northwind 9-12 and Acme 5 hours'), engine(two('2026-12-03', '3.12 Northwind 9-12 and Acme 5 hours')), person('the same for Dec 4'), engine(two('2026-12-04', 'the same for Dec 4'))]
+  expect(again(mixed)).toEqual([300, '09:00-12:00'])
+  // An hour less keeps the start that was named.
+  expect(again([person('3.12 Northwind 8-17'), engine([{ date: '2026-12-03', from: '08:00', to: '17:00' }]), person('the same for Dec 4, but an hour less'), engine([{ date: '2026-12-04', from: '08:00', to: '16:00' }])])).toEqual(['08:00-16:00'])
+  // The hours stood beside a question, and only a day comes after the answer.
+  for (const go of ['ok, log it on 3.12', 'log it on Dec 3', 'תרשום את זה ב-3 בדצמבר'])
+    expect(again([person('I worked 8-17 on Northwind, how many hours am I missing?'), { from: 'engine', text: JSON.stringify(step({ kind: 'answer', text: '9:00' })) }, person(go), engine([{ date: '2026-12-03', said: go, from: '08:00', to: '17:00' }])]), go).toEqual(['08:00-17:00'])
+  // Also after a change, and with something else in between.
+  expect(again([person('3.12 Northwind all day'), engine([{ date: '2026-12-03', from: '09:00', to: '18:00' }]), person('make it 7 to 16'), engine([{ date: '2026-12-03', from: '07:00', to: '16:00' }], 'change'),
+    person('how many hours is that?'), { from: 'engine', text: JSON.stringify(step({ kind: 'answer', text: '9:00' })) }, person('the same for Dec 4'), engine([{ date: '2026-12-04', said: 'the same for Dec 4', from: '07:00', to: '16:00' }])])).toEqual(['07:00-16:00'])
+})
+
 test('at random hours several reports of one day are drawn as well, and in their order otherwise', () => {
   const starts = (said: string) => {
     const batch = newBatch(rowsOf(step({ rows: ['2026-12-20', '2026-12-23'].flatMap(date => [120, 180].map(minutes => row({ said, date, from: '', to: '', minutes }))) }), facts, said))

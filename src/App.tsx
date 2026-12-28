@@ -110,6 +110,7 @@ import { profileForReportSync, profileOrAway, requiresEmployeeAction, validEmplo
 import { useAskAgain } from './teamConnection'
 import { changedRoutes, earlyReports, everUsed, keepEarly, legacyRoutesForDay, readEarly, readRoutes, routesFromTeam, useReportRoutes } from './reportRouting'
 import { findUnconfirmed, outstanding, outstandingDates, pendingWarning, stageDay, verifyDay } from './dayRecovery'
+import { forgetHeld, heldHours, noteHeld } from './heldHours'
 import { pendingDay, retryDate, unownedDay, unownedNote } from './reportSyncScope'
 import { createDayTimes, dayLook, isKnown, type KnownDay } from './dayTimes'
 import { DAY_CHANGED, changedSince, resolveDayRows, assertValidDay, assertDurationChanges, durationOnly, needsDayDetails, sameSelection, withTimes, commentLength, longComment, type DayGuard } from './dayIntegrity'
@@ -5344,6 +5345,7 @@ export default function App() {
     await notePendingDay(date)
     setDeleteRevision(v=>v+1)
     if (dayjs(viewedMonth.current).isSame(date,'month')) void loadReportsForMonth(viewedMonth.current,{force:true})
+    if (!review.committed) await heldFor(supabaseStatus?.profile?.id,day => day === date)()
   }
 
   // A save or a deletion without an answer is looked up by itself, sooner first and then less often, until HRS answers. Nobody has to press anything.
@@ -5423,6 +5425,7 @@ export default function App() {
       }
       const { start, end } = options.wholeMonth ? getMonthRange(month) : {start:date,end:date}
       const snapshotTicket = await prepareSnapshot(profile,start,end,!options.silent || options.interactiveSave === true)
+      const giveBack = heldFor(profile.id,day => day >= start && day <= end)
       const report = await readReports(start, end, true)
       const session = await window.hrs.getSessionKey()
       if (reviewed && (session !== owner || profile.id !== reviewed.profileId ||
@@ -5491,6 +5494,7 @@ export default function App() {
         review.clear()
         tellSettled(day,review)
       }
+      await giveBack()
       console.log(
         '[SUPABASE SYNC]',
         `month=${dayjs(month).format('YYYY-MM')}`,
@@ -8282,7 +8286,7 @@ export default function App() {
           })
         })
 
-        const release = await saveWithCapacity(dateKey,guard,workLogs,[{
+        await saveWithCapacity(dateKey,guard,workLogs,[{
           taskId, slots:dayMeetings, mission:effectiveMission, customer:effectiveCustomerName, project:effectiveProjectName,
           minutes: dayMeetings.reduce((sum,item)=>sum+item.duration.minutes,0)
         }])
@@ -8314,7 +8318,6 @@ export default function App() {
           if (!integrationFailures.includes(warning)) integrationFailures.push(warning)
         }
 
-        if (!sync.error) await release()
         void refreshReportWorkLogsForDate(dateKey)
         if (shouldLogToJira && effectiveJiraIssueKey) {
           for (const item of dayMeetings) {
@@ -9709,7 +9712,7 @@ export default function App() {
 	        taskId
 	      }
 
-      const release = await saveWithCapacity(date, guard, [...existingReports.map(toLogWorkItem), newLogItem], [{
+      await saveWithCapacity(date, guard, [...existingReports.map(toLogWorkItem), newLogItem], [{
         taskId, slots:[newLogItem], mission: effectiveMission, minutes: duration.minutes, customer: effectiveCustomerName || '', project: effectiveProjectName || ''
       }])
       inHrs = true
@@ -9729,7 +9732,6 @@ export default function App() {
         interactiveSave: overrides?.batch === true
       })
       const supabaseFailure = supabaseSyncResult.error
-      if (!supabaseFailure) await release()
       if (supabaseFailure) await notePendingDay(date)
       if (!supabaseFailure && effectiveCustomerName && effectiveProjectName) {
         projectUsageAfterSync = await loadSupabaseProjectUsage(
@@ -10049,13 +10051,17 @@ export default function App() {
   // keeps: the report stays on its task, so it moves no first day.
   type Addition = { slots: {from:string;to:string}[]; taskId: number; mission: ProjectMission | null; keeps?: boolean; customer: string; project: string
     minutes: number | ((customer: string, project: string) => number); taskMinutes?: (cap: ProjectMission) => number }
+  /** What the server does not hear is said again before the next save. */
+  const letGo = (owner: string, id: string) => window.hrs.releaseReportCapacity(id).then(() => forgetHeld(localStorage, owner, id), () => {})
+  /** What earlier saves of these days hold by now, to give it back. The day that is being sent keeps its hours. */
+  function heldFor(owner = '', these: (date: string) => boolean) {
+    const held = heldHours(localStorage, owner).filter(({date}) => date !== sendingDay.current && these(date))
+    return () => Promise.all(held.map(({id}) => letGo(owner, id)))
+  }
+
   async function reserveHours(date: string, additions: Addition[]) {
-    const reservations: string[] = []
-    const release = async () => {
-      await Promise.all(reservations.map(id => window.hrs.releaseReportCapacity(id).catch(() => {
-        setSupabaseError('The temporary hours reservation will expire automatically.')
-      })))
-    }
+    const reservations: [owner: string, id: string][] = []
+    const release = async () => { await Promise.all(reservations.map(held => letGo(...held))) }
     const pending = new Map<string, number>()
     const check = (id:string, name:string, used:number, extra:number, limit:number) => {
       const total = (pending.get(id) || 0) + extra
@@ -10068,7 +10074,7 @@ export default function App() {
       return readReports(start, end, true).then(({days}) =>
         used(days.flatMap(d => d.reports.map((r,dayIndex) => ({...r,dateKey:d.date,dayIndex})))), () => 0)
     }
-    const holds: {begins: ProjectMission | null; day: string; task?: ProjectMission; customer: string; project: string; held: number; capped: boolean}[] = []
+    const holds: {begins: ProjectMission | null; day: string; task?: ProjectMission; customer: string; project: string; held: number; gain: number; capped: boolean}[] = []
     try {
       for (const added of additions) {
         const {taskId} = added, goal = added.mission && started(added.mission)
@@ -10098,22 +10104,43 @@ export default function App() {
         // Before the first day of a task the server holds nothing in it, so the hours are held on that day. A cap of the project
         // that began in between does not count for this report.
         const day = begins && shared.length && !(set && date < set.from) ? countsFrom(begins) : date
-        holds.push({begins, day, task: shared[0], customer, project, held: Math.max(minutes, ...shared.map(taskMinutes)), capped: projectCap > 0 || shared.length > 0})
+        holds.push({begins, day, task: shared[0], customer, project, held: Math.max(minutes, ...shared.map(taskMinutes)), gain: minutes, capped: projectCap > 0 || shared.length > 0})
       }
       // Without an answer the report is saved all the same, and its hours come into the task later, by themselves.
       const begin = async (task: ProjectMission | null) => { if (task) await countFrom(task, date).catch(() => {}) }
-      for (const {begins, day, task, customer, project, held, capped} of holds) {
+      for (const {begins, day, task, customer, project, held, gain, capped} of holds) {
         if (!(held > 0) || !capped) continue
         if (task && day === date) await begin(begins)
-        const hold = await profileForReportSync(window.hrs, supabaseStatus?.profile?.id).then(({profile}) => window.hrs.reserveReportCapacity({
-          expectedProfileId: profile.id, employeeId: profile.employee_id, customer, project,
-          sharedTaskId: (task && countedIn(started(task), day)?.id) ?? null, seconds: held * 60, reportDate: day
-        })).catch(error => {
-          // The server also counts the hours of colleagues that this person does not see.
-          if (/cap reached/.test(String(error))) throw Error(`${/Shared task cap/.test(String(error)) ? task?.name : placeName(customer, project)} has less than ${clock(held)} left of its cap. The hours of colleagues count too.`)
+        await profileForReportSync(window.hrs, supabaseStatus?.profile?.id).then(async ({profile}) => {
+          const hold = async (sharedTaskId: string | null, minutes: number) => {
+            const id = await window.hrs.reserveReportCapacity({
+              expectedProfileId: profile.id, employeeId: profile.employee_id, customer, project, sharedTaskId, seconds: minutes * 60, reportDate: day
+            })
+            if (!id) return
+            reservations.push([profile.id, id])
+            noteHeld(localStorage, profile.id, id, date)
+          }
+          // The server checks the shared task first and then the same hours for the project. A report that only moves into the task
+          // is in the project already, so there only what it gains is asked for.
+          await hold((task && countedIn(started(task), day)?.id) ?? null, held).catch(async error => {
+            if (gain >= held || !/Project cap reached/.test(String(error))) throw error
+            if (gain > 0) await hold(null, gain)
+          })
+        }).catch(async error => {
           if (/Shared task changed/.test(String(error))) throw error
+          if (!/cap reached/.test(String(error))) return
+          const full = /Shared task cap/.test(String(error)) ? task : undefined
+          if (full) {
+            // The server says the same for hours that are used and for hours that a save holds that is not over.
+            const now = (await loadSharedFictiveTasks()).find(({id}) => id === full.id) ?? full
+            const usage = (await refreshSharedFictiveTaskUsage([now])).find(u => u.taskId === now.id)
+            const limit = Math.round((now.cappedHours ?? 0) * 60), used = Math.ceil((usage?.usedSeconds ?? 0) / 60)
+            if (usage && used + held > limit) throw Error(capShort(now.name, used, limit, held))
+            if (usage) throw Error(`${now.name} has ${clock(limit - used)} left, but other hours are being saved in it right now. Try again in a few minutes.`)
+          }
+          // The server also counts the hours of colleagues that this person does not see.
+          throw Error(`${full?.name ?? placeName(customer, project)} has less than ${clock(full ? held : gain)} left of its cap. The hours of colleagues count too.`)
         })
-        if (hold) reservations.push(hold)
       }
       // Only now it is known that all of them fit, so a refused report moves no first day.
       for (const {begins} of holds) await begin(begins)
@@ -10128,23 +10155,25 @@ export default function App() {
     await settleUnconfirmed(date)
     assertValidDay(workLogs, guard.before)
     assertDurationChanges(guard.before,workLogs)
-    const release = await reserveHours(date, changes)
-    let clear: (()=>void) | undefined
+    // Only a day that the team does not have yet still needs its hold.
+    await heldFor(supabaseStatus?.profile?.id,day => !outstanding(localStorage,guard.session,day) && !pendingReportSyncMonthsRef.current.some(key => waitingDay(key) === day))()
+    sendingDay.current = date
+    let clear: (()=>void) | undefined, release = async () => {}
     try {
+      release = await reserveHours(date, changes)
       const routes: Record<string,string> = {}
       for (const {taskId,mission,slots} of changes) {
         if (!mission?.virtual) continue
         for (const {from,to} of slots) routes[taskId+'|'+from+'|'+to]=mission.id
       }
-      sendingDay.current = date
       clear = await stageDay(localStorage,guard.session,date,supabaseStatus?.profile?.id ?? null,
         guard.before,workLogs,routes,people.of(guard.session))
       await replaceDay(date, guard, workLogs)
       // HRS has the day and the team does not yet. Until that is noted, the staged day stands for it.
+      // The copy of the day gives back what is held for it.
       await notePendingDay(date, true).catch(() => {})
       clear()
       sendingDay.current = ''
-      return release
     } catch (err) {
       sendingDay.current = ''
       if (!String(err).includes('HRS_PENDING_VERIFICATION')) {
@@ -10468,7 +10497,7 @@ export default function App() {
     const worklogs = targets.flatMap(t=>t.target ? [t.target.worklogId] : [])
     if (targets.length && (!jira?.configured || new Set(worklogs).size !== worklogs.length))
       throw Error('Check the linked Jira worklogs before editing.')
-    const release = await saveWithCapacity(date,guard,revised.map(toLogWorkItem),additions)
+    await saveWithCapacity(date,guard,revised.map(toLogWorkItem),additions)
     const warnings: string[] = []
     setReportMissionMap(changedRoutes(previousMap,map))
     for (const index of changes.keys()) followWrittenMeeting(meetingOwner,hrsReport(date,original[index]),hrsReport(date,revised[index]))
@@ -10501,7 +10530,6 @@ export default function App() {
     if (left.length) warnings.push('Jira ' + [...new Set(left)].join(', ') + ' may still have this report as it was. Look there yourself.')
     const sync = await syncHrsMonthToSupabaseReliably(dayjs(date).toDate())
     if (sync.error) warnings.push(notInTeamData(sync.error))
-    else await release()
     void refreshReportWorkLogsForDate(date)
     return {map,warnings}
   }

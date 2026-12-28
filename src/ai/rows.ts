@@ -59,6 +59,8 @@ type Heard = {
   now?: string
   /** What was looked up in this conversation. */
   tables?: Table[]
+  /** The times that were named for the reports of the steps before. */
+  earlier?: { from: string; to: string }[]
 }
 /** What is known about the words in a message. It is the same for all the rows of a step. */
 function listener(facts: Facts, said: string, rows: StepRow[]) {
@@ -130,13 +132,13 @@ const list = (mistakes: string[]) => mistakes.length ? ['The app cannot take thi
   'Give the whole step again without these mistakes. If something is really open, ask the person.'].join('\n') : ''
 
 /** What is wrong with a report, a change or an edit, in words for the engine, or ''. */
-export function wrongRows(step: Step, facts: Facts, { said, again, lately = said, now, tables }: Heard): string {
+export function wrongRows(step: Step, facts: Facts, { said, again, lately = said, now, tables, earlier }: Heard): string {
   if (step.kind === 'edit') return list(step.edits.flatMap((edit, i) => wrongEdit(edit, i, step.edits, facts, { said, again })))
   if (step.kind !== 'report' && step.kind !== 'change') return ''
   if (step.kind === 'report' && facts.draft.length) return list(['There is a draft on the screen. Answer with "change" and give all its rows as they are after this message, together with new ones.'])
   if (step.kind === 'change' && !facts.draft.length) return list(['There is no draft on the screen. Use "report" for new reports and "edit" for reports that HRS has.'])
   if (step.rows.length > LIST_MAX) return list([`These are ${step.rows.length} reports. The app takes ${LIST_MAX} at once.`])
-  const meetings = step.rows.map(row => byNumber(facts.meetings, 'm', row.meeting)), hours = timesOfRows(step, meetings, facts, { said: lately, now, tables })
+  const meetings = step.rows.map(row => byNumber(facts.meetings, 'm', row.meeting)), hours = timesOfRows(step, meetings, facts, { said: lately, now, tables, earlier })
   const listen = listener(facts, said, step.rows), mistakes: string[] = [], timed: { i: number; date: string; from: string; to: string }[] = [], used = new Map<VMeeting, number>()
   step.rows.forEach((row, at) => {
     const i = at + 1, bad = (text: string) => mistakes.push(`Row ${i}: ${text}`)
@@ -182,8 +184,8 @@ function wrongEdit(edit: StepEdit, at: number, all: StepEdit[], facts: Facts, { 
 }
 
 /** The rows of a report or a change, as every other list of the app has them. */
-export function rowsOf(step: Step, facts: Facts, said: string, { lately = said, now, tables }: Pick<Heard, 'lately' | 'now' | 'tables'> = {}): ListRow[] {
-  const listen = listener(facts, said, step.rows), meetings = step.rows.map(row => byNumber(facts.meetings, 'm', row.meeting)), hours = timesOfRows(step, meetings, facts, { said: lately, now, tables })
+export function rowsOf(step: Step, facts: Facts, said: string, { lately = said, now, tables, earlier }: Pick<Heard, 'lately' | 'now' | 'tables' | 'earlier'> = {}): ListRow[] {
+  const listen = listener(facts, said, step.rows), meetings = step.rows.map(row => byNumber(facts.meetings, 'm', row.meeting)), hours = timesOfRows(step, meetings, facts, { said: lately, now, tables, earlier })
   // Several reports of a day stand one behind the other (newBatch). At random hours each of them is drawn.
   const drawn = asksRandom(lately) ? { turn: undefined } : {}
   return step.rows.map((row, i): ListRow => {

@@ -151,19 +151,26 @@ export function checked(batch: Batch, answer: Record<string, SmartDay> | null, r
   const days = answer ?? {}, base = batch.items
   const routeOf = (it: Item) => routes.find((r) => r.id === it.routeId)
   let placed = base
-  if (batch.kind === 'fill') {
-    // Exactly the missing minutes, from nine o'clock or after the last report. Every row counts until it is unticked.
-    placed = base.map((it) => {
-      if (it.from || it.to) return it
-      const at = freeSlot(days[it.date], Math.round(it.durationMinutes || 0))
-      return at ? { ...it, ...at } : { ...it, noSlot: true }
-    })
-  } else if (answer) {
+  // The missing hours are drawn only when the person asked for random hours (rowsOf says it with a turn).
+  if (answer && (batch.kind !== 'fill' || base.some((it) => 'turn' in it))) {
     // Slots are drawn once per preview, from the pristine rows (editing is locked until now).
     try {
-      const drawn = placeSlots(base, days, random, Object.fromEntries(routes.map((r) => [r.id, r.taskId] as const)))
+      // What is missing stands beside the reports of the day, and never on one of another task.
+      const drawn = placeSlots(base, days, random, batch.kind === 'fill' ? {} : Object.fromEntries(routes.map((r) => [r.id, r.taskId] as const)))
       if (drawn.length === base.length) placed = drawn
     } catch { /* times stay manual */ }
+  }
+  if (batch.kind === 'fill') {
+    // Exactly the missing minutes, from nine o'clock or after the last report, one behind the other. Every row counts until it is unticked.
+    const timed = placed.filter((it) => it.from || it.to)
+    placed = placed.map((it) => {
+      if (it.from || it.to) return it
+      const day = days[it.date], mine = timed.filter((o) => o.date === it.date)
+      const at = freeSlot(mine.length && (day === 'free' || typeof day === 'object') ? { occupied: [...day === 'free' ? [] : day.occupied, ...mine] } : day, Math.round(it.durationMinutes || 0))
+      if (!at) return { ...it, noSlot: true }
+      timed.push({ ...it, ...at })
+      return { ...it, ...at, noSlot: false }
+    })
   }
   const items = placed.map((it): Item => {
     const row = { ...it, from: pad(it.from), to: pad(it.to) }, day = days[it.date], route = routeOf(row)

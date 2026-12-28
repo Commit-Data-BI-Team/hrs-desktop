@@ -34,6 +34,22 @@ export function recent(turns: Turn[]) {
   return rest
 }
 
+const kindOf = (turn: Turn | undefined): Step['kind'] | undefined => { try { return turn?.from === 'engine' ? JSON.parse(turn.text).kind : undefined } catch { return undefined } }
+/** It has a length or hours of its own. "Yes, add it" still speaks of the question before it. */
+const OWN_HOURS = /\d|(?<!\p{L})[ובלכ]{0,2}(?:שעה|שעתיים|שעות|שע['׳]|חצי|כל\s+ה?יום)(?!\p{L})|\b(?:hours?|half|(?:all|whole|full)\s+day)\b/iu
+/**
+ * What the person wrote about the reports of the last step. now: since the step before it that is done. lately: for a change
+ * since the draft began. A step that went back to the engine does not count, and neither does a question of the engine.
+ */
+export function heardIn(turns: Turn[]) {
+  const before = turns.slice(0, -1), done = before.flatMap((turn, i) => {
+    const kind = kindOf(turn), next = before[i + 1]
+    return next?.from === 'person' && (['report', 'change', 'edit'].includes(kind ?? '') || (kind === 'answer' && OWN_HOURS.test(next.text))) ? [{ i, kind }] : []
+  })
+  const since = (step: number) => before.slice((done[step]?.i ?? -1) + 1).flatMap(({ from, text }) => from === 'person' ? [text] : []).join('\n'), now = since(done.length - 1)
+  return { now, lately: kindOf(turns[turns.length - 1]) === 'change' ? since(done.map(({ kind }) => kind).lastIndexOf('report') - 1) : now }
+}
+
 type Ask = (call: AiCall) => Promise<AiAnswer>
 /** A phone that slept lost its connection, not the question. It only reads, so it is asked again. */
 export const patient = (turn: Ask, current: () => boolean): Ask => async call => {
@@ -55,7 +71,7 @@ const draftTable = ({ draft }: Facts): Table[] => draft.length ? [{ title: '', h
   rows: draft.map(row => [row.date, row.from, row.to, clock(len(row))]), total: ['Total', '', '', lengthOf(draft)], notes: [] }] : []
 /** What is wrong with a step, in words for the engine, or ''. person: everything that they wrote in this conversation. again: the engine was told once. */
 export const wrongStep = (step: Step, { turns, tables }: Talk, facts: Facts, person: string, again: boolean) =>
-  wrongRows(step, facts, { said: person, again }) || wrongNumbers(step, { turns, tables: [...tables, ...draftTable(facts)] }, person,
+  wrongRows(step, facts, { said: person, again, tables, ...heardIn(turns) }) || wrongNumbers(step, { turns, tables: [...tables, ...draftTable(facts)] }, person,
     [...facts.meetings.values()].flatMap(({ from, to }) => [from, to]))
 
 type Way = {
@@ -96,5 +112,5 @@ export async function say(text: string, last: Conversation | null, { source, tur
   const looked = !!notice && tables.length > (before?.tables.length ?? 0)
   // The engine gives the whole draft again. What is no longer in it is said.
   const gone = step.kind === 'change' ? facts.draft.length - step.rows.length : 0
-  return done({ kind: 'rows', rows: keepGuesses(facts.draft, rowsOf(step, facts, person)), notice: [gone > 0 ? `${gone} removed.` : '', looked ? '' : notice].filter(Boolean).join(' '), answer: looked ? answer : null })
+  return done({ kind: 'rows', rows: keepGuesses(facts.draft, rowsOf(step, facts, person, { tables, ...heardIn(turns) })), notice: [gone > 0 ? `${gone} removed.` : '', looked ? '' : notice].filter(Boolean).join(' '), answer: looked ? answer : null })
 }

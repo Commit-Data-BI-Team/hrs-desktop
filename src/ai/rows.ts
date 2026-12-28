@@ -1,36 +1,23 @@
 import dayjs from 'dayjs'
 import type { EditRequest, ExactEdit } from '../reportEditDraft'
-import { hhmm, mins } from '../smartBatch'
+import { mins } from '../smartBatch'
 import { aliasKey } from '../smartCustomerAliases'
 import { customerRoutes, type Route } from '../smartLog'
 import { DEFAULT_WORK_NOTE, plainText } from '../smartNote'
 import { shift } from '../smartPlan'
 import { LIST_MAX, type ListRow } from '../smartRequest'
 import type { VMeeting, VReport } from '../smartV2Types'
-import type { Guess, Step, StepEdit, StepRow } from './contract'
-import type { Facts } from './facts'
+import type { Guess, Step, StepEdit, StepRow, Table } from './contract'
+import { byNumber, type Facts } from './facts'
+import { asksRandom, oddEdit, timesOf, timesOfRows, type Times } from './hours'
 
 // From the step of an engine to what the app shows. Every value is checked here, and nothing is corrected silently: a mistake
 // goes back to the engine once, in words. What is only doubtful the second time is shown to the person as a guess.
 
 const words = (text: string) => plainText(text).normalize('NFKC').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
-/** "t12", also when it was written as "T12" or "12". */
-const byNumber = <T>(list: Map<string, T>, kind: string, id: string) => list.get(id.trim().toLowerCase().replace(/^(?=\d)/, kind))
-
 const isDay = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date) && dayjs(date).format('YYYY-MM-DD') === date
 /** Reports are written for the last year and planned for some months. Everything else is a wrong year. */
 const plausible = (date: string, today: string) => isDay(date) && date > shift(today, -400) && date < shift(today, 200)
-
-/** The times of a report, or only its length. null: neither of them is there. */
-function timesOf({ from, to, minutes }: Pick<StepRow, 'from' | 'to' | 'minutes'>, meeting?: VMeeting) {
-  const end = to === '24:00' ? '23:59' : to
-  if (from && end) return mins(from) < mins(end) ? { from, to: end, minutes: mins(end) - mins(from) } : null
-  if (from || end) {
-    const start = from ? mins(from) : mins(end) - minutes
-    return minutes && start >= 0 && start + minutes < 1440 ? { from: hhmm(start), to: hhmm(start + minutes), minutes } : null
-  }
-  return minutes ? { from: '', to: '', minutes } : meeting ? { from: meeting.from, to: meeting.to, minutes: mins(meeting.to) - mins(meeting.from) } : null
-}
 
 const customerOf = (row: StepRow, { customers }: Facts) => customers.get(aliasKey(row.customer))
 /** An older comment or a title is taken over with everything that the text of the facts cuts. */
@@ -66,6 +53,12 @@ type Heard = {
   said: string
   /** The engine was told about its mistakes before. */
   again: boolean
+  /** What of it is about the reports of this step. Before that it was about others, which are done. */
+  lately?: string
+  /** What of that came since the last step that is done. */
+  now?: string
+  /** What was looked up in this conversation. */
+  tables?: Table[]
 }
 /** What is known about the words in a message. It is the same for all the rows of a step. */
 function listener(facts: Facts, said: string, rows: StepRow[]) {
@@ -113,7 +106,7 @@ const nameIn = (said: string) => !!aliasKey(said.replace(MANY_DAYS, ' ').replace
 const IDLE = new Set('today yesterday tomorrow היום אתמול שלשום מחר from to until till and then the at on in for hours hour am pm מ עד ואז גם של שעות שעה בבוקר בצהריים בערב morning afternoon evening noon day יום חצי half whole מלא שלם sunday monday tuesday wednesday thursday friday saturday ראשון שני שלישי רביעי חמישי שישי שבת'.split(' '))
 
 /** What the person has to look at in a row: what the engine says it added, and what the app doubts. */
-function guessesOf(row: StepRow, task: Route | undefined, facts: Facts, listen: ReturnType<typeof listener>) {
+function guessesOf(row: StepRow, task: Route | undefined, times: Times | null, facts: Facts, listen: ReturnType<typeof listener>) {
   const named = listen.named(row.said), [only, ...others] = named, doubt: Guess[] = []
   // A name can be written in a way that only the engine understands. So one that the app knows is a contradiction only when it stands alone and got no row.
   const shared = words(only ?? '').filter(word => words(row.said).some(said => within(said, word))), both = shared.length > 0 && shared.every(word => words(task?.customerName ?? '').some(other => other === word))
@@ -122,13 +115,14 @@ function guessesOf(row: StepRow, task: Route | undefined, facts: Facts, listen: 
   // The only task of a customer who was named is no guess.
   const sure = task && named.has(task.customerName) && facts.routes.filter(route => route.customerName === task.customerName).length === 1
   // Nobody said this report, and it is none of the draft that stays: all of it is to be looked at.
-  const times = timesOf(row, byNumber(facts.meetings, 'm', row.meeting)), stays = facts.draft.some(old => old.date === row.date && old.routeId === (task?.id ?? '') &&
+  const stays = facts.draft.some(old => old.date === row.date && old.routeId === (task?.id ?? '') &&
     (row.from ? old.from === times?.from && old.to === times?.to : old.durationMinutes === row.minutes || mins(old.to) - mins(old.from) === row.minutes))
   const unsaid: Guess[] = (row.said.trim() ? listen.missing(row.said).length : !stays) ? ['day', 'task', 'hours'] : []
   if (task && !row.meeting && row.said.trim() && !named.size && !REFERS.test(row.said) && !nameIn(row.said) && !facts.draft.some(old => old.routeId === task.id)) unsaid.push('task')
   const day = dayIn(row.said, facts.today), clock = clockIn(row.said)
   if (day && day !== row.date) unsaid.push('day')
-  if (clock && times?.from && !clock(times.from, times.to)) unsaid.push('hours')
+  // "At random hours between 10 and 16" names no report from ten to four.
+  if (clock && times?.from && !clock(times.from, times.to) && !asksRandom(row.said)) unsaid.push('hours')
   return { named, doubt, all: [...new Set([...row.guessed.filter(what => what !== 'task' || !sure), ...doubt, ...unsaid])] }
 }
 
@@ -136,16 +130,17 @@ const list = (mistakes: string[]) => mistakes.length ? ['The app cannot take thi
   'Give the whole step again without these mistakes. If something is really open, ask the person.'].join('\n') : ''
 
 /** What is wrong with a report, a change or an edit, in words for the engine, or ''. */
-export function wrongRows(step: Step, facts: Facts, { said, again }: Heard): string {
-  if (step.kind === 'edit') return list(step.edits.flatMap((edit, i) => wrongEdit(edit, i, step.edits, facts)))
+export function wrongRows(step: Step, facts: Facts, { said, again, lately = said, now, tables }: Heard): string {
+  if (step.kind === 'edit') return list(step.edits.flatMap((edit, i) => wrongEdit(edit, i, step.edits, facts, { said, again })))
   if (step.kind !== 'report' && step.kind !== 'change') return ''
   if (step.kind === 'report' && facts.draft.length) return list(['There is a draft on the screen. Answer with "change" and give all its rows as they are after this message, together with new ones.'])
   if (step.kind === 'change' && !facts.draft.length) return list(['There is no draft on the screen. Use "report" for new reports and "edit" for reports that HRS has.'])
   if (step.rows.length > LIST_MAX) return list([`These are ${step.rows.length} reports. The app takes ${LIST_MAX} at once.`])
+  const meetings = step.rows.map(row => byNumber(facts.meetings, 'm', row.meeting)), hours = timesOfRows(step, meetings, facts, { said: lately, now, tables })
   const listen = listener(facts, said, step.rows), mistakes: string[] = [], timed: { i: number; date: string; from: string; to: string }[] = [], used = new Map<VMeeting, number>()
   step.rows.forEach((row, at) => {
     const i = at + 1, bad = (text: string) => mistakes.push(`Row ${i}: ${text}`)
-    const task = byNumber(facts.tasks, 't', row.task), meeting = byNumber(facts.meetings, 'm', row.meeting), times = timesOf(row, meeting)
+    const task = byNumber(facts.tasks, 't', row.task), meeting = meetings[at], times = hours[at]
     if (!plausible(row.date, facts.today)) bad(`${row.date || 'an empty date'} is no day to report on. Today is ${facts.today}.`)
     if (!times) bad(row.from || row.to || row.minutes ? `the times ${row.from || '?'}-${row.to || '?'} with ${row.minutes} minutes do not fit. The end is after the start on the same day.` : 'it has no hours. Give from and to, or minutes.')
     else if (times.from) {
@@ -166,14 +161,14 @@ export function wrongRows(step: Step, facts: Facts, { said, again }: Heard): str
     if (step.kind === 'report' && !row.said.trim()) bad('"said" is empty. Copy the words of the person that this report comes from.')
     const missing = listen.missing(row.said)
     if (missing.length) bad(`"said" is not in the message: ${missing.slice(0, 5).join(', ')}. Copy the words of the person.`)
-    const { named, doubt } = guessesOf(row, task, facts, listen)
+    const { named, doubt } = guessesOf(row, task, times, facts, listen)
     if (task && doubt.includes('task')) bad(`the person said "${row.said}", which names ${[...named][0]}. ${row.task} is a task of ${task.customerName}.`)
     if (doubt.includes('comment') && !row.guessed.includes('comment')) bad(`the comment has words that the person did not say: ${listen.own(row.comment).slice(0, 5).join(', ')}. Use their words. Only if they asked you to write it, put "comment" in guessed.`)
   })
   return list(mistakes)
 }
 
-function wrongEdit(edit: StepEdit, at: number, all: StepEdit[], facts: Facts): string[] {
+function wrongEdit(edit: StepEdit, at: number, all: StepEdit[], facts: Facts, { said, again }: Heard): string[] {
   const report = byNumber(facts.reports, 'r', edit.report), mistakes: string[] = [], bad = (text: string) => mistakes.push(`Edit ${at + 1}: ${text}`)
   if (!report) return [`Edit ${at + 1}: ${edit.report || 'an empty number'} is no report of the facts. Look for it, or ask which one is meant.`]
   if (all.findIndex(other => byNumber(facts.reports, 'r', other.report) === report) < at) bad(`${edit.report} is in this step twice.`)
@@ -181,21 +176,24 @@ function wrongEdit(edit: StepEdit, at: number, all: StepEdit[], facts: Facts): s
   if (edit.date && !plausible(edit.date, facts.today)) bad(`${edit.date} is no day to report on. Today is ${facts.today}.`)
   if (edit.task && !byNumber(facts.tasks, 't', edit.task)) bad(`${edit.task} is no task of the facts.`)
   if (edit.from && edit.to && !timesOf(edit)) bad(`the times ${edit.from}-${edit.to} do not fit. The end is after the start on the same day.`)
+  if (!again && oddEdit(edit, report, said)) bad(`${edit.from || '?'}-${edit.to || '?'} are no random hours of a workday. They begin on a quarter of an hour, such as 10:15, and lie between 09:00 and 18:00.`)
   if (!edit.from && !edit.to && !edit.minutes && !edit.task && !edit.comment.trim() && (!edit.date || edit.date === report.date)) bad(`nothing changes in ${edit.report}.`)
   return mistakes
 }
 
 /** The rows of a report or a change, as every other list of the app has them. */
-export function rowsOf(step: Step, facts: Facts, said: string): ListRow[] {
-  const listen = listener(facts, said, step.rows)
-  return step.rows.map((row): ListRow => {
-    const meeting = byNumber(facts.meetings, 'm', row.meeting), times = timesOf(row, meeting)!
+export function rowsOf(step: Step, facts: Facts, said: string, { lately = said, now, tables }: Pick<Heard, 'lately' | 'now' | 'tables'> = {}): ListRow[] {
+  const listen = listener(facts, said, step.rows), meetings = step.rows.map(row => byNumber(facts.meetings, 'm', row.meeting)), hours = timesOfRows(step, meetings, facts, { said: lately, now, tables })
+  // Several reports of a day stand one behind the other (newBatch). At random hours each of them is drawn.
+  const drawn = asksRandom(lately) ? { turn: undefined } : {}
+  return step.rows.map((row, i): ListRow => {
+    const meeting = meetings[i], times = hours[i]!
     const task = byNumber(facts.tasks, 't', row.task), customer = task?.customerName ?? customerOf(row, facts)
     const own = facts.routes.filter(route => route.customerName === customer), route = task ?? (own.length === 1 ? own[0] : undefined)
-    const guessed = guessesOf(row, task, facts, listen).all, open = !route || guessed.includes('task')
+    const guessed = guessesOf(row, task, times, facts, listen).all, open = !route || guessed.includes('task')
     return {
       date: row.date, from: times.from, to: times.to, comment: wholeOf(row.comment, facts) || meeting?.subject.trim() || DEFAULT_WORK_NOTE, routeId: route?.id ?? '', defaultHours: false,
-      ...(times.from ? {} : { durationMinutes: times.minutes }),
+      ...(times.from ? {} : { durationMinutes: times.minutes, ...drawn }),
       // The tasks of this customer are offered above the list as long as it is not certain which one is meant.
       ...(open && customer ? { customerName: customer, candidateIds: own.map(({ id }) => id) } : {}),
       ...(!customer && row.customer.trim() ? { aliasSource: row.customer.trim() } : {}),
@@ -205,7 +203,7 @@ export function rowsOf(step: Step, facts: Facts, said: string): ListRow[] {
   }).sort((a, b) => a.date.localeCompare(b.date) || (a.from || '~').localeCompare(b.from || '~'))
 }
 
-/** A change leaves a guess where it was, unless what was guessed is another one now. */
+/** A change leaves a guess where it was, unless what was guessed is another one now. Times that the app drew are still its own. */
 export function keepGuesses(was: ListRow[], rows: ListRow[]): ListRow[] {
   const same: Record<Guess, (a: ListRow, b: ListRow) => boolean> = {
     day: () => true, task: (a, b) => a.routeId === b.routeId, comment: (a, b) => a.comment === b.comment,
@@ -213,8 +211,8 @@ export function keepGuesses(was: ListRow[], rows: ListRow[]): ListRow[] {
   }
   return rows.map(row => {
     const kept = was.filter(old => old.date === row.date).flatMap(old => (old.guessed ?? []).filter(what => same[what](old, row) && old.routeId === row.routeId))
-    const guessed = [...new Set([...row.guessed ?? [], ...kept])]
-    return guessed.length ? { ...row, guessed } : row
+    const guessed = [...new Set([...row.guessed ?? [], ...kept])], suggested = !!row.from && was.some(old => old.suggested && old.date === row.date && same.hours(old, row))
+    return { ...row, ...(guessed.length ? { guessed } : {}), ...(suggested ? { suggested } : {}) }
   })
 }
 

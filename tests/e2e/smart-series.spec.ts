@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { smartCatalog } from '../../src/smartLog'
 import { cutNote } from '../../src/smartNote'
+import { placeSlots } from '../../src/smartSlots'
 import { planV2 } from '../../src/smartV2Plan'
 import type { VContext } from '../../src/smartV2Types'
 
@@ -76,7 +77,7 @@ test('what is missing is asked, and an answer completes the same sentence',async
 
 // December so far: 10 has 4h, 13, 17 and 21 are empty, 14 has 6h, 16 is a holiday, 22 lacks half an hour, today is empty.
 const logged:Record<number,number>={10:240,13:0,14:360,17:0,21:0,22:510,23:0}
-const gaps=(over:Partial<VContext>={}):VContext=>({...ctx(['2026-12-16']),random:()=>0.5,...over,
+const gaps=(over:Partial<VContext>={}):VContext=>({...ctx(['2026-12-16']),...over,
   days:async dates=>Object.fromEntries(dates.map(d=>{const n=Number(d.slice(8)),free=off(d,['2026-12-16']),dec=d.startsWith('2026-12')
     return [d,{date:d,target:free?0:540,logged:free?0:dec?logged[n]??540:n===10?300:540,holiday:d==='2026-12-16',entries:[]}]}))})
 const fill=async(text:string,over?:Partial<VContext>,hints?:any)=>{
@@ -110,7 +111,7 @@ test('nothing missing is a plain note, not a question',async()=>{
   expect((await fill('תשלים לי ימים חסרים Acme')).message).toBe('Missing from 1 Dec to 22 Dec: 35:30 on 6 days. Today is not included. Uncheck days you did not work and set the real hours.')
 })
 
-test('random hours on missing days vary the start of a whole day, keep its amount and keep the typed note',async()=>{
+test('random hours on missing days leave the times to the app, keep the amount and keep the typed note',async()=>{
   const note='מענה על שאלות, מעבר על מסמכים עם Acme'
   const op=(o:object)=>({action:'fill',customer:'',task:'',note:'',day:'',until:'',exclude:'',period:'workdays',scope:'ambiguous',amount:'',start:'',end:'',target:'',toCustomer:'',...o})
   // The real model named the customer but no days, which used to complete the selected day only.
@@ -118,12 +119,11 @@ test('random hours on missing days vary the start of a whole day, keep its amoun
   for(const hints of [undefined,model]){
     const got=await fill('תשלים לי את הימים שחסרים לי שעות עם Galit בשעות רנדומליות - הערה: '+note,{},hints)
     expect(got.days).toEqual(missing)
-    for(const row of got.rows)expect(row).toMatchObject({comment:note,routeId:'',customerName:'Galit Care'})
-    const whole=got.rows.filter(r=>r.durationMinutes===540), at=(s:string)=>Number(s.slice(0,2))*60+Number(s.slice(3))
-    expect(new Set(whole.map(r=>r.from)).size).toBe(3)
-    for(const r of whole){expect(at(r.to)-at(r.from)).toBe(540);expect(at(r.from)).toBeGreaterThanOrEqual(480);expect(at(r.from)).toBeLessThanOrEqual(600)}
-    // Partly reported days are placed later in the time that is really free.
-    for(const r of got.rows.filter(r=>r.durationMinutes!==540))expect(r).toMatchObject({from:'',to:''})
+    // It finds the free time of every day between nine and six, so a whole day is never earlier or later than that.
+    for(const row of got.rows)expect(row).toMatchObject({from:'',to:'',comment:note,routeId:'',customerName:'Galit Care'})
+    const placed=placeSlots(got.rows,Object.fromEntries(got.rows.map(r=>[r.date,'free' as const])))
+    expect(placed.filter(r=>r.durationMinutes===540).map(r=>`${r.from}-${r.to}`)).toEqual(Array(3).fill('09:00-18:00'))
+    for(const r of placed){expect(r.from>='09:00'&&r.to<='18:00').toBe(true);expect(r.from).toMatch(/:(00|15|30|45)$/)}
   }
   // Shares go through the general engine, on all the missing days as well.
   const shared=await fill('תשלים ימים חסרים 60% Acme והשאר Galit',{},{...model,v2:[op({customer:'Acme',amount:'60%'}),op({customer:'Galit',amount:'השאר'})]})

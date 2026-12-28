@@ -1,5 +1,11 @@
 # HRS Desktop Changelog
 
+## 1.0.35
+
+- A report on a shared task counts in that task, in its cap and in its Jira item, also on days before you created the task. HRS gets the original task, as always. What you have already logged on such days is connected by itself, without a second report in HRS.
+- Hours that you do not name are on a quarter of an hour between 09:00 and 18:00.
+- When a cap has less left than your reports need, you see it before you log them. **Change cap** stands beside it and in **My projects**, for the person who set the cap and for managers.
+
 ## 1.0.34
 
 Everything since 1.0.22. The versions between them were only tried out.

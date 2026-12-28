@@ -3,10 +3,11 @@ import type { PlanRow } from './smartPlan'
 /** reported: the meetings of the calendar whose report HRS already has, by their key. */
 export type SmartDay = 'free'|'occupied'|'holiday'|'unknown'|'pendingCheck'|{occupied:{taskId?:number;from:string;to:string;minutes?:number;comment?:string}[];absence?:boolean;reported?:string[]}
 // A span may carry its numeric HRS task. No task means unknown, which never shares time.
-type Span = [number,number,(number|undefined)?]
+export type Span = [number,number,(number|undefined)?]
 type Slotted<T> = T & {suggested?:boolean;noSlot?:boolean}
 
-const OPEN = 540, CLOSE = 1080, STEP = 15
+/** The hours that the app chooses itself: from 09:00 to 18:00, on every quarter of an hour. */
+export const OPEN = 540, CLOSE = 1080, STEP = 15
 const mins = (v:unknown) => {
   const m = typeof v === 'string' ? /^([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/.exec(v.trim()) : null
   return m ? +m[1]*60 + +m[2] : null
@@ -35,6 +36,9 @@ const room = (rest:number[],busy:Span[]) => {
   }
   return n
 }
+
+/** Reports of these lengths all find a free time on this day. */
+export const fitsIn = (lengths:number[],taken:Span[]) => room([...lengths].sort((a,b)=>b-a),taken) === lengths.length
 
 const over = (s:number,d:number,busy:Span[]) => busy.reduce((n,[a,b])=>n+Math.max(0,Math.min(b,s+d)-Math.max(a,s)),0)
 

@@ -8,6 +8,7 @@ import type { Goal } from '../commitments'
 import { NOT_SET_UP } from '../plainWords'
 import { capPercent, capTone, useProjectUsage } from '../projectUsage'
 import { getGlobalProjectCapMinutes, getSharedProjectKey } from '../sharedProjects'
+import type { Cap } from './CapNotes'
 import './QuickProjectCaps.css'
 
 type OwnRow = { date: string; customer: string; project: string; minutes: number; task: string; taskId: string | null; missionId: string | null }
@@ -26,8 +27,11 @@ type QuickProjectCapsProps = {
   onRetryGoals?: () => void
   /** True while the user writes a report: only the title line stays, and a click opens the list anyway. */
   folded?: boolean
+  /** The cap of a project, or of its shared task, as it can be changed. */
+  capOf?: (customer: string, project: string, taskId?: string) => Cap | null
+  onCap?: (cap: Cap, used: number | null) => void
 }
-type TaskLine = { key: string; name: string; minutes: number; capMinutes: number | null; usedMinutes: number | null }
+type TaskLine = { key: string; /** The shared task that it is. */ id?: string; name: string; minutes: number; capMinutes: number | null; usedMinutes: number | null }
 type ProjectLine = { key: string; names: string[]; customer: string; project: string; minutes: number; capMinutes: number | null; tasks: TaskLine[] }
 
 const MAX_PROJECTS = 6
@@ -76,7 +80,7 @@ function buildProjects(month: string, today: string, rows: OwnRow[], missions: P
     if (!task) {
       const capMinutes = mapped && isLive(mapped) && isPositive(mapped.cappedHours) ? mapped.cappedHours * 60 : null
       const used = mapped ? taskUsage?.[mapped.id]?.usedSeconds : undefined
-      task = { key: taskKey, name: (mapped && text(mapped.name)) || label || 'Untitled task', minutes: 0, capMinutes, usedMinutes: capMinutes !== null && isUsage(used) ? used / 60 : null }
+      task = { key: taskKey, id: mapped?.id, name: (mapped && text(mapped.name)) || label || 'Untitled task', minutes: 0, capMinutes, usedMinutes: capMinutes !== null && isUsage(used) ? used / 60 : null }
       tasks.set(taskKey, task)
     }
     task.minutes += row.minutes
@@ -148,12 +152,13 @@ function CapBar({ label, name, cap, used }: { label: 'Cap' | 'Task cap'; name: s
 }
 
 /** The cap of one shared task with its hours, also under the task that was chosen in Manual report. */
-export function TaskCap({ name, cap, used }: { name: string; cap: number; used: number | null }) {
-  if (used === null) return <span className="quick-project-under">Task cap {clock(cap)} · the hours used are unavailable right now</span>
+export function TaskCap({ name, cap, used, change }: { name: string; cap: number; used: number | null; change?: ReactNode }) {
+  if (used === null) return <span className="quick-project-under">Task cap {clock(cap)} · the hours used are unavailable right now {change}</span>
   return (
     <span className="quick-project-under">
       <CapBar label="Task cap" name={name} cap={cap} used={used} />
       <span className="tu-num">{clock(used)} / {clock(cap)}</span>
+      {change}
     </span>
   )
 }
@@ -186,8 +191,13 @@ function goalLeft(goal: Goal, monthOver: boolean) {
 }
 
 /** What one click adds: everything behind the two bars in words, and the tasks. */
-function Details({ project, name, goal, outside, used, monthOver }: { project: ProjectLine; name: string; goal?: Goal; outside: number; used: number | null | undefined; monthOver: boolean }) {
+function Details({ project, name, goal, outside, used, monthOver, capOf, onCap }: Pick<QuickProjectCapsProps, 'capOf' | 'onCap'> & { project: ProjectLine; name: string; goal?: Goal; outside: number; used: number | null | undefined; monthOver: boolean }) {
   const facts: [term: string, value: ReactNode][] = []
+  // Who set a cap or is a manager changes it here.
+  const change = (spent: number | null | undefined, taskId?: string) => {
+    const cap = onCap && capOf?.(project.customer, project.project, taskId)
+    return cap?.mine ? <button type="button" className="tu-link" aria-label={`Change the cap of ${cap.name}`} onClick={() => onCap!(cap, spent ?? null)}>Change</button> : null
+  }
   if (goal) {
     const share = `${Math.round(goal.percent * 100) / 100}% of my time`
     if (goal.target > 0) {
@@ -202,15 +212,11 @@ function Details({ project, name, goal, outside, used, monthOver }: { project: P
     }
   }
   if (project.capMinutes !== null) {
-    const cap = project.capMinutes
-    const percent = capPercent(used, cap)
-    if (percent === null) {
-      facts.push(['Project cap', `${clock(cap)} · ${used === undefined ? 'loading the hours used…' : 'the hours used are unavailable right now'}`])
-    } else {
-      const left = Math.round(cap - (used ?? 0))
-      facts.push(['Project cap', <>{clock(used ?? 0)} / {clock(cap)} · {left >= 0 ? `${clock(left)} left` : <span className="tu-bad">{clock(-left)} over</span>}</>])
-      facts.push(['Counted', 'Everybody, since the cap was set'])
-    }
+    const cap = project.capMinutes, known = capPercent(used, cap) !== null, left = Math.round(cap - (used ?? 0))
+    const state = !known ? `${clock(cap)} · ${used === undefined ? 'loading the hours used…' : 'the hours used are unavailable right now'}`
+      : <>{clock(used ?? 0)} / {clock(cap)} · {left >= 0 ? `${clock(left)} left` : <span className="tu-bad">{clock(-left)} over</span>}</>
+    facts.push(['Project cap', <>{state} {change(used)}</>])
+    if (known) facts.push(['Counted', 'Everybody, since the cap was set'])
   }
   return (
     <>
@@ -232,7 +238,7 @@ function Details({ project, name, goal, outside, used, monthOver }: { project: P
                 <bdi>{task.name}</bdi>
                 <span className="tu-num tu-end" title="My hours this month">{clock(task.minutes)}</span>
               </span>
-              {task.capMinutes !== null && <TaskCap name={task.name} cap={task.capMinutes} used={task.usedMinutes} />}
+              {task.capMinutes !== null && <TaskCap name={task.name} cap={task.capMinutes} used={task.usedMinutes} change={task.id && change(task.usedMinutes, task.id)} />}
             </li>
           ))}
         </ul>
@@ -251,7 +257,7 @@ function fullestTask(tasks: TaskLine[]) {
   return best
 }
 
-type ProjectRowProps = {
+type ProjectRowProps = Pick<QuickProjectCapsProps, 'capOf' | 'onCap'> & {
   project: ProjectLine
   goal?: Goal
   /** My minutes of the month before or after the dates of my allocation. */
@@ -263,7 +269,7 @@ type ProjectRowProps = {
   onToggle: () => void
 }
 
-function ProjectRow({ project, goal, outside, used, monthOver, isOpen, onToggle }: ProjectRowProps) {
+function ProjectRow({ project, goal, outside, used, monthOver, isOpen, onToggle, capOf, onCap }: ProjectRowProps) {
   const detailId = useId()
   const name = project.names.join(' / ')
   const target = goal && goal.target > 0 ? goal : null
@@ -304,14 +310,14 @@ function ProjectRow({ project, goal, outside, used, monthOver, isOpen, onToggle 
       </div>
       {isOpen && (
         <div id={detailId} className="tu-inside quick-project-details">
-          <Details project={project} name={name} goal={goal} outside={outside} used={used} monthOver={monthOver} />
+          <Details project={project} name={name} goal={goal} outside={outside} used={used} monthOver={monthOver} capOf={capOf} onCap={onCap} />
         </div>
       )}
     </li>
   )
 }
 
-export function QuickProjectCaps({ month, today, owner, rows, missions, revision, taskUsage, goals, goalsError = '', onRetryGoals, folded = false }: QuickProjectCapsProps) {
+export function QuickProjectCaps({ month, today, owner, rows, missions, revision, taskUsage, goals, goalsError = '', onRetryGoals, folded = false, capOf, onCap }: QuickProjectCapsProps) {
   const baseId = useId()
   const built = useMemo(() => buildProjects(month, today, rows, missions, taskUsage), [month, today, rows, missions, taskUsage])
   const later = useMemo(
@@ -373,6 +379,8 @@ export function QuickProjectCaps({ month, today, owner, rows, missions, revision
                 used={usage[project.key]}
                 monthOver={monthOver}
                 isOpen={Boolean(open[key])}
+                capOf={capOf}
+                onCap={onCap}
                 onToggle={() => glide(() => setOpen(previous => ({ ...previous, [key]: !previous[key] })))}
               />
             )

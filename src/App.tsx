@@ -69,6 +69,7 @@ import { useDebouncedValue } from '@mantine/hooks'
 import { FixedSizeList, type ListChildComponentProps } from 'react-window'
 import * as XLSX from 'xlsx'
 import LiquidGlass from 'liquid-glass-react'
+import { typedHours } from './capForecast'
 import { clock } from './clock'
 import {
   aggregateSharedProjects,
@@ -76,9 +77,11 @@ import {
   countsFrom,
   CUMULATIVE_USAGE_RANGE,
   dayInIsrael,
+  capShort,
   getGlobalProjectCapMinutes,
   getSharedProjectKey,
   hoursOfProject,
+  projectCapOf,
   employeeKey,
   mergeProjectUsageContributors,
   notCounted,
@@ -105,7 +108,7 @@ import {
 } from './reportExport'
 import { profileForReportSync, profileOrAway, requiresEmployeeAction, validEmployeeId, DIFFERENT_ACCOUNT, MISSING_EMPLOYEE_MAPPING, TEAM_DATA_AWAY, WRONG_REPORT_ACCOUNT } from './reportProfile'
 import { useAskAgain } from './teamConnection'
-import { changedRoutes, everUsed, legacyRoutesForDay, readRoutes, routesFromTeam, useReportRoutes } from './reportRouting'
+import { changedRoutes, earlyReports, everUsed, keepEarly, legacyRoutesForDay, readEarly, readRoutes, routesFromTeam, useReportRoutes } from './reportRouting'
 import { findUnconfirmed, outstanding, outstandingDates, pendingWarning, stageDay, verifyDay } from './dayRecovery'
 import { pendingDay, retryDate, unownedDay, unownedNote } from './reportSyncScope'
 import { createDayTimes, dayLook, isKnown, type KnownDay } from './dayTimes'
@@ -149,13 +152,14 @@ import { TrayControls, TrayGate } from './components/TrayFrame'
 import { ExportDialog } from './components/ExportDialog'
 import { DamagedSettings, DraftNote, GoneNote, LogMessages } from './components/LogMessages'
 import { MEETING_JIRA, MEETING_NEEDS, MeetingDialog } from './components/MeetingDialog'
-import { AddTaskDialog, DeleteTaskDialog, NAME_NEEDED, RenameShortcutDialog, RenameTaskDialog, TASK_NEEDS } from './components/TaskDialogs'
+import type { Cap } from './components/CapNotes'
+import { AddTaskDialog, CapDialog, DeleteTaskDialog, NAME_NEEDED, RenameShortcutDialog, RenameTaskDialog, TASK_NEEDS } from './components/TaskDialogs'
 import './components/TrayLog.css'
 import { keepFocus, keepFocusAt } from './components/focus'
 import { useSettled } from './components/TrayDialog'
 import { DoneMark, Glide, MonthTurn, still, Tick } from './components/motion'
 import { entryDirection } from './smartNote'
-import { smartCatalog } from './smartLog'
+import { smartCatalog, type Route } from './smartLog'
 import { checkedText, settleDay, type SaveAnswer, type SmartRowFill } from './smartRun'
 import { niceDate } from './smartBatch'
 import { REMOVES } from './ai/words'
@@ -173,6 +177,7 @@ import { useMyCommitments } from './components/Commitments'
 import { MonthWaiting, MyMonth, type MonthSharing } from './components/MyMonth'
 import { sharedWithMe } from './monthModel'
 import { Team, TEAM_START } from './components/Team'
+import { capNames } from './components/TeamCaps'
 import { messageOf } from './loads'
 import { addTasks, tasksOf } from './pastTasks'
 import { expireCapUsage, personHours, useTeamHours } from './teamData'
@@ -2404,6 +2409,8 @@ export default function App() {
   const [sharedFictiveTasks, setSharedFictiveTasks] = useState<ProjectMission[]>([])
   const [pastSharedTasks, setPastSharedTasks] = useState<ProjectMission[]>([])
   const sharedTasksRead = useRef({ asked: 0, known: 0 })
+  /** First days that were moved here. A save that is under way still has the tasks as they were. */
+  const movedStarts = useRef(new Map<string, string>())
   const [sharedProjectHours, setSharedProjectHours] = useState<SharedProjectHours[]>([])
   /** The task that is asked about before it is deleted. */
   const [taskToDelete, setTaskToDelete] = useState<{ mission: ProjectMission; open: boolean; error: string | null } | null>(null)
@@ -2538,6 +2545,7 @@ export default function App() {
   /** The new task of the last try, as long as it is not finished. Its issue is in Jira already, or it may be. */
   const unfinishedTask = useRef<{ customer: string; name: string; issueKey?: string; missionId?: string } | null>(null)
   const [recentQuickLogContextId, setRecentQuickLogContextId] = useState<string | null>(null)
+  const [capChange, setCapChange] = useState<{ open: boolean; cap: Cap; hours: string | number; used: number | null; needs: number; busy: boolean; error: string } | null>(null)
   const [sharedTaskRenameId, setSharedTaskRenameId] = useState<string | null>(null)
   const [sharedTaskRenameDraft, setSharedTaskRenameDraft] = useState('')
   const [sharedTaskRenameSaving, setSharedTaskRenameSaving] = useState(false)
@@ -2839,6 +2847,9 @@ export default function App() {
   }, [projectManagementConfig?.missions, sharedFictiveTasks])
   /** Also the deleted shared tasks, for the reports that belong to them. Nothing new is logged on those. */
   const reportMissions = useMemo(() => [...allProjectMissions, ...pastSharedTasks], [allProjectMissions, pastSharedTasks])
+  // A save goes on for seconds. Its day is copied with the tasks as they are then, like its links.
+  const missionsNow = useRef(reportMissions)
+  missionsNow.current = reportMissions
   const sharedFictiveTaskNameSignature = useMemo(
     () =>
       sharedFictiveTasks
@@ -3912,7 +3923,8 @@ export default function App() {
   const calendarDayKey = onDraftDay ? draftDay : chosenDayKey
   // Built only while Smart Log is on screen or works; kept as it is while Smart Log waits on another tab.
   const baseRoutes = useWhile(isTray && loggedIn && ((smartOpen && smartShown) || smart.working), isTray && loggedIn && smartOpen, [],
-    () => smartCatalog(logs,allProjectMissions,hiddenProjects,jiraCustomerAliases),[logs,allProjectMissions,hiddenProjects,jiraCustomerAliases])
+    () => smartCatalog(logs,allProjectMissions,hiddenProjects,jiraCustomerAliases,fixedStart),
+    [logs,allProjectMissions,hiddenProjects,jiraCustomerAliases,supabaseStatus?.profile?.id,supabaseStatus?.profile?.role])
   // Learned nicknames are per account: no scope until both the server and the profile are known. What a phone keeps belongs to one person anyway.
   const aliasScope = !loggedIn || !activeSession ? '' : isWeb ? 'phone' : supabaseStatus?.url && supabaseStatus.profile?.id ? routeScope : ''
   const [desktopNicknames,setDesktopNicknames] = useState<AliasBook['items']>()
@@ -5182,7 +5194,7 @@ export default function App() {
     const employeeName =
       profile.display_name || profile.email || `Employee ${employeeId}`
     const rows: Array<Record<string, unknown>> = []
-    const missions = reportMissions
+    const missions = missionsNow.current.map(started)
     for (const day of report.days) {
       day.reports.forEach((entry, index) => {
         const meta = taskMetaById.get(entry.taskId)
@@ -5883,7 +5895,8 @@ export default function App() {
       setSharedCapsFailed(false)
       setSharedFictiveTasksAvailable(result.available)
       setSharedProjectHoursAvailable(result.globalHoursAvailable)
-      setSharedFictiveTasks(result.tasks)
+      // An answer that was on its way while a first day was moved still has the old one.
+      setSharedFictiveTasks(result.tasks.map(started))
       if (result.past) setPastSharedTasks(result.past)
       setSharedProjectHours(result.projectHours ?? [])
       if (result.available) {
@@ -5961,6 +5974,28 @@ export default function App() {
     }
     sharedFictiveMigrationInFlightRef.current = false
     if (published) await loadSharedFictiveTasks()
+  }
+
+  /** Who made a shared task changes it for everybody, and so does a manager. A task of this computer is one's own. */
+  function mayChange(task: ProjectMission) {
+    return !task.shared || supabaseStatus?.profile?.role === 'manager' || (!!task.createdBy && task.createdBy === supabaseStatus?.profile?.id)
+  }
+  function started(task: ProjectMission) {
+    const at = movedStarts.current.get(task.id)
+    return at && Date.parse(at) < Date.parse(task.createdAt) ? { ...task, createdAt: at } : task
+  }
+  /** The hours of a shared task count from its first day on. A report of an earlier day moves that day back. */
+  async function countFrom(task: ProjectMission, date: string) {
+    const now = started(task)
+    if (date >= countsFrom(now) || !mayChange(now)) return now
+    const { createdAt } = await window.hrs.startSharedFictiveTask(now.id, date)
+    movedStarts.current.set(now.id, createdAt)
+    setSharedFictiveTasks(tasks => tasks.map(started))
+    return started(now)
+  }
+  /** The first day of a task that this person cannot move, '' of every other one. */
+  function fixedStart(task?: ProjectMission | null) {
+    return task && mayChange(task) ? '' : countsFrom(task)
   }
 
   function showSharedTask(shared: ProjectMission) {
@@ -10010,9 +10045,10 @@ export default function App() {
     }
   }
 
-  // minutes are what the project gains. A moved report can bring more to the cap of its new task: taskMinutes.
-  type Addition = { slots: {from:string;to:string}[]; taskId: number; mission: ProjectMission | null; minutes: number; customer: string; project: string
-    taskMinutes?: (cap: ProjectMission) => number }
+  // minutes are what the project gains, which can depend on the project. A moved report can bring more to the cap of its new task: taskMinutes.
+  // keeps: the report stays on its task, so it moves no first day.
+  type Addition = { slots: {from:string;to:string}[]; taskId: number; mission: ProjectMission | null; keeps?: boolean; customer: string; project: string
+    minutes: number | ((customer: string, project: string) => number); taskMinutes?: (cap: ProjectMission) => number }
   async function reserveHours(date: string, additions: Addition[]) {
     const reservations: string[] = []
     const release = async () => {
@@ -10024,7 +10060,7 @@ export default function App() {
     const check = (id:string, name:string, used:number, extra:number, limit:number) => {
       const total = (pending.get(id) || 0) + extra
       pending.set(id, total)
-      if (used + total > limit) throw Error(name + ' is capped at ' + clock(limit) + '. Used so far: ' + clock(used) + ', so this does not fit.')
+      if (used + total > limit) throw Error(capShort(name, used, limit, total))
     }
     // A cap refuses only what is known not to fit. Without an answer of the team data my own hours of this month count.
     const mine = async (used: (reports: ReportItem[]) => number) => {
@@ -10032,16 +10068,21 @@ export default function App() {
       return readReports(start, end, true).then(({days}) =>
         used(days.flatMap(d => d.reports.map((r,dayIndex) => ({...r,dateKey:d.date,dayIndex})))), () => 0)
     }
+    const holds: {begins: ProjectMission | null; day: string; task?: ProjectMission; customer: string; project: string; held: number; capped: boolean}[] = []
     try {
       for (const added of additions) {
-        const {taskId, minutes, taskMinutes = () => minutes} = added
-        // Before its first day nothing counts in a shared task and the server reserves nothing for it: these are hours of its HRS task.
-        const mission = countedIn(added.mission, date), plain = added.mission && !mission && taskMetaById.get(taskId)
+        const {taskId} = added, goal = added.mission && started(added.mission)
+        // A report of an earlier day moves the first day of a task that this person may change.
+        const begins = goal && !added.keeps && date < countsFrom(goal) && mayChange(goal) ? goal : null
+        // Before its first day nothing counts in any other shared task and the server reserves nothing for it: these are hours of its HRS task.
+        const mission = begins ?? countedIn(goal, date), plain = goal && !mission && taskMetaById.get(taskId)
         const {customer, project} = plain ? countsFor(plain) : added
-        const projectCap = getGlobalProjectCapMinutes(allProjectMissions, customer, project)
+        const minutes = typeof added.minutes === 'number' ? added.minutes : added.minutes(customer, project)
+        const {taskMinutes = () => minutes} = added
+        const set = projectCapOf(allProjectMissions, customer, project), projectCap = set && date >= set.from ? set.minutes : 0
         if (projectCap > 0 && minutes > 0) {
           const usage = await loadSupabaseProjectUsage(customer, project)
-          check('project:' + getSharedProjectKey(customer, project), customer + ' / ' + project,
+          check('project:' + getSharedProjectKey(customer, project), placeName(customer, project),
             usage ? Math.ceil(usage.usedSeconds / 60) : await mine(rows => getProjectUsedMinutesFromReports(customer, project, rows)), minutes, projectCap)
         }
         const linked = (mission ? [mission] : allProjectMissions.filter(m =>
@@ -10054,17 +10095,28 @@ export default function App() {
         const shared = linked.filter(m => m.shared)
         if (shared.length > 1) throw Error('Select the specific shared task to verify its cap.')
         // The server checks one length against the shared task and its project together.
-        const held = Math.max(minutes, ...shared.map(taskMinutes))
-        if (held > 0 && (projectCap > 0 || shared.length)) {
-          const hold = await profileForReportSync(window.hrs, supabaseStatus?.profile?.id).then(({profile}) => window.hrs.reserveReportCapacity({
-            expectedProfileId: profile.id, employeeId: profile.employee_id, customer, project,
-            sharedTaskId: shared[0]?.id ?? null, seconds: held * 60, reportDate: date
-          })).catch(error => {
-            if (/cap reached|Shared task changed/.test(String(error))) throw error
-          })
-          if (hold) reservations.push(hold)
-        }
+        // Before the first day of a task the server holds nothing in it, so the hours are held on that day. A cap of the project
+        // that began in between does not count for this report.
+        const day = begins && shared.length && !(set && date < set.from) ? countsFrom(begins) : date
+        holds.push({begins, day, task: shared[0], customer, project, held: Math.max(minutes, ...shared.map(taskMinutes)), capped: projectCap > 0 || shared.length > 0})
       }
+      // Without an answer the report is saved all the same, and its hours come into the task later, by themselves.
+      const begin = async (task: ProjectMission | null) => { if (task) await countFrom(task, date).catch(() => {}) }
+      for (const {begins, day, task, customer, project, held, capped} of holds) {
+        if (!(held > 0) || !capped) continue
+        if (task && day === date) await begin(begins)
+        const hold = await profileForReportSync(window.hrs, supabaseStatus?.profile?.id).then(({profile}) => window.hrs.reserveReportCapacity({
+          expectedProfileId: profile.id, employeeId: profile.employee_id, customer, project,
+          sharedTaskId: (task && countedIn(started(task), day)?.id) ?? null, seconds: held * 60, reportDate: day
+        })).catch(error => {
+          // The server also counts the hours of colleagues that this person does not see.
+          if (/cap reached/.test(String(error))) throw Error(`${/Shared task cap/.test(String(error)) ? task?.name : placeName(customer, project)} has less than ${clock(held)} left of its cap. The hours of colleagues count too.`)
+          if (/Shared task changed/.test(String(error))) throw error
+        })
+        if (hold) reservations.push(hold)
+      }
+      // Only now it is known that all of them fit, so a refused report moves no first day.
+      for (const {begins} of holds) await begin(begins)
       return release
     } catch (error) {
       await release()
@@ -10384,22 +10436,21 @@ export default function App() {
         if (next) forgetMission(map,date,row,others)
         if (missionId) map[buildReportMissionMapKey(missionFields(date,row))] = missionId
       }
-      const was = countsFor(taskMetaById.get(old.taskId),mission,old.projectInstance)
+      const base = taskMetaById.get(old.taskId), was = countsFor(base,mission,old.projectInstance)
       const now = next ? countsFor(next.task,next.mission) : was
-      // Where the hours count: before the first day of a shared task in the HRS task behind it.
-      const place = (task:WorkLog|undefined, m:ProjectMission|null, instance = '') => countsFor(task,task ? countedIn(m,date) : m,instance)
-      const past = pastSharedTasks.find(m => m.id === unknownMission) ?? null
-      const leaves = place(taskMetaById.get(old.taskId),mission ?? past,old.projectInstance), joins = next ? place(next.task,next.mission) : leaves
+      const past = pastSharedTasks.find(m => m.id === unknownMission) ?? null, held = countedIn(mission ?? past,date)
+      // Where the hours count until now: before the first day of a shared task in the HRS task behind it.
+      const leaves = countsFor(base,base ? held : mission ?? past,old.projectInstance), joins = goal || next ? now : leaves
       const full = parseHoursHHMMToMinutes(row.hours_HHMM)
       const added = full - parseHoursHHMMToMinutes(old.hours_HHMM)
-      // Of a shared task that is not loaded the project is unknown, so leaving it counts as a move to another project.
-      const same = !next || (!unknownMission && getSharedProjectKey(leaves.customer,leaves.project) === getSharedProjectKey(joins.customer,joins.project))
-      const minutes = same ? added : full
-      if (minutes > 0 && !joins.customer)
+      if ((next || added > 0) && !joins.customer)
         throw Error('Refresh tasks to verify this report’s project cap before increasing its hours.')
-      additions.push({slots:[row],taskId:row.taskId,mission:goal,minutes,...joins,
+      additions.push({slots:[row],taskId:row.taskId,mission:goal,keeps:!next,...joins,
+        // Of a shared task that is not loaded the project is unknown, so leaving it counts as a move to another project.
+        minutes: (customer,project) => !next || (!unknownMission &&
+          getSharedProjectKey(leaves.customer,leaves.project) === getSharedProjectKey(customer,project)) ? added : full,
         // A cap that already holds the old hours gains only the difference.
-        taskMinutes: cap => cap.id === mission?.id ||
+        taskMinutes: cap => cap.id === held?.id ||
           (!cap.virtual && (cap.hrsTaskIds ?? []).map(String).includes(String(old.taskId))) ? added : full})
       if (next?.mission?.virtual && (!next.mission.jiraIssueKey?.trim() || !await jiraIsReady())) throw Error(noJira(JIRA_NEEDED))
       rest.splice(rest.indexOf(old),1)
@@ -11392,12 +11443,7 @@ export default function App() {
     const virtualMission = missionId
       ? allProjectMissions.find(mission => mission.id === missionId && mission.virtual)
       : null
-    const canDeleteVirtualMission = Boolean(
-      virtualMission &&
-        (!virtualMission.shared ||
-          supabaseStatus?.profile?.role === 'manager' ||
-          virtualMission.createdBy === supabaseStatus?.profile?.id)
-    )
+    const canDeleteVirtualMission = Boolean(virtualMission && mayChange(virtualMission))
 
     return (
       <Group justify="space-between" align="center" wrap="nowrap" gap="xs" className="task-select-option">
@@ -12011,6 +12057,35 @@ export default function App() {
       void syncHrsMonthToSupabaseReliably(month.toDate())
     }
   }, [loggedIn, activeSession, hrsUser, canCopyDays, supabaseStatus?.profile?.id, supabaseStatus?.profile?.employee_id, pendingReportSyncMonths, reportMissionMap])
+
+  // Reports of days before their shared task began, from an older version or from a save that the team data did not answer:
+  // a task of one's own begins with the first of them. Once a report counts, whoever moved the first day, its day is copied
+  // again. Nothing is written in HRS.
+  const startsAsked = useRef(new Set<string>()), broughtNow = useRef(new Set<string>())
+  useEffect(() => {
+    if (!loggedIn || !activeSession || !canCopyDays || !supabaseStatus?.profile?.employee_id) return
+    const tasks = new Map(allProjectMissions.filter(task => task.virtual).map(task => [task.id,started(task)]))
+    const {early,due} = earlyReports(reportMissionMap,readEarly(routeScope),id => { const task = tasks.get(id); return task && (task.shared ? countsFrom(task) : null) })
+    keepEarly(routeScope,[...early,...due])
+    const since = dayjs().subtract(1,'month').format('YYYY-MM-01'), first = new Map<string,string>()
+    for (const key of early) {
+      const date = key.slice(0,10), task = tasks.get(reportMissionMap[key])
+      if (task?.shared && mayChange(task) && date >= since && !first.has(task.id)) first.set(task.id,date)
+    }
+    for (const [id,date] of first) {
+      if (startsAsked.current.has(id+date)) continue
+      startsAsked.current.add(id+date)
+      void countFrom(tasks.get(id)!,date).catch(() => { startsAsked.current.delete(id+date) })
+    }
+    for (const date of new Set(due.map(key => key.slice(0,10)))) {
+      if (broughtNow.current.has(date)) continue
+      broughtNow.current.add(date)
+      // What could not be copied waits in the list of days, so it is not early any more either way.
+      void syncHrsMonthToSupabaseReliably(dayjs(date).toDate()).then(() => {
+        keepEarly(routeScope,readEarly(routeScope).filter(key => !key.startsWith(date) || !due.includes(key)))
+      }).finally(() => { broughtNow.current.delete(date) })
+    }
+  }, [loggedIn, activeSession, canCopyDays, routeScope, supabaseStatus?.profile?.id, supabaseStatus?.profile?.role, supabaseStatus?.profile?.employee_id, allProjectMissions, reportMissionMap])
 
   useEffect(() => {
     if (
@@ -14442,14 +14517,6 @@ export default function App() {
     </span>
   )
 
-  const parseMissionHoursInput = (value: string | number) => {
-    if (typeof value === 'number') return Number.isFinite(value) ? value : null
-    const trimmed = value.trim()
-    if (!trimmed) return null
-    const parsed = Number(trimmed)
-    return Number.isFinite(parsed) ? parsed : null
-  }
-
   function getMappedJiraParentForNames(names: Array<string | null | undefined>) {
     const candidates = Array.from(
       new Set(names.map(name => name?.trim()).filter((name): name is string => Boolean(name)))
@@ -14553,14 +14620,14 @@ export default function App() {
       return
     }
 
-    const plannedHours = parseMissionHoursInput(quickFictivePlannedHours)
-    const cappedHours = parseMissionHoursInput(quickFictiveCappedHours)
+    const plannedHours = typedHours(quickFictivePlannedHours) ?? null
+    const cappedHours = typedHours(quickFictiveCappedHours) ?? null
     const sharedProjectName = originalTask.projectName || originalTask.projectInstance || customer
     // Hours of the project that hold already are not sent. Only its colleague or a manager can change those.
     const setHours = hoursOfProject(sharedProjectHours, customer, sharedProjectName, supabaseStatus.profile?.role === 'manager')
-    const typedHours = setHours?.fixed ? null : parseMissionHoursInput(quickFictiveProjectCappedHours ?? '')
-    const projectCappedHours = typedHours ?? setHours?.hours ?? null
-    const newProjectHours = typedHours === setHours?.hours ? null : typedHours
+    const otherHours = setHours?.fixed ? null : typedHours(quickFictiveProjectCappedHours ?? '') ?? null
+    const projectCappedHours = otherHours ?? setHours?.hours ?? null
+    const newProjectHours = otherHours === setHours?.hours ? null : otherHours
     const description =
       quickFictiveNotes.trim() ||
       `UI task for ${originalTask.taskName || `HRS task ${quickFictiveOriginalTaskId}`}`
@@ -14720,6 +14787,44 @@ export default function App() {
     setSharedTaskRenameId(mission.id)
     setSharedTaskRenameDraft(mission.name)
     setSharedTaskRenameError(null)
+  }
+
+  /** A customer with its project as a cap names them. */
+  function placeName(customer: string, project: string) {
+    return capNames(getCustomerDisplayName(customer), project).join(' / ')
+  }
+  /** The cap of a project, or of its shared task. Who set it changes it for everybody, and so does a manager. */
+  function capOf(customer: string, project: string, taskId?: string): Cap | null {
+    const task = taskId ? allProjectMissions.find(item => item.id === taskId && item.shared) : null
+    const minutes = taskId ? Math.round((task?.cappedHours ?? 0) * 60) : getGlobalProjectCapMinutes(allProjectMissions, customer, project)
+    if (!(minutes > 0)) return null
+    if (task) return { key: 'task:' + task.id, customer, project, name: task.name, taskId, minutes, mine: mayChange(task) }
+    const set = hoursOfProject(sharedProjectHours, customer, project, supabaseStatus?.profile?.role === 'manager')
+    return { key: 'project:' + getSharedProjectKey(customer, project), customer, project, name: placeName(customer, project), minutes, mine: Boolean(set && !set.fixed) }
+  }
+  /** What a report of this day on this task counts in, by the rules that hold while it is saved. */
+  function capsOf(route: Route, date: string): Cap[] {
+    if (!supabaseStatus?.email || !sharedFictiveTasksAvailable) return []
+    const id = getMissionIdFromTaskValue(route.taskValue), task = allProjectMissions.find(item => item.id === id)
+    const goal = task && date >= fixedStart(task) ? task : null
+    const { customer, project } = countsFor(taskMetaById.get(route.taskId), goal), set = projectCapOf(allProjectMissions, customer, project)
+    return [set && date >= set.from ? capOf(customer, project) : null, goal?.shared ? capOf(customer, project, goal.id) : null].flatMap(cap => cap ?? [])
+  }
+  function askCap(cap: Cap, used: number | null, needs = 0) {
+    setCapChange({ open: true, cap, hours: cap.minutes / 60, used, needs, busy: false, error: '' })
+  }
+  async function saveCap() {
+    if (!capChange || capChange.busy) return
+    const { cap: { taskId, customer, project }, hours } = capChange
+    setCapChange({ ...capChange, busy: true, error: '' })
+    try {
+      await window.hrs.setSharedCap({ taskId, customer, project, hours: typedHours(hours) || 0 })
+      await loadSharedFictiveTasks()
+      // The new cap stands where it was changed.
+      setCapChange(now => now && { ...now, open: false, busy: false })
+    } catch (error) {
+      setCapChange(now => now && { ...now, busy: false, error: error instanceof Error ? error.message : String(error) })
+    }
   }
 
   function closeSharedTaskRename() {
@@ -16896,7 +17001,7 @@ export default function App() {
     const was = findJiraLoggedEntry(jiraLoggedEntries,row,dateKey)?.entry.issueKey ?? null
     const now = issueAfter(was,{mission:editing.mission,customer:countsFor(taskMetaById.get(row.taskId),editing.mission,row.projectInstance).customer},
       {mission:next,customer},jiraMappings[customer] ?? null)
-    return {was,now,problem:next?.virtual && (!now || jiraOff) ? JIRA_NEEDED : '',note:notCounted(countsFrom(next),dateKey)}
+    return {was,now,problem:next?.virtual && (!now || jiraOff) ? JIRA_NEEDED : '',note:notCounted(fixedStart(next),dateKey)}
   }
   const dayOnScreen = trayDayEditorOpen && reportSource === 'hrs' ? reportsByDate.get(trayDayEditorDateKey || '')?.day.reports : undefined
   useEffect(() => {
@@ -16969,7 +17074,7 @@ export default function App() {
       manualDay ? ` will have ${clock(manualDay.totalMinutes + duration.minutes)}` : ` · ${clock(duration.minutes)}`,
       manualDay && getDayTargetMinutes(manualDay.day) > 0 ? ` of ${clock(getDayTargetMinutes(manualDay.day))}` : ''
     ].join(''),
-    notCounted(countsFrom(selectedQuickLogMission), reportDateKey),
+    notCounted(fixedStart(selectedQuickLogMission), reportDateKey),
     reportDateKey > todayKey && 'future day, HRS may refuse it'
   ].filter(Boolean).join(' · ')
   const filteredReportItems = useMemo(() => {
@@ -17890,7 +17995,7 @@ export default function App() {
               : undefined,
           cap: (meetingLogMission.cappedHours ?? 0) * 60,
           projectCap: (meetingLogMission.projectCappedHours ?? 0) * 60,
-          early: [meetingMappingMeeting, ...meetingMappingMeetings].map(item => item ? notCounted(countsFrom(meetingLogMission), item.startTime.slice(0, 10)) : '').find(Boolean)
+          early: [meetingMappingMeeting, ...meetingMappingMeetings].map(item => item ? notCounted(fixedStart(meetingLogMission), item.startTime.slice(0, 10)) : '').find(Boolean)
         }
       }
       rules={meetingMappingOptions}
@@ -18023,6 +18128,24 @@ export default function App() {
       busy={sharedTaskRenameSaving}
       onSave={() => void saveSharedTaskRename()}
       onClose={closeSharedTaskRename}
+    />
+  )
+
+  const capModal = (
+    <CapDialog
+      opened={Boolean(capChange?.open)}
+      floating={isFloating}
+      customer={capChange ? getCustomerDisplayName(capChange.cap.customer) : ''}
+      project={capChange?.cap.project ?? ''}
+      task={capChange?.cap.taskId ? capChange.cap.name : ''}
+      used={capChange?.used ?? null}
+      needs={capChange?.needs ?? 0}
+      hours={capChange?.hours ?? ''}
+      onHours={hours => setCapChange(now => now && { ...now, hours, error: '' })}
+      error={capChange?.error || null}
+      busy={Boolean(capChange?.busy)}
+      onSave={() => void saveCap()}
+      onClose={() => setCapChange(now => now && !now.busy ? { ...now, open: false } : now)}
     />
   )
 
@@ -18318,6 +18441,7 @@ export default function App() {
       >
         {quickFictiveTaskModal}
         {sharedTaskRenameModal}
+        {capModal}
         {deleteTaskModal}
         {regularTaskRenameModal}
         {reportsDetailedExportModal}
@@ -18428,6 +18552,8 @@ export default function App() {
                         goalsError={myCommitments.error}
                         onRetryGoals={myCommitments.retry}
                         folded={isTouch || writingReport}
+                        capOf={capOf}
+                        onCap={askCap}
                       />
                     ) : null}
                     <div className="tray-calendar-shell tu tu-card">
@@ -18685,6 +18811,7 @@ export default function App() {
                       onEditExisting={request=>openTrayDayEditor(dayjs(request.date).toDate(),request)} onConnect={() => openSettings('ai')}
                       routes={smartRoutes} busy={logLoading || !activeSession || !logs.length}
                       selectedDate={reportDateKey || todayKey} context={smartV2Context()} look={lookSource()}
+                      caps={{ of: capsOf, revision: monthlyReport, onChange: askCap }}
                       noHolidays={date=>!holidayMonths[date.slice(0,7)]} />
                 </div>
                 {trayPanel === 'log' ? (

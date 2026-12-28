@@ -59,8 +59,10 @@ export function teamServer(seed: Row = {}) {
       const refused = () => json({ code: '42501', message: `new row violates row-level security policy for table "${name}"` }, 403)
       const chosen = (row: Row) => [...url.searchParams].every(([column, rule]) => {
         if (['select', 'order', 'limit', 'offset', 'on_conflict', 'columns'].includes(column)) return true
-        const [, how, value] = /^(eq|is|in|not\.is)\.(.*)$/s.exec(rule) ?? []
+        const [, how, value] = /^(eq|gt|is|in|not\.is)\.(.*)$/s.exec(rule) ?? []
         if (how === 'eq') return String(row[column]) === value
+        // Only moments are compared so.
+        if (how === 'gt') return Date.parse(row[column]) > Date.parse(value)
         if (how === 'is' || how === 'not.is') return (row[column] === (value === 'null' ? null : value)) === (how === 'is')
         if (how === 'in') return value.slice(1, -1).split(',').map(item => item.replace(/^"|"$/g, '')).includes(String(row[column]))
         throw Error('A filter that this server does not know: ' + column + '=' + rule)

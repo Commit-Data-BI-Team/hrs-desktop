@@ -12,6 +12,7 @@ import {
   DAY_TAG,
   eligible,
   endAt,
+  len,
   mins,
   niceDate,
   niceRange,
@@ -26,6 +27,7 @@ import {
   type RowView
 } from '../smartBatch'
 import { notCounted } from '../sharedProjects'
+import { CapNotes, type Caps } from './CapNotes'
 import { DoneMark } from './motion'
 import { When } from './When'
 import './SmartBatchPanel.css'
@@ -41,6 +43,7 @@ type Props = {
   progress: string
   /** "Tue 22 Dec will have 9:00 of 9:00", or '' while unknown. */
   dayLine: (date: string, minutes: number) => string
+  caps?: Caps
   onChange: (batch: Batch) => void
   onToggle: (row: number) => void
   onLog: () => void
@@ -91,6 +94,7 @@ export function SmartBatchPanel(props: Props) {
       {drawn && 'Suggested times. Check them. '}
       {none > 0 && `No free slot found for ${plural(none)}. Set the times by hand.`}</p>}
     {phase === 'edit' && Array.from(new Set(early), text => <p key={text} className="tu-muted">{plural(early.filter(x => x === text).length)} {text}.</p>)}
+    {phase === 'edit' && props.caps && <CapNotes caps={props.caps} disabled={props.locked} rows={chosen.map(({ route, it }) => ({ route, date: it.date, minutes: len(it) }))}/>}
     {phase === 'edit' && groups.map(g => <label key={g.key} className={`tu-field sl-task sbp-pick${g.value ? '' : ' is-missing'}`}>
       <small>{g.key ? <>Task for <bdi>{g.name || 'this customer'}</bdi></> : 'Customer and task'} · {plural(g.count)}</small>
       <select value={g.value} disabled={locked} onChange={e => onChange(pickTask(batch, g.key, e.target.value, routes))}>

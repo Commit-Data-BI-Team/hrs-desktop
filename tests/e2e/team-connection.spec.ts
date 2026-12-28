@@ -328,7 +328,7 @@ test('a cap refuses only what is known not to fit: without the team server my ow
   await preview(page, 'Acme 10-11 planning')
   await expect(smart(page).locator('select option:checked').first()).toContainText('Launch page')
   await smart(page).getByRole('button', { name: 'Log work', exact: true }).click()
-  await expect(smart(page).getByText('Launch page is capped at 1:30. Used so far: 1:00, so this does not fit.')).toBeVisible()
+  await expect(smart(page).getByText('Launch page has 0:30 left of its 1:30 cap and needs 1:00.')).toBeVisible()
   expect((await hours())[days[0]]).toHaveLength(1)
   expect((await get()).reserved).toEqual([])
   await set({ answers: true })

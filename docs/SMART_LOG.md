@@ -1,4 +1,4 @@
-# Smart Log · HRS Desktop 1.0.34
+# Smart Log · HRS Desktop 1.0.35
 
 Smart Log turns a sentence into an editable preview in the tray and saves it
 from there. Check the date, project, task, time range, comment and Jira
@@ -93,10 +93,21 @@ does.
 - Several reports, a date range or a duration without times open a review
   list instead. Untick rows to leave them out and click a row to change its
   times, task or note. Times marked **Suggested** are placed at random in free
-  time, so review or adjust them. A holiday or a day that cannot be verified
+  time, on a quarter of an hour between 09:00 and 18:00, so review or adjust
+  them. A time that you write stays. A holiday or a day that cannot be verified
   is excluded. Holidays come from HRS and from a public list. While the public
   list cannot be loaded, reports are saved all the same, only the holidays of HRS
   are left out, and a line above the days says so.
+- A report on a shared task goes to its original task in HRS. In the app it
+  counts in the shared task, in its cap and in its Jira item. This also holds for
+  a day before you created the task: the first day of the task moves back. In a
+  task that a colleague created only a manager can do that. For everybody else
+  such a day counts for the HRS task alone, and the preview says so.
+- When a cap has less left than the reports need, a line says so before you log
+  them, for example `Acme / Portal has 3:00 left of its 20:00 cap and needs 4:00.`
+  **Change cap** beside it changes the cap for everybody. The same button is in
+  **My projects**, in the details of a project. The person who set the cap and
+  managers have it.
 - Only reports on the same HRS task conflict in time. Different HRS tasks may
   overlap, and one task may have several separate blocks in a day, including
   back-to-back ones. A row that overlaps or duplicates a report already in

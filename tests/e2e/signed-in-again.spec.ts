@@ -261,7 +261,7 @@ test('a list that stopped because HRS ended the sign-in goes on for the same per
   await people(x, { e2e: 'dana', 'byhand-1': 'dana' })
   await stopped(x)
   await byHand(x)
-  await expect(page.locator('.sbp-note')).toContainText('Confirmed 1 of 5')
+  await expect(page.locator('.sbp-note')).toContainText('Saved 1 of 5')
   await expect(page.locator('body')).not.toContainText(/account/)
   await button(page, 'Continue with 4 left').click()
   await button(page, 'Log 4 reports').click()

@@ -14,9 +14,9 @@ const hebrew = ({ said }: Sentence) => /[א-ת]/.test(said)
 /** Every right answer that a message has, made of what is wanted. */
 async function right(sentence: Sentence): Promise<Step[]> {
   const { facts, held } = await asked(sentence), task = (id: string) => [...facts.tasks].find(([, route]) => route.id === id)![0]
-  const rows = (lines: string[], said: string) => lines.map((line, i): StepRow => {
-    const { date, from, to, minutes, task: id, open, meeting, comment } = read(line), odd = sentence.also ? 8 * 60 + 41 + i * 7 : 0
-    return { date, ...(odd ? { from: hhmm(odd), to: hhmm(odd + minutes), minutes: 0 } : { from, to, minutes: from ? 0 : minutes }), task: open ? '' : task(id), customer: open ? TASKS[id][0] : '',
+  const rows = (lines: string[], said: string) => lines.map((line): StepRow => {
+    const { date, from, to, minutes, task: id, open, meeting, comment } = read(line)
+    return { date, from, to, minutes: from ? 0 : minutes, task: open ? '' : task(id), customer: open ? TASKS[id][0] : '',
       comment: sentence.guess === 'comment' ? 'Something nicer' : comment, meeting, said, guessed: sentence.guess ? [sentence.guess] : [] }
   })
   const edits = Object.entries(sentence.edit ?? {}).map(([name, line]): StepEdit => {
@@ -27,8 +27,23 @@ async function right(sentence: Sentence): Promise<Step[]> {
     return { ...none, date: want.date === date ? '' : want.date, from: same ? '' : want.from, to: same ? '' : want.to, minutes: want.from ? 0 : want.minutes, task: want.task === was.task ? '' : task(want.task), comment: want.comment === was.comment ? '' : want.comment }
   })
   const words = (more: string) => (hebrew(sentence) ? 'זה מה שיש: ' : 'This is it: ') + more
+  /** Nine hours a day, until there is nothing left of the first task, then the next one. */
+  const spread = () => {
+    let day = Number(sentence.clear![0].slice(3)), free = 540
+    return sentence.sums!.flatMap(sum => {
+      const [hours, id] = sum.split(' '), lines: string[] = []
+      for (let left = Number(hours.split(':')[0]) * 60; left > 0;) {
+        const now = Math.min(left, free)
+        lines.push(`12-${day} ${Math.floor(now / 60)}:${String(now % 60).padStart(2, '0')} ${id}`)
+        left -= now
+        free -= now
+        if (!free) { day++; free = 540 }
+      }
+      return lines
+    })
+  }
   return [
-    ...(sentence.report ? [step({ rows: rows(sentence.report, sentence.said), text: sentence.text ?? '' })] : []),
+    ...(sentence.report ? [step({ rows: rows(sentence.sums ? spread() : sentence.report, sentence.said), text: sentence.text ?? '' })] : []),
     ...(sentence.change ? [step({ kind: 'change', rows: rows(sentence.change, '') })] : []),
     ...(sentence.edit ? [step({ kind: 'edit', edits })] : []),
     ...(sentence.look ? [step({ kind: 'look', look: [query(sentence.look)] })] : []),

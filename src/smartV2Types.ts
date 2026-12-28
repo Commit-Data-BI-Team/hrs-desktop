@@ -30,8 +30,6 @@ export type VContext = {
   missing?: (month: string) => Promise<MissingHours>
   /** A fresh read of one whole month to talk about. HRS is asked for the exact times of `near` only: that is a question for every single day. */
   month?: (month: string, near: string[]) => Promise<VMonthDay[]>
-  /** Tests only: a fixed source for suggested start times. */
-  random?: () => number
 }
 
 /** Either reviewable draft rows, or a clarifying question whose chosen answer is appended to the request. */

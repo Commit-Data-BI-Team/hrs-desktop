@@ -93,7 +93,7 @@ export function settleDay(store: SmartStore, date: string, checked: Checked) {
   const stat: Batch['stat'] = other ? batch.stat : { ...batch.stat, [at]: committed ? 'saved' : 'not saved' }
   const saved = savedCount({ ...batch, stat }), all = saved === Object.keys(stat).length
   const said = other ? checkedText(date, checked) : `HRS ${committed ? 'saved' : 'did not save'} the report of ${niceDate(date)}.`
-  const note = all ? batch.note.replace(/^.*?; the later reports were not sent\./, `${saved === 1 ? '1 report' : `All ${saved} reports`} saved.`) : batch.note.replace(/^.*? Confirmed \d+/, `${said} Confirmed ${saved}`)
+  const note = all ? batch.note.replace(/^.*? Saved \d+ of \d+\./, `${saved === 1 ? '1 report' : `All ${saved} reports`} saved.`) : batch.note.replace(/^.*? Saved \d+/, `${said} Saved ${saved}`)
   store.set({ batch: { ...batch, stat, note }, ...(all ? { sentence: '', refine: '' } : {}), later: joinDays(later, committed ? following([], [batch.items[at]]) : []) })
 }
 
@@ -150,7 +150,8 @@ export async function saveBatch(store: SmartStore, api: SmartApi, routes: Route[
   const end: Batch = { ...start, phase: 'done', open: look(), stat, note: '' }, saved = savedCount(end)
   const inHrs = rows.flatMap(({ i, it }) => (/^saved/.test(stat[i] ?? '') ? [it] : [])), done = inHrs.map((it) => niceDate(it.date))
   const rest = later.size ? ` ${why ? `Already in HRS: ${Array.from(new Set([done[0], done[done.length - 1]])).join(' – ')}. ` : ''}Do not log them again. Needs attention: ${[...later].map(([reason, days]) => `${days.join(', ')}: ${reason}`).join(' · ')}` : ''
-  const note = why ? `${why.replace(/\.+$/, '')}. Confirmed ${saved} of ${rows.length}; the later reports were not sent.${rest}`
+  const unsent = rows.some(({ i }) => stat[i] === 'not sent') ? ' The later ones were not sent.' : ''
+  const note = why ? `${why.replace(/\.+$/, '')}. Saved ${saved} of ${rows.length}.${unsent}${rest}`
     : `${saved === 1 ? '1 report' : `All ${saved} reports`} saved${later.size ? ' in HRS' : ''}.${rest}`
   // The sentence is done once every report is in HRS. After a stop it stays for another try.
   store.set({ busy: '', batch: { ...end, note }, ...(why ? {} : { sentence: '', refine: '' }), later: joinDays(store.get().later, following(end.after, inHrs)) })

@@ -60,7 +60,9 @@ export async function run(seed: { full?: boolean; [key: string]: any }, body: (c
         // details: the days that were asked for anew. The window also asks for days with a meeting to report by itself, at any time.
         // noDays: HRS does not answer for a single day.
         noTimes: false, noDays: false, details: [], held: {},
-        sync: [], sbFail: [], usageBase: {}, reserved: [], released: [], shared: [],
+        // startsFail: the team server does not answer when a report of an earlier day moves the first day of its shared task.
+        // projectHours: who set the cap of which project. capFails: why the team server refuses another one.
+        sync: [], sbFail: [], usageBase: {}, reserved: [], released: [], shared: [], starts: [], startsFail: false, projectHours: [], caps: [], capFails: '',
         jira: [], jiraFail: [], worklogs: [], slack: [], slackFail: false, slackOn: false,
         meetings: [], ...values
       }
@@ -172,10 +174,25 @@ export async function run(seed: { full?: boolean; [key: string]: any }, body: (c
       })
       mock('supabase:reserveReportCapacity', (p: any) => { x.reserved.push(p); return 'hold-' + x.reserved.length })
       mock('supabase:releaseReportCapacity', (id: string) => { x.released.push(id); return true })
-      mock('supabase:getSharedFictiveTasks', () => ({ available: true, globalHoursAvailable: true, tasks: x.shared.map((t: any) => ({
+      mock('supabase:getSharedFictiveTasks', () => ({ available: true, globalHoursAvailable: true, projectHours: x.projectHours, tasks: x.shared.map((t: any) => ({
         id: SHARED, shared: true, virtual: true, customerName: 'Acme Labs', projectName: 'Website revamp', name: 'Launch page', jiraIssueKey: 'DEMO-7',
         hrsTaskIds: ['101'], assignedEmployees: [], plannedHours: null, cappedHours: null, projectCappedHours: null, status: 'in_progress',
         dependencies: [], createdAt: '2025-01-01T00:00:00Z', ...t })) }))
+      mock('supabase:startSharedFictiveTask', (p: any) => {
+        x.starts.push([p.id, p.date])
+        if (x.startsFail) throw Error('fetch failed')
+        const task = x.shared.find((t: any) => (t.id ?? SHARED) === p.id)
+        if (task.createdAt.slice(0, 10) > p.date) task.createdAt = p.date + 'T10:00:00Z'
+        return { createdAt: task.createdAt }
+      })
+      mock('supabase:setSharedCap', async (p: any) => {
+        x.caps.push(p)
+        await wait(100)
+        if (x.capFails) throw Error(x.capFails)
+        for (const t of x.shared) if (p.taskId ? (t.id ?? SHARED) === p.taskId : (t.projectName ?? 'Website revamp') === p.project) Object.assign(t, p.taskId ? { cappedHours: p.hours } : { projectCappedHours: p.hours })
+        for (const set of x.projectHours) if (!p.taskId && set.projectName === p.project) set.hours = p.hours
+        return true
+      })
       mock('supabase:getSharedFictiveTaskUsage', (q: any) => (q.taskIds ?? q).map((taskId: string) => {
         const seconds = (x.usageBase[taskId] ?? 0) + x.server().filter((r: any) => r.shared === taskId).reduce((n: number, r: any) => n + r.minutes, 0) * 60
         return { taskId, usedSeconds: seconds, contributorCount: 1, employees: [{ employeeId: 44, employeeName: 'Fixture', seconds }] }

@@ -867,6 +867,10 @@ type HrsApi = {
     repeat?: boolean
   }) => Promise<ProjectMission>
   renameSharedFictiveTask: (id: string, name: string) => Promise<{ name: string; updatedAt: string }>
+  /** The hours of the task count from this day on. An earlier first day stays as it is. */
+  startSharedFictiveTask: (id: string, date: string) => Promise<{ createdAt: string }>
+  /** Another cap, for everybody: of the shared task when there is a taskId, else of the project. */
+  setSharedCap: (cap: { taskId?: string; customer: string; project: string; hours: number }) => Promise<boolean>
   archiveSharedFictiveTask: (taskId: string) => Promise<boolean>
   getSharedFictiveTaskUsage: (
     taskIds: string[],

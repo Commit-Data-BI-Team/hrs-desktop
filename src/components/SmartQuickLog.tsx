@@ -15,6 +15,7 @@ import './SmartQuickLog.css'
 import { cutNote, DEFAULT_WORK_NOTE, entryDirection } from '../smartNote'
 import type { EditRequest } from '../reportEditDraft'
 import { SmartAnswer } from './SmartAnswer'
+import type { Caps } from './CapNotes'
 import { SmartBatchPanel } from './SmartBatchPanel'
 import { SmartDraft } from './SmartDraft'
 import { SmartNotice } from './SmartNotice'
@@ -78,6 +79,7 @@ type Props = {
   context:VContext
   // What questions about the data are answered from.
   look?:LookSource
+  caps?:Caps
   book?:AliasBook
   // A one-click request from the Log screen. Each new id is handled once.
   request?:SmartRequest|null
@@ -256,8 +258,8 @@ export function SmartQuickLog(props:Props) {
   }
 
   // The unsaved draft exactly as reviewed now: edited times, task, note, ticked rows. all: every row, when none is ticked.
-  function draftOf(now:SmartState,all=false):ListRow[]|null {
-    if (now.batch) return draftRows(now.batch,all)
+  function draftOf(now:SmartState,all=false,drawn=false):ListRow[]|null {
+    if (now.batch) return draftRows(now.batch,all,drawn)
     if (!now.draft) return null
     const {dateField,from,to,comment,durationMinutes,customerName,candidateIds}=now.draft
     const route=live.current.ranked.find(r=>r.id===now.draft?.routeId)
@@ -283,7 +285,7 @@ export function SmartQuickLog(props:Props) {
     const left=now.batch ? loggable(now.batch)-rows.length : 0
     const turn=store.begin(), current=()=>store.current(turn), {today}=live.current.context, ctx=onDay(live.current.context,now.draft?.dateField || now.day,now.refineOn || today)
     store.set({busy:'refine',doing:engine ? readingText(engine) : '',without:'',below:true,ask:null,error:''})
-    const said=engine ? await hearEngine(engine,reply ?? text,ctx,rows,current) : null
+    const said=engine ? await hearEngine(engine,reply ?? text,ctx,draftOf(now,true,true) ?? rows,current) : null
     if (!said && current() && await askApp(text,ctx,now,current)) return
     if (engine && !said && current() && (long || ASKS.test(text))) return store.set({busy:'',error:long || ''})
     const got=!said && current() ? await reviseRows(text,rows,{ctx,hear,...live.current,...(engine ? ALONE : {})},current) : null
@@ -516,13 +518,13 @@ export function SmartQuickLog(props:Props) {
       {state.notice && <p className="tu-muted" role="status" dir="auto">{niceDates(state.notice)}</p>}
       {batch?.days && batch.phase==='edit' && batch.items.some(it=>props.noHolidays?.(it.date)) &&
         <p className="tu-muted" role="status">Holidays could not be loaded. Check that none is listed.</p>}
-      {batch && <SmartBatchPanel batch={batch} routes={ranked} book={book} locked={held} progress={progress(state)} dayLine={dayLine}
+      {batch && <SmartBatchPanel batch={batch} routes={ranked} book={book} locked={held} progress={progress(state)} dayLine={dayLine} caps={props.caps}
         onChange={next=>store.set({batch:next})} onLog={logRows}
         onToggle={row=>{const now=store.get().batch;if(now)store.set({batch:{...now,open:now.open===row?-1:row}})}}
         onBack={()=>{cancel();store.clear({sentence});if (oneClick) onOpen(false)}}
         onRest={()=>show(restOf(batch),{notice:'These reports were not sent yet.'})}/>}
       {draft && <SmartDraft draft={draft} routes={ranked} book={book} frozen={saving || state.unsure || state.busy==='refine' || !!ask} hold={held} saving={saving}
-        dayLine={dayLine} onChange={next=>store.set({draft:next,error:''})} onLog={logDraft}/>}
+        dayLine={dayLine} caps={props.caps} onChange={next=>store.set({draft:next,error:''})} onLog={logDraft}/>}
       {state.below && told}
       {ask && <SmartAsk ask={ask} busy={busy || !!state.busy} onReply={reply=>store.set({ask:{...ask,reply}})} onAnswer={answer} onDismiss={stop}/>}
       {(draft || batch) && !tried && !draft?.warnings.length && <SmartRefine text={state.refine} busy={state.busy==='refine'}

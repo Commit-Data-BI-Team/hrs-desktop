@@ -33,6 +33,9 @@ export type Facts = {
   whole: Map<string, string>
 }
 
+/** "t12", also when it was written as "T12" or "12". */
+export const byNumber = <T>(list: Map<string, T>, kind: string, id: string) => list.get(id.trim().toLowerCase().replace(/^(?=\d)/, kind))
+
 /** null: HRS did not answer for this month. */
 export type Months = Record<string, VMonthDay[] | null>
 const monthBefore = (day: string) => shift(`${day.slice(0, 7)}-01`, -1).slice(0, 7)

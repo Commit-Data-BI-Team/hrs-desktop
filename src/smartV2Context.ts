@@ -282,7 +282,6 @@ export function onDay(ctx:VContext, selected:string, today = ctx.today):VContext
     today, selected, routes:ctx.routes, days:ctx.days, own:ctx.own, reported:ctx.reported, missing:ctx.missing,
     month:ctx.month, toReport:ctx.toReport,
     get meetings() { return ctx.meetings },
-    get history() { return ctx.history },
-    random:ctx.random
+    get history() { return ctx.history }
   }
 }

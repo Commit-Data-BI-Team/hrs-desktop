@@ -25,7 +25,9 @@ DAYS AND HOURS
 - "Missing", "fill", "complete": only days or parts of days that have too few hours, and exactly what the facts call missing. It is about the month of the chosen day, unless the person names another time. Today counts only when it is named.
 - "The rest": what the day still needs for its target, after its reports and the other rows.
 - "Like yesterday", "the same as": the reports of that day once more, with their tasks, times and comments.
-- Random or varied hours: natural times such as 08:47, different each day, that together are the target.
+- Random or varied hours: leave from and to empty and give minutes, and the app draws a free time for each day. Choose the times yourself only for an edit, or when the person says between which hours or in which part of the day: on a quarter of an hour, another start every day.
+- A time that the person did not say is on a quarter of an hour (10:00, 10:15, 10:30, 10:45) and between 09:00 and 18:00. Only a report that follows another one begins where that one ends, and only a day without free time there goes beyond it.
+- Hours for several days together, such as 18 hours this week: spread them over the workdays that were named, on none more than it still needs. Tasks that were named in an order follow each other through the days.
 - When the person gave no hours at all for a report, use the rest of the day's target and put "hours" in guessed.
 
 CUSTOMERS AND TASKS

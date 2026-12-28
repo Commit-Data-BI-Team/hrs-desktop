@@ -319,18 +319,19 @@ const plainRow = (it: Item): ListRow => {
 }
 /** The ticked rows on days that accept reports. */
 export const tickedRows = (batch: Batch) => batch.items.filter((it) => it.on && !blockedDay(batch.days?.[it.date]))
+/** With the mark of the times that the app drew. */
+const drawnRow = (it: Item): ListRow => it.suggested ? { ...plainRow(it), suggested: true } : plainRow(it)
 /** They, or `all` rows when there is none: what a refinement works on. null until the days were checked. */
-export function draftRows(batch: Batch, all = false): ListRow[] | null {
+export function draftRows(batch: Batch, all = false, drawn = false): ListRow[] | null {
   if (!batch.days || batch.phase !== 'edit') return null
   const ticked = tickedRows(batch), rows = ticked.length || !all ? ticked : batch.items
-  return rows.length ? rows.map(plainRow) : null
+  return rows.length ? rows.map(drawn ? drawnRow : plainRow) : null
 }
 export const loggable = (batch: Batch) => batch.items.filter((it) => !blockedDay(batch.days?.[it.date])).length
 /** After a stopped save: the rows that surely did not reach HRS. Saved rows and unclear ones never come back. */
 export function unsent(batch: Batch): ListRow[] {
   if (batch.phase !== 'done') return []
-  return batch.items.filter((_, i) => batch.stat[i] === 'not saved' || batch.stat[i] === 'not sent')
-    .map((it) => (it.suggested ? { ...plainRow(it), suggested: true } : plainRow(it)))
+  return batch.items.filter((_, i) => batch.stat[i] === 'not saved' || batch.stat[i] === 'not sent').map(drawnRow)
 }
 /** What "Continue" works on. */
 export function restOf(batch: Batch): Batch {

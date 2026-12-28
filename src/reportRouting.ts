@@ -64,6 +64,35 @@ export function routesFromTeam<T extends TeamReport>(routes:Routes, rows:T[], em
   return keys.length === Object.keys(routes).length && keys.every(key => next[key] === routes[key]) ? routes : next
 }
 
+/**
+ * The links of reports whose shared task does not count on their day: it begins later, or it is not shared yet. The team has
+ * them without it. When somebody moves its first day back, or shares it, they count, and the team has to get those in `due` again.
+ * `was`: what was early the last time. `startOf`: the first day of a task, null for one that is not shared, undefined for one
+ * that is not known right now.
+ */
+export function earlyReports(routes:Routes, was:string[], startOf:(task:string)=>string|null|undefined) {
+  const before = new Set(was), early:string[] = [], due:string[] = []
+  for (const [key,task] of Object.entries(routes)) {
+    const start = startOf(task)
+    if (start === undefined ? before.has(key) : start === null || key.slice(0,10) < start) early.push(key)
+    else if (start !== undefined && before.has(key)) due.push(key)
+  }
+  return {early:early.sort(), due:due.sort()}
+}
+const earlyPrefix = 'hrs-early-reports-v1:'
+export function readEarly(owner:string):string[] {
+  try {
+    const value:unknown = JSON.parse(localStorage.getItem(earlyPrefix+owner) || '[]')
+    return Array.isArray(value) ? value.filter((key):key is string=>typeof key==='string') : []
+  } catch { return [] }
+}
+export function keepEarly(owner:string, keys:string[]) {
+  try {
+    if (keys.length) localStorage.setItem(earlyPrefix+owner,JSON.stringify(keys))
+    else localStorage.removeItem(earlyPrefix+owner)
+  } catch { /* Without room they are found again as long as the task begins later. */ }
+}
+
 /** Whether a report of anybody on this computer belongs to this task. */
 export const everUsed = (missionId:string) => [readUnscoped(), ...Object.keys(localStorage)
   .filter(key => key.startsWith(prefix)).map(key => readRoutes(key.slice(prefix.length)))].some(routes => Object.values(routes).includes(missionId))

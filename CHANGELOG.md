@@ -1,5 +1,12 @@
 # HRS Desktop Changelog
 
+## 1.0.35
+
+- A report on a shared task counts in that task, in its cap and in its Jira item, also on days before you created the task. HRS gets the original task, as always. Reports that 1.0.34 saved on such days join the task by themselves, without a second report in HRS. For older ones, or when a day is still missing, press **Copy…** in **Settings, Team data** and choose the month.
+- Hours that you do not name in **Smart Log** are on a quarter of an hour between 09:00 and 18:00. **Fill** goes on after the last report of the day.
+- When a cap has less left than your reports need, you see it before you log them. **Change cap** stands beside it and in **My projects**, for the person who set the cap and for managers.
+- Hours are no longer refused while the cap still has room for them. A save that did not go through held its hours for up to 15 more minutes, and a report that moved into a shared task counted twice in the cap of its project.
+
 ## 1.0.34
 
 Everything since 1.0.22. The versions between them were only tried out.

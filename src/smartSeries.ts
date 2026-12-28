@@ -128,16 +128,15 @@ function writtenDays(text:string,today:string):string {
 }
 
 /** A request to complete days below their HRS target. from '' = no days were named. */
-export type Fill = {from:string;to:string;random:boolean;today:boolean;days:string;work:string;note:string;exclude:string}
+export type Fill = {from:string;to:string;today:boolean;days:string;work:string;note:string;exclude:string}
 export function readFill(text:string,today:string):Fill|null {
   const {body,note,more} = cutNote(text), t = parseSmartTime(body,today)
   if (more || /[\n;]/.test(body.trim()) || COPIES.test(body) || (t.from && t.to && !t.fullDay)) return null
   // Beside an amount, "להשלים" or "missing hours" alone may be the work itself, so both must be there.
   const verb = FILL_VERB.test(body), noun = FILL_NOUN.test(body)
   if (t.fullDay || t.durationMinutes != null ? !(verb && noun) : !(verb || noun)) return null
-  let random = false
   const {exclude,kept} = cutExclusion(writtenDays(body,today))
-  let days = kept.replace(RANDOM,()=>(random = true,' ')).replace(EACH,' ')
+  let days = kept.replace(RANDOM,' ').replace(EACH,' ')
   const named = /(?<!\p{L})(?<!(?:כל|שאר|סוף)\s)(?:כולל\s+)?היום(?!\p{L})|\btoday\b/iu.test(days)
   // "including today" adds a day to the range, it is not the range.
   days = days.replace(/(?<!\p{L})(?:ו?כולל|גם)\s+היום(?!\p{L})|\b(?:including|and\s+also)\s+today\b/giu,' ')
@@ -150,7 +149,7 @@ export function readFill(text:string,today:string):Fill|null {
   if (run && (!run.from || run.to === null)) return null
   const from = ranged.scopes[0]?.from ?? run?.from ?? '', to = ranged.scopes[0]?.to ?? (run ? run.to || today : '')
   const work = (from ? run?.rest ?? ranged.rest : days).replace(/\u0000/g,' ').replace(/\s+/g,' ').trim()
-  return {from,to,random,today:named,days,work,note,exclude}
+  return {from,to,today:named,days,work,note,exclude}
 }
 export const fillSubject = (text:string) => text.replace(FILL_WORDS,' ').replace(/(?<!\p{L})[ובלמה][-־]?(?!\p{L})/gu,' ').replace(/\s+/g,' ').trim()
 

@@ -4,7 +4,7 @@ import { customerRoutes, type Route } from './smartLog'
 import type { ExactEdit } from './reportEditDraft'
 import { DEFAULT_WORK_NOTE, plainText } from './smartNote'
 import type { PlanRow } from './smartPlan'
-import type { SmartDay } from './smartSlots'
+import { CLOSE, OPEN, STEP, type SmartDay } from './smartSlots'
 import type { VMeeting } from './smartV2Types'
 
 // The lists that one click on the Log screen opens for review: the missing hours of a month, or its unreported
@@ -19,7 +19,6 @@ import type { VMeeting } from './smartV2Types'
 export type ListRow = PlanRow & { meeting?: string; suggested?: boolean; guessed?: Guess[]; moved?: { date: string; was: ExactEdit['was'] } }
 
 export const LIST_MAX = 124
-const NINE = 540
 
 const mins = (clock: unknown) => {
   const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(clock ?? ''))
@@ -29,7 +28,8 @@ const hhmm = (n: number) => `${String(Math.floor(n / 60)).padStart(2, '0')}:${St
 
 /**
  * Where the missing minutes of a day go: from nine o'clock on, after the reports that are already there, else before
- * them. null when they fit nowhere in one piece or the reported times are not verified. Rows without a clock take no slot.
+ * them. They begin or end on a quarter of an hour, unless only the exact place lies before six.
+ * null when they fit nowhere in one piece or the reported times are not verified. Rows without a clock take no slot.
  */
 export function freeSlot(day: SmartDay | undefined, minutes: number): { from: string; to: string } | null {
   if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1439) return null
@@ -43,9 +43,10 @@ export function freeSlot(day: SmartDay | undefined, minutes: number): { from: st
     }
   } else if (day !== 'free') return null
   const fits = (start: number) => start >= 0 && start + minutes < 1440 && busy.every(([a, b]) => start >= b || start + minutes <= a)
-  const later = [NINE, ...busy.map(([, b]) => b).filter(b => b > NINE)].sort((a, b) => a - b)
-  const early = busy.map(([a]) => a - minutes).filter(start => start < NINE).sort((a, b) => b - a)
-  const start = [...later, ...early].find(fits)
+  const even = (start: number, round: (n: number) => number) => start % STEP && (start + minutes) % STEP ? round(start / STEP) * STEP : start
+  const later = [OPEN, ...busy.map(([, b]) => b).filter(b => b > OPEN)].sort((a, b) => a - b), behind = [...later.map(start => even(start, Math.ceil)), ...later]
+  const early = busy.map(([a]) => a - minutes).filter(start => start < OPEN).sort((a, b) => b - a)
+  const start = [...behind.filter(start => start + minutes <= CLOSE), ...behind, ...early.map(start => even(start, Math.floor)), ...early].find(fits)
   return start === undefined ? null : { from: hhmm(start), to: hhmm(start + minutes) }
 }
 

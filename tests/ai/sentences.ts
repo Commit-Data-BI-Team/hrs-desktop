@@ -26,7 +26,8 @@ export const TASKS: Record<string, [customer: string, project: string, task: str
   'orchid.bank': ['Orchid Bank', 'Payments', 'Review'], 'orchid.labs': ['Orchid Labs', 'Prototype', 'Prototype'],
   team: ['פנימי', 'כללי', 'ישיבות צוות'], vacation: ['פנימי', 'היעדרות', 'חופשה'], sick: ['פנימי', 'היעדרות', 'מחלה'],
   fabrikam: ['Fabrikam', 'Warehouse', 'Data model'], tailwind: ['Tailwind Traders', 'Loyalty app', 'Development'], shaked: ['שקד מערכות', 'מוקד שירות', 'ייעוץ'],
-  tavor: ['תבור לוגיסטיקה', 'מעקב משלוחים', 'תחזוקה'], litware: ['Litware', 'HR portal', 'Training']
+  tavor: ['תבור לוגיסטיקה', 'מעקב משלוחים', 'תחזוקה'], litware: ['Litware', 'HR portal', 'Training'],
+  'contoso.search': ['Contoso', 'Online shop', 'Search filters'], 'contoso.prices': ['Contoso', 'Online shop', 'Price list and stock'], 'contoso.photos': ['Contoso', 'Online shop', 'Photo upload']
 }
 export const routes: Route[] = Object.entries(TASKS).map(([id, [customerName, projectName, name]], i) =>
   ({ id, taskId: 501 + i, taskValue: String(501 + i), name, projectName, customerName, issue: '', alias: '', label: name }))
@@ -95,10 +96,11 @@ export type Sentence = {
   text?: string
   /** Every row says that this was not told. */
   guess?: Guess
-  also?: (rows: ListRow[]) => string
+  /** The times are left to the app. */
+  drawn?: true
+  /** So much for each task over the days in `clear`, one task after the other. Which day gets how much is open. */
+  sums?: string[]
 }
-/** Random hours are suggestions that the person corrects: another start every day, and not on the hour. */
-const uneven = (rows: ListRow[]) => new Set(rows.map(row => row.from)).size < rows.length || rows.some(row => !row.from || /:[03]0$/.test(row.from)) ? 'the start times do not vary' : ''
 const HALVES = ['12-23 09:00-13:30 acme.design "Screens"', '12-23 13:30-18:00 north "Tickets"'], WHOLE: [string, string] = ['12-13', '12-22']
 
 export const SENTENCES: Sentence[] = [
@@ -148,10 +150,12 @@ export const SENTENCES: Sentence[] = [
   { name: 'chatty-en', said: 'hey so basically today I was mostly on Globex, like from 9 to 3, and then Northwind till 6', report: ['12-23 09:00-15:00 globex', '12-23 15:00-18:00 north'] },
 
   // ---------- many days ----------
-  { name: 'every-second-day-he', said: 'גלים מה-13 לחודש כל יומיים בשעות רנדומליות, הערה: בניית דוחות', clear: WHOLE, also: uneven,
+  { name: 'every-second-day-he', said: 'גלים מה-13 לחודש כל יומיים בשעות רנדומליות, הערה: בניית דוחות', clear: WHOLE, drawn: true,
     report: ['12-13', '12-15', '12-17', '12-21', '12-23'].map(day => `${day} 9:00 waves "בניית דוחות"`) },
   { name: 'every-other-day-en', said: 'every other day since December 13th, 4 hours of Northwind', clear: WHOLE, report: ['12-13', '12-15', '12-17', '12-21', '12-23'].map(day => `${day} 4:00 north`) },
-  { name: 'odd-hours-he', said: 'היום יום שלם גלים, בשעות לא עגולות', report: ['12-23 9:00 waves'], also: uneven },
+  { name: 'random-hour-en', said: 'two hours of Globex today at some random time', report: ['12-23 2:00 globex'], drawn: true },
+  { name: 'tasks-in-order-he', said: 'Contoso, כל השבוע שעבר לפי הסדר, בשעות רנדומליות:\nSearch filters 7 שעות\nPrice list and stock 19 שעות\nPhoto upload 5 שעות', clear: ['12-13', '12-17'],
+    report: [], sums: ['7:00 contoso.search', '19:00 contoso.prices', '5:00 contoso.photos'], drawn: true },
   { name: 'fill-month-he', said: 'תשלים לי את הימים החסרים עם גלים', report: ['12-03 3:00 waves', '12-13 9:00 waves', '12-14 3:00 waves', '12-15 9:00 waves', '12-17 4:30 waves'] },
   { name: 'fill-week-en', said: 'fill the gaps of last week with Globex', report: ['12-13 9:00 globex', '12-14 3:00 globex', '12-15 9:00 globex', '12-17 4:30 globex'] },
   { name: 'fill-november-he', said: "תמלא את מה שחסר בנובמבר בנורת'ווינד", report: ['11-10 9:00 north', '11-16 4:00 north'] },
@@ -270,6 +274,13 @@ export async function writeSentences(folder: string) {
 // ---------- is the answer right? ----------
 const letters = (text: string) => text.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(' ') ?? ''
 const has = (text: string, words: string) => letters(text).includes(letters(words))
+/** What is wrong with hours that are spread over several days. */
+function spread(wanted: string[], rows: ListRow[], [first, last]: [string, string]) {
+  const want = wanted.map(line => line.split(' ')), order = rows.map(row => want.findIndex(([, task]) => task === row.routeId)), long = (all: ListRow[]) => clock(all.reduce((sum, row) => sum + (row.durationMinutes ?? 0), 0))
+  return [...want.filter(([hours, task]) => long(rows.filter(row => row.routeId === task)) !== hours).map(([hours, task]) => `not ${hours} of ${task}: ${long(rows.filter(row => row.routeId === task))}`),
+    ...rows.filter(({ date }, i) => order[i] < 0 || date.slice(5) < first || date.slice(5) > last || new Date(`${date}T00:00:00Z`).getUTCDay() > 4 || mins(long(rows.filter(row => row.date === date)).padStart(5, '0')) > 540).map(row => `not wanted: ${shown(row)}`),
+    order.some((place, i) => i > 0 && place < order[i - 1]) ? 'the tasks do not follow each other' : '']
+}
 const shown = (row: ListRow) => [row.date.slice(5), row.from ? `${row.from}-${row.to}` : clock(row.durationMinutes ?? 0), row.routeId || `${row.customerName ?? row.aliasSource ?? 'no customer'}, open`, row.meeting, `"${row.comment}"`, row.guessed?.length && `guessed: ${row.guessed.join(', ')}`].filter(Boolean).join(' ')
 /** held: the day as HRS has it, when a report without fixed times must not lie on another one. */
 function fits(line: string, row: ListRow, held: Asked['held'] = []) {
@@ -320,9 +331,9 @@ export async function judge(sentence: Sentence, answer: string, again = false): 
   const mistakes: string[] = [], hebrew = /[א-ת]/
   if (step.kind === 'report' || step.kind === 'change') {
     const rows = rowsOf(step, now.facts, now.person), { guess } = sentence
-    mistakes.push(...compare(sentence[step.kind]!, rows, now.held))
+    mistakes.push(...sentence.sums ? spread(sentence.sums, rows, sentence.clear!) : compare(sentence[step.kind]!, rows, now.held))
     if (guess) mistakes.push(...rows.filter(row => !row.guessed?.includes(guess)).map(row => `"${guess}" is not in guessed: ${shown(row)}`))
-    mistakes.push(sentence.also?.(rows) ?? '', sentence.text && !has(step.text, sentence.text) ? `the text has no "${sentence.text}": ${step.text}` : '')
+    mistakes.push(sentence.drawn && step.rows.some(row => row.from || row.to) ? 'the times are not left to the app' : '', sentence.text && !has(step.text, sentence.text) ? `the text has no "${sentence.text}": ${step.text}` : '')
   }
   if (step.kind === 'edit') {
     const after = edited(step, now), wanted = sentence.edit!

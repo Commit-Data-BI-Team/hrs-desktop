@@ -1,3 +1,4 @@
+import { clock } from './clock'
 import { weekday } from './commitments'
 
 // When does a project cap run out? Pure: minutes over YYYY-MM-DD strings. The caller supplies "today" (the Israel
@@ -138,6 +139,14 @@ export function parseHours(value: string, limit = 10_000): number | null | undef
   if (clock && !clock[1] && !clock[2]) return null
   const minutes = clock ? Number(clock[1] || 0) * 60 + Number(clock[2] || 0) : Math.round(Number(raw.replace(',', '.')) * 60)
   return minutes <= limit * 60 ? minutes : null
+}
+
+/** Hours as they stand in a field: 40, or 40:30. */
+export const hoursShown = (hours: string | number) => typeof hours === 'string' || Number.isInteger(hours) ? String(hours) : clock(hours * 60)
+/** What stands in such a field, in hours. Undefined when it is empty, null when it is no number of hours. */
+export function typedHours(hours: string | number) {
+  const minutes = parseHours(hoursShown(hours), 100_000)
+  return minutes ? minutes / 60 : minutes
 }
 
 /** A share of a full-time person in percent, above 0 and up to 100. Undefined when empty, null when silly. */

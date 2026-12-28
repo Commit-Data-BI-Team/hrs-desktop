@@ -236,7 +236,7 @@ test('a range keeps going when only Supabase fails, and lists what still needs a
  await app.evaluate((_:any,stop:string)=>{(globalThis as any).fixture.stop=stop},days[days.length-1])
  await page.getByRole('button',{name:'Log '+days.length+' reports',exact:true}).click()
  const note=page.locator('.sbp-note')
- await expect(note).toContainText('Confirmed '+(days.length-1)+' of '+days.length,{timeout:20000})
+ await expect(note).toContainText('Saved '+(days.length-1)+' of '+days.length,{timeout:20000})
  await expect(note).toContainText('This is checked by itself')
  await expect(note).toContainText('Do not log them again. Needs attention:')
  await expect(note).toContainText('Not in the team data yet.')
@@ -373,7 +373,7 @@ test('Smart Log 2.0 · every two days at random hours: one question, five editab
  expect((await state()).writes).toHaveLength(0)
 }))
 
-test('Smart Log 2.0 · missing days: the customer is asked, only the gaps are drafted at varied hours, nothing saved',async()=>run('future-create',async({page,app,state})=>{
+test('Smart Log 2.0 · missing days: the customer is asked, only the gaps are drafted, from nine to six, nothing saved',async()=>run('future-create',async({page,app,state})=>{
  await app.evaluate(({ipcMain}:any)=>{
   const mock=(n:string,f:Function)=>{ipcMain.removeHandler(n);ipcMain.handle(n,(_:unknown,...a:any[])=>f(...a))}
   // As the real local model answers: no customer and no days.
@@ -401,8 +401,7 @@ test('Smart Log 2.0 · missing days: the customer is asked, only the gaps are dr
  await expect(page.getByText(/Uncheck days you did not work and set the real hours/)).toBeVisible()
  for(const row of await rows.all())await expect(row).toContainText('מענה על שאלות, מסמכים')
  const starts=(await rows.allInnerTexts()).map(s=>/(\d{2}:\d{2})\D+\d{2}:\d{2}/.exec(s)?.[1] ?? '')
- expect(new Set(starts).size).toBe(3)
- for(const from of starts)expect(from>='08:00'&&from<='10:00').toBe(true)
+ expect(starts).toEqual(Array(3).fill('09:00'))
  expect((await state()).writes).toHaveLength(0)
 }))
 
@@ -662,7 +661,7 @@ for(const mode of ['meeting-cap','meeting-virtual'])test(''+mode,async()=>run(mo
  }
  await modal.getByRole('button',{name:'Log meeting',exact:true}).click()
  if(mode==='meeting-cap'){
-   await expect(modal.getByText(/is capped at/)).toBeVisible()
+   await expect(modal.getByText(/ left of its .* cap and needs /)).toBeVisible()
    expect((await state()).writes).toHaveLength(0)
    return
  }
@@ -675,7 +674,7 @@ test('edit-cap',async()=>run('edit-cap',async({button,day,save,state,modal})=>{
  await day.click({button:'right'});await button('Edit').last().click()
  await modal.getByLabel('End',{exact:true}).fill('14:00')
  await button('Save').click()
- await expect(modal.getByText(/is capped at/)).toBeVisible()
+ await expect(modal.getByText(/ left of its .* cap and needs /)).toBeVisible()
  expect((await state()).writes).toHaveLength(0)
 }))
 test('a cap refuses while its hours are known, and not when nobody can tell them',async()=>run('regular-cap',async({day,page,app,state})=>{
@@ -689,7 +688,7 @@ test('a cap refuses while its hours are known, and not when nobody can tell them
  await page.getByLabel('Comment', { exact: true }).fill('one hour after full usage')
  await expect(page.locator('.manual-cap')).toContainText('100%')
  await page.getByRole('button',{name:'Log work',exact:true}).click()
- await expect(page.getByText(/is capped at/).first()).toBeVisible()
+ await expect(page.getByText(/ left of its .* cap and needs /).first()).toBeVisible()
  expect((await state()).writes.length).toBe(0)
  await app.evaluate(({ipcMain}:{ipcMain:import('electron').IpcMain})=>{ipcMain.removeHandler('supabase:getSharedFictiveTaskUsage');ipcMain.handle('supabase:getSharedFictiveTaskUsage',()=>[])})
  await page.getByRole('button',{name:'Log work',exact:true}).click()

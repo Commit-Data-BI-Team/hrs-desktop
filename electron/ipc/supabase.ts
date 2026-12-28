@@ -195,6 +195,9 @@ function getSharedProjectScopeKey(customer: string, project?: string | null) {
   ])
 }
 
+/** A cap in hours. Reports are counted in whole minutes, so a cap that was typed as 14.33 holds 14:19 of them. */
+const capHours = (seconds: number) => Math.floor(seconds / 60) / 60
+
 function normalizeSharedFictiveTask(
   row: SharedFictiveTaskRow,
   projectBudget: Pick<SharedProjectHourBudgetRow, 'capped_seconds' | 'created_at'> | null = null
@@ -212,9 +215,9 @@ function normalizeSharedFictiveTask(
     plannedHours:
       typeof row.planned_seconds === 'number' ? row.planned_seconds / 3600 : null,
     cappedHours:
-      typeof row.capped_seconds === 'number' ? row.capped_seconds / 3600 : null,
+      typeof row.capped_seconds === 'number' ? capHours(row.capped_seconds) : null,
     projectCappedHours:
-      typeof projectBudget?.capped_seconds === 'number' ? projectBudget.capped_seconds / 3600 : null,
+      typeof projectBudget?.capped_seconds === 'number' ? capHours(projectBudget.capped_seconds) : null,
     projectBudgetCreatedAt: projectBudget?.created_at ?? null,
     status: row.status,
     dependencies: [],
@@ -1250,7 +1253,7 @@ export function registerSupabaseIpc() {
       projectHours: budgets.map(budget => ({
         customerName: budget.customer,
         projectName: budget.project,
-        hours: budget.capped_seconds / 3600,
+        hours: capHours(budget.capped_seconds),
         mine: budget.created_by === user.id,
         setBy: names.get(budget.created_by) ?? null
       })),
@@ -1401,6 +1404,58 @@ export function registerSupabaseIpc() {
     }
     await renameSharedReports(client, id, name)
     return { name: data.name as string, updatedAt: data.updated_at as string }
+  })
+
+  // The database counts the hours of a task from the day of created_at on, by the calendar of Israel. A report of an earlier
+  // day on the task moves that day back, never forward. Who may rename the task may do this too.
+  ipcMain.handle('supabase:startSharedFictiveTask', async (_event, payload: unknown) => {
+    const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
+    const id = cleanUuid(record.id, true) as string
+    // Noon there is the same day in summer and in winter.
+    const first = new Date(validateDate(record.date) + 'T10:00:00Z')
+    if (Number.isNaN(first.getTime())) throw new Error('Invalid date')
+    const client = await createSupabaseClient()
+    const user = await getAuthenticatedSupabaseUser(client)
+    if (!user) throw new Error('The team data is not connected. Connect it in Settings.')
+    const { data, error } = await client
+      .from('shared_fictive_tasks')
+      .update({ created_at: first.toISOString() })
+      .eq('id', id)
+      .is('archived_at', null)
+      .gt('created_at', first.toISOString())
+      .select('created_at')
+      .maybeSingle()
+    if (error) throw sharedTaskFailure(error)
+    const task = data ?? await findSharedTask(client, id)
+    if (!task || ('archived_at' in task && task.archived_at)) throw new Error('This shared task was deleted meanwhile.')
+    if (new Date(task.created_at as string) > first) throw new Error('Only the employee who created this shared task or a manager can count earlier days in it.')
+    return { createdAt: task.created_at as string }
+  })
+
+  // Another cap for a shared task, or for a whole project that has one. Only the cap is written, and the database decides who may.
+  ipcMain.handle('supabase:setSharedCap', async (_event, payload: unknown) => {
+    const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
+    const id = cleanUuid(record.taskId)
+    const customer = cleanString(record.customer, 250)
+    if (!id && !customer) throw new Error('Customer and project are required')
+    const seconds = Math.round((cleanNullableHours(record.hours) ?? 0) * 3600)
+    if (!seconds) throw new Error('Enter the hours of the cap.')
+    const client = await createSupabaseClient()
+    const user = await getAuthenticatedSupabaseUser(client)
+    if (!user) throw new Error('The team data is not connected. Connect it in Settings.')
+    const { data, error } = await (id
+      ? client.from('shared_fictive_tasks').update({ capped_seconds: seconds }).eq('id', id).is('archived_at', null)
+      : client.from('shared_project_hour_budgets').update({ capped_seconds: seconds, updated_by: user.id })
+          .eq('scope_key', getSharedProjectScopeKey(customer, cleanNullableString(record.project, 250) ?? customer))
+    ).select('capped_seconds').maybeSingle()
+    if (error) throw id ? sharedTaskFailure(error) : new Error(error.message)
+    if (!data) {
+      const task = id && await findSharedTask(client, id)
+      throw new Error(id && (!task || task.archived_at)
+        ? 'This shared task was deleted meanwhile.'
+        : `Only the employee who ${id ? 'created this shared task' : 'set this cap'} or a manager can change it.`)
+    }
+    return true
   })
 
   ipcMain.handle('supabase:archiveSharedFictiveTask', async (_event, taskId: unknown) => {

@@ -6,6 +6,7 @@ import { namesCustomer, type Route } from '../smartLog'
 import { DEFAULT_WORK_NOTE, entryDirection, workComment } from '../smartNote'
 import type { Preview } from '../smartStore'
 import { notCounted } from '../sharedProjects'
+import { CapNotes, type Caps } from './CapNotes'
 import { When } from './When'
 
 type Props = {
@@ -20,6 +21,7 @@ type Props = {
   saving: boolean
   /** "Tue 22 Dec will have 9:00 of 9:00", or '' while unknown. */
   dayLine: (date: string, minutes: number) => string
+  caps?: Caps
   onChange: (draft: Preview) => void
   onLog: () => void
 }
@@ -43,11 +45,11 @@ function draftProblem(draft: Preview, routes: Route[]) {
 }
 
 // One report under review, as compact labelled fields. Logging it is the only main action.
-export function SmartDraft({ draft, routes, book, frozen, hold, saving, dayLine, onChange, onLog }: Props) {
+export function SmartDraft({ draft, routes, book, frozen, hold, saving, dayLine, caps, onChange, onLog }: Props) {
   const { dateField: date, routeId } = draft, from = draft.from ?? '', to = draft.to ?? ''
   if (draft.warnings.length) return <div className="tu-note is-warn" role="alert">{draft.warnings.join(' ')} Edit the sentence to try again.</div>
   const problem = draftProblem(draft, routes), differs = problem ? '' : told(draft)
-  const early = notCounted(routes.find(r => r.id === routeId)?.starts, date)
+  const route = routes.find(r => r.id === routeId), early = notCounted(route?.starts, date)
   const line = saving ? 'Saving…' : problem || [[dayLine(date, length(draft)), early].filter(Boolean).join(' · '), differs].filter(Boolean).join('. ')
   // The tasks that fit the text come first. Every other task stays reachable, because a match can be wrong.
   const fits = new Set(draft.choices.map(r => r.id)), known = routes.filter(r => fits.has(r.id)), others = routes.filter(r => !fits.has(r.id))
@@ -93,6 +95,7 @@ export function SmartDraft({ draft, routes, book, frozen, hold, saving, dayLine,
         value={draft.comment} onChange={e => onChange({ ...draft, comment: e.currentTarget.value, edited: true })}
         onBlur={() => { if (!draft.comment.trim()) onChange({ ...draft, comment: DEFAULT_WORK_NOTE }) }}/>
     </label>
+    {caps && !saving && <CapNotes caps={caps} disabled={frozen} rows={[{ route, date, minutes: length(draft) }]}/>}
     <button type="button" className="tu-go" disabled={frozen || hold || !!problem} onClick={onLog}>Log work</button>
     {line && <p className={`sl-line ${saving ? 'tu-muted' : problem ? 'tu-bad' : differs ? 'tu-warn' : 'tu-muted'}`} role="status">{line}</p>}
   </>

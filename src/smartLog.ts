@@ -11,7 +11,7 @@ type Mission = Pick<ProjectMission,'id'|'hrsTaskIds'|'name'|'customerName'|'virt
 export type Route = {
   id:string; taskId:number; taskValue:string; name:string; projectName:string; customerName:string
   alias:string; issue:string; label:string; learnedAliases?:string[]
-  /** The first day whose hours count in this shared task. */
+  /** The first day whose hours count in this shared task, when a report of an earlier day cannot move it. */
   starts?:string
 }
 export type SmartFill = {route:Route; date:string; from:string; to:string; comment:string; suggestedTime?:boolean}
@@ -20,7 +20,7 @@ const ticketRE = /(?<![a-z0-9_])[a-z][a-z0-9_]{0,20}-\d+(?![a-z0-9_])/gi
 
 // A display name is not a primary key. A regular task has to be independently
 // selectable on Log. The base of a virtual task is not a second choice.
-export function smartCatalog(logs: Task[],missions: Mission[], hidden:string[], aliases:Record<string,string>) {
+export function smartCatalog<M extends Mission>(logs: Task[],missions: M[], hidden:string[], aliases:Record<string,string>, startOf:(task:M)=>string = countsFrom) {
   const seen = new Map<string,Route>()
   const occupied = new Map<string,Set<number>>()
   for(const log of logs) {
@@ -40,7 +40,7 @@ export function smartCatalog(logs: Task[],missions: Mission[], hidden:string[], 
     for (const m of linked) {
       const target=m.jiraIssueKey?.trim().toUpperCase()
       if (m.id && m.name && m.hrsTaskIds.length===1 && !m.archivedAt && m.status!=='archived' && target && issue.test(target))
-        add(m.name,'pm-mission:'+m.id,target,m.id,countsFrom(m))
+        add(m.name,'pm-mission:'+m.id,target,m.id,startOf(m))
     }
   }
   return [...seen.values()].filter(r=>r.issue ||

@@ -2,10 +2,25 @@ import { expect, test } from '@playwright/test'
 import { moveUnconfirmed, stageDay, verifyDay, outstandingDates } from '../../src/dayRecovery'
 import { reportAccountMatch, visibleAccount } from '../../src/reportProfile'
 import { planPersonalWrites, routeNewFallback } from '../../src/personalReportInventory'
-import { routesFromTeam } from '../../src/reportRouting'
+import { earlyReports, routesFromTeam } from '../../src/reportRouting'
 import { completeReportPages } from '../../src/reportPages'
 import { assertValidDay, needsDayDetails, resolveDayRows, withTimes } from '../../src/dayIntegrity'
 import { writeDay } from '../../electron/hrs/dayWriter'
+
+test('a report is copied again once its shared task counts on its day, and only then', () => {
+  const [a, b, c] = ['2026-12-14|101|03:00|a', '2026-12-16|101|03:00|b', '2026-12-16|102|01:00|c']
+  const routes = { [a]: 'page', [b]: 'page', [c]: 'local' }, from = (days: Record<string, string | null>) => (id: string) => days[id]
+  const first = earlyReports(routes, [], from({ page: '2026-12-20', local: null }))
+  expect(first).toEqual({ early: [a, b, c], due: [] })
+  // Somebody moved the first day, and the other task was shared.
+  expect(earlyReports(routes, first.early, from({ page: '2026-12-15', local: '2026-12-16' }))).toEqual({ early: [a], due: [b, c] })
+  // The task got another number when it was shared.
+  expect(earlyReports({ ...routes, [c]: 'shared' }, first.early, from({ page: '2026-12-20', shared: '2026-12-10' }))).toEqual({ early: [a, b], due: [c] })
+  // While the team does not name a task nothing is decided about its reports.
+  expect(earlyReports(routes, first.early, from({}))).toEqual({ early: [a, b, c], due: [] })
+  // What always counted, and a report that is gone, are of no interest.
+  expect(earlyReports({ [b]: 'page' }, [a], from({ page: '2026-12-15' }))).toEqual({ early: [], due: [] })
+})
 
 test('report pairing never relies on a name or a guessed employee number', () => {
   const email = 'owner@example.test'

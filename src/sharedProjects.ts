@@ -1,4 +1,5 @@
 import dayjs from 'dayjs'
+import { clock } from './clock'
 import type { SharedProjectHours } from './types/hrs'
 
 export type SharedProjectSourceEntry = {
@@ -40,6 +41,7 @@ export type SharedProjectCapSource = {
   projectName?: string | null
   cappedHours?: number | null
   projectCappedHours?: number | null
+  projectBudgetCreatedAt?: string | null
 }
 
 export type ProjectUsageContributor = {
@@ -121,20 +123,18 @@ export function getSharedProjectKey(customer: string, project?: string | null) {
   return `${normalizeProjectKeyPart(normalizedCustomer)}\u0000${normalizeProjectKeyPart(normalizedProject)}`
 }
 
-export function getGlobalProjectCapMinutes(
-  missions: SharedProjectCapSource[],
-  customer: string,
-  project?: string | null
-) {
-  const projectKey = getSharedProjectKey(customer, project)
-  const globalCap = missions.find(
-    mission =>
-      mission.projectCappedHours &&
-      mission.projectCappedHours > 0 &&
-      getSharedProjectKey(mission.customerName, mission.projectName) === projectKey
-  )?.projectCappedHours
-  return globalCap ? Math.round(globalCap * 60) : 0
+/** The cap of a project, and the first day that counts in it by the rule of the database. '' when every day counts. */
+export function projectCapOf(missions: SharedProjectCapSource[], customer: string, project?: string | null) {
+  const key = getSharedProjectKey(customer, project)
+  const set = missions.find(mission => (mission.projectCappedHours ?? 0) > 0 && getSharedProjectKey(mission.customerName, mission.projectName) === key)
+  return set ? { minutes: Math.round(set.projectCappedHours! * 60), from: dayInIsrael(set.projectBudgetCreatedAt) } : null
 }
+export const getGlobalProjectCapMinutes = (missions: SharedProjectCapSource[], customer: string, project?: string | null) =>
+  projectCapOf(missions, customer, project)?.minutes ?? 0
+
+/** What is said of a cap that has less left than a report needs. */
+export const capShort = (name: string, used: number, cap: number, needs: number) =>
+  `${name} has ${used < cap ? clock(cap - used) : 'nothing'} left of its ${clock(cap)} cap and needs ${clock(needs)}.`
 
 /** The hours that hold for a project. Somebody who did not set them can only read them, except a manager. */
 export function hoursOfProject(all: SharedProjectHours[], customer: string, project: string | null | undefined, manager: boolean) {

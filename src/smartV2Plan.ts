@@ -613,20 +613,9 @@ export async function planV2(text: string, hints: Hints, ctx: VContext): Promise
     const size = `${hours(gap)} on ${days.length} ${days.length === 1 ? 'day' : 'days'}`
     if (!d || !who.known) throw ask(own ? `I don't know a customer called "${own}". Missing: ${size}. Which customer should get them?` : `Missing: ${size}. Which customer should get them?`, top())
     const pick = d.match ? { routeId: d.match.id, customerName: d.match.customerName } : { routeId: '', customerName: d.customerName, candidateIds: d.candidateIds }
-    const random = ctx.random ?? Math.random
-    const starts = new Map<number, number>()
-    const rows = days.map((x): PlanRow => {
-      const n = Math.min(amount ?? Infinity, x.target - x.logged)
-      let from = '', to = ''
-      // A whole missing day leaves no room to move inside 09:00-18:00, so random hours vary its start instead.
-      if (want.random && !x.entries.length && !x.logged && n > 420 && n <= 600) {
-        const all = Array.from({ length: 9 }, (_, i) => 480 + i * 15), least = Math.min(...all.map(s => starts.get(s) ?? 0))
-        const pool = all.filter(s => (starts.get(s) ?? 0) === least), s = pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))]
-        starts.set(s, (starts.get(s) ?? 0) + 1)
-        ;[from, to] = [s, s + n].map(m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`)
-      }
-      return { date: x.date, from, to, comment: want.note || DEFAULT_WORK_NOTE, defaultHours: false, durationMinutes: n, ...pick }
-    })
+    // Without times: the app finds a free one for every day, between 09:00 and 18:00.
+    const rows = days.map((x): PlanRow => ({ date: x.date, from: '', to: '', comment: want.note || DEFAULT_WORK_NOTE, defaultHours: false,
+      durationMinutes: Math.min(amount ?? Infinity, x.target - x.logged), ...pick }))
     return { rows, message: [`Missing ${span}: ${size}.`, late ? 'Today is not included.' : '',
       'Uncheck days you did not work and set the real hours.'].filter(Boolean).join(' ') }
   }

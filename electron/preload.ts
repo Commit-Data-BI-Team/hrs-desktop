@@ -158,6 +158,9 @@ contextBridge.exposeInMainWorld('hrs', {
     ipcRenderer.invoke('supabase:upsertSharedFictiveTask', payload),
   renameSharedFictiveTask: (id: string, name: string) =>
     ipcRenderer.invoke('supabase:renameSharedFictiveTask', { id, name }),
+  startSharedFictiveTask: (id: string, date: string) =>
+    ipcRenderer.invoke('supabase:startSharedFictiveTask', { id, date }),
+  setSharedCap: (cap: unknown) => ipcRenderer.invoke('supabase:setSharedCap', cap),
   archiveSharedFictiveTask: (taskId: string) =>
     ipcRenderer.invoke('supabase:archiveSharedFictiveTask', taskId),
   getSharedFictiveTaskUsage: (taskIds: string[], startDate: string, endDate: string) =>

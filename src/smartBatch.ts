@@ -151,19 +151,26 @@ export function checked(batch: Batch, answer: Record<string, SmartDay> | null, r
   const days = answer ?? {}, base = batch.items
   const routeOf = (it: Item) => routes.find((r) => r.id === it.routeId)
   let placed = base
-  if (batch.kind === 'fill') {
-    // Exactly the missing minutes, from nine o'clock or after the last report. Every row counts until it is unticked.
-    placed = base.map((it) => {
-      if (it.from || it.to) return it
-      const at = freeSlot(days[it.date], Math.round(it.durationMinutes || 0))
-      return at ? { ...it, ...at } : { ...it, noSlot: true }
-    })
-  } else if (answer) {
+  // The missing hours are drawn only when the person asked for random hours (rowsOf says it with a turn).
+  if (answer && (batch.kind !== 'fill' || base.some((it) => 'turn' in it))) {
     // Slots are drawn once per preview, from the pristine rows (editing is locked until now).
     try {
-      const drawn = placeSlots(base, days, random, Object.fromEntries(routes.map((r) => [r.id, r.taskId] as const)))
+      // What is missing stands beside the reports of the day, and never on one of another task.
+      const drawn = placeSlots(base, days, random, batch.kind === 'fill' ? {} : Object.fromEntries(routes.map((r) => [r.id, r.taskId] as const)))
       if (drawn.length === base.length) placed = drawn
     } catch { /* times stay manual */ }
+  }
+  if (batch.kind === 'fill') {
+    // Exactly the missing minutes, from nine o'clock or after the last report, one behind the other. Every row counts until it is unticked.
+    const timed = placed.filter((it) => it.from || it.to)
+    placed = placed.map((it) => {
+      if (it.from || it.to) return it
+      const day = days[it.date], mine = timed.filter((o) => o.date === it.date)
+      const at = freeSlot(mine.length && (day === 'free' || typeof day === 'object') ? { occupied: [...day === 'free' ? [] : day.occupied, ...mine] } : day, Math.round(it.durationMinutes || 0))
+      if (!at) return { ...it, noSlot: true }
+      timed.push({ ...it, ...at })
+      return { ...it, ...at, noSlot: false }
+    })
   }
   const items = placed.map((it): Item => {
     const row = { ...it, from: pad(it.from), to: pad(it.to) }, day = days[it.date], route = routeOf(row)
@@ -319,18 +326,19 @@ const plainRow = (it: Item): ListRow => {
 }
 /** The ticked rows on days that accept reports. */
 export const tickedRows = (batch: Batch) => batch.items.filter((it) => it.on && !blockedDay(batch.days?.[it.date]))
+/** With the mark of the times that the app drew. */
+const drawnRow = (it: Item): ListRow => it.suggested ? { ...plainRow(it), suggested: true } : plainRow(it)
 /** They, or `all` rows when there is none: what a refinement works on. null until the days were checked. */
-export function draftRows(batch: Batch, all = false): ListRow[] | null {
+export function draftRows(batch: Batch, all = false, drawn = false): ListRow[] | null {
   if (!batch.days || batch.phase !== 'edit') return null
   const ticked = tickedRows(batch), rows = ticked.length || !all ? ticked : batch.items
-  return rows.length ? rows.map(plainRow) : null
+  return rows.length ? rows.map(drawn ? drawnRow : plainRow) : null
 }
 export const loggable = (batch: Batch) => batch.items.filter((it) => !blockedDay(batch.days?.[it.date])).length
 /** After a stopped save: the rows that surely did not reach HRS. Saved rows and unclear ones never come back. */
 export function unsent(batch: Batch): ListRow[] {
   if (batch.phase !== 'done') return []
-  return batch.items.filter((_, i) => batch.stat[i] === 'not saved' || batch.stat[i] === 'not sent')
-    .map((it) => (it.suggested ? { ...plainRow(it), suggested: true } : plainRow(it)))
+  return batch.items.filter((_, i) => batch.stat[i] === 'not saved' || batch.stat[i] === 'not sent').map(drawnRow)
 }
 /** What "Continue" works on. */
 export function restOf(batch: Batch): Batch {

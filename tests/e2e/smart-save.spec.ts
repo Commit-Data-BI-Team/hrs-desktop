@@ -333,7 +333,7 @@ test('a lost answer stops the save on another tab until HRS says what it has, an
   await tab(page, 'Log').click()
   const tags = page.locator('.sbp-tag'), note = page.locator('.sbp-note')
   await expect(tags).toHaveText(['saved', 'saved', 'saved', 'not sent', 'not sent'])
-  await expect(note).toContainText(`HRS saved the report of ${niceDate(days[2])}. Confirmed 3 of 5`)
+  await expect(note).toContainText(`HRS saved the report of ${niceDate(days[2])}. Saved 3 of 5`)
   await expect(page.getByText(/All \d reports saved/)).toHaveCount(0)
   // The sentence stays, because it is not done.
   await expect(text(page)).toHaveValue(FIVE)
@@ -359,7 +359,7 @@ test('a refused day stops the save and says which days are done', async () => ru
   await tab(page, 'Log 5 reports').click()
   await expect(page.locator('.sbp-tag')).toHaveText(['saved', 'not saved', 'not sent', 'not sent', 'not sent'])
   await expect(page.locator('.sbp-note')).toContainText('The day is closed')
-  await expect(page.locator('.sbp-note')).toContainText('Confirmed 1 of 5')
+  await expect(page.locator('.sbp-note')).toContainText('Saved 1 of 5')
   await set({ refused: '' })
   await tab(page, 'Continue with 4 left').click()
   await tab(page, 'Log 4 reports').click()

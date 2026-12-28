@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test'
 import { missingHours } from '../../src/missingHours'
 import { change, checked, chooseTask, len, newBatch, pickers, pickTask, review } from '../../src/smartBatch'
 import type { Route } from '../../src/smartLog'
-import { fillRows, freeSlot, meetingRows } from '../../src/smartRequest'
+import { fillRows, freeSlot, meetingRows, type ListRow } from '../../src/smartRequest'
 import type { SmartDay } from '../../src/smartSlots'
 import { buildSmartContext } from '../../src/smartV2Context'
 import type { VMeeting } from '../../src/smartV2Types'
@@ -46,6 +46,30 @@ test('Fill lists exactly the missing days and hours of the month', () => {
   expect(batch.open).toBe(-1)
 })
 
+test('several reports of a missing day stand one behind the other, and random hours are drawn', () => {
+  const days: Record<string, SmartDay> = { '2026-12-01': 'free', '2026-12-02': { occupied: [at('09:00', '12:00')] } }
+  const half = (date: string, minutes: number, more: Partial<ListRow> = {}): ListRow => ({ date, from: '', to: '', comment: 'x', routeId: '', defaultHours: false, durationMinutes: minutes, ...more })
+  const times = (rows: ListRow[], random?: () => number) => checked({ ...newBatch(rows, 'fill'), touched: true }, days, routes, random).items.map(it => `${it.date.slice(8)} ${it.from}-${it.to}`)
+  const rows = [half('2026-12-01', 270), half('2026-12-01', 270), half('2026-12-02', 180), half('2026-12-02', 180)]
+  expect(times(rows)).toEqual(['01 09:00-13:30', '01 13:30-18:00', '02 12:00-15:00', '02 15:00-18:00'])
+  // One of them has its hours. The other one goes around it.
+  expect(times([half('2026-12-01', 270), { ...half('2026-12-01', 0), from: '09:00', to: '11:00' }])).toEqual(['01 11:00-15:30', '01 09:00-11:00'])
+  // Random hours are drawn, inside the day. What does not fit there still gets a time.
+  const drawn = [half('2026-12-01', 120), half('2026-12-01', 60), half('2026-12-02', 120)].map(row => ({ ...row, turn: undefined }))
+  const [one, two, three] = times(drawn, () => 0.6)
+  expect(new Set([one, two, three]).size).toBe(3)
+  for (const time of [one, two, three]) {
+    expect(time.slice(3) >= '09:00' && time.slice(9) <= '18:00', time).toBe(true)
+    expect(Number(time.slice(6, 8)) % 15, time).toBe(0)
+  }
+  expect(one).not.toBe('01 09:00-11:00')
+  expect(one.slice(3) >= two.slice(9) || two.slice(3) >= one.slice(9)).toBe(true)
+  expect(times([half('2026-12-02', 480, { turn: undefined })])).toEqual(['02 12:00-20:00'])
+  // Not on top of a report of another task, also when the day has no room for it.
+  days['2026-12-03'] = { occupied: [at('10:00', '14:00', 101)] }
+  expect(times([half('2026-12-03', 300, { turn: undefined, routeId: 'r103' })])).toEqual(['03 14:00-19:00'])
+})
+
 test('one answer gives every missing day its task, and a row can still differ', () => {
   const found = missingHours(month, '2026-12-04', calendar, [], new Map()), days = Object.fromEntries(found.empty.map(d => [d.date, 'free' as SmartDay]))
   let batch = checked(newBatch(fillRows(found), 'fill'), days, routes)
@@ -78,6 +102,11 @@ test('missing hours go after the reports of the day, else before them, and never
   expect(freeSlot(day(at('09:00', '22:30')), 120)).toEqual({ from: '07:00', to: '09:00' })
   // It fits nowhere in one piece, or HRS did not say which times are taken.
   expect(freeSlot(day(at('05:00', '20:00')), 540)).toBeNull()
+  // On a quarter of an hour, but rather inside the day than on the quarter.
+  expect(freeSlot(day(at('09:00', '16:07')), 60)).toEqual({ from: '16:15', to: '17:15' })
+  expect(freeSlot(day(at('09:00', '16:07')), 113)).toEqual({ from: '16:07', to: '18:00' })
+  expect(freeSlot(day(at('09:00', '17:07')), 120)).toEqual({ from: '17:15', to: '19:15' })
+  expect(freeSlot(day(at('09:07', '23:00')), 120)).toEqual({ from: '07:00', to: '09:00' })
   for (const unclear of [undefined, 'occupied', 'unknown', 'holiday', 'pendingCheck'] as const) expect(freeSlot(unclear, 60)).toBeNull()
   expect(freeSlot(day(at('', '10:00')), 60)).toBeNull()
   expect(freeSlot('free', 0)).toBeNull()

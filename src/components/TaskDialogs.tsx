@@ -1,10 +1,18 @@
-import { NumberInput, Select, Textarea, TextInput } from '@mantine/core'
+import { Select, Textarea, TextInput } from '@mantine/core'
+import { hoursShown, typedHours } from '../capForecast'
+import { clock } from '../clock'
 import { failed } from '../plainWords'
 import { JiraSelect } from './JiraSelect'
 import { field, nameList, TrayDialog, useSettled } from './TrayDialog'
 
 type Choice = { value: string; label: string }
 type Hours = string | number
+
+/** A cap stands everywhere as 40:00, so it can be typed like that, too. */
+function HoursInput({ hours, onHours, ...props }: { label: string; hours: Hours; onHours: (hours: Hours) => void } & Pick<React.ComponentProps<typeof TextInput>, 'placeholder' | 'disabled' | 'readOnly' | 'onKeyDown'> & { 'data-autofocus'?: boolean }) {
+  return <TextInput {...field} {...props} inputMode="decimal" autoComplete="off" value={hoursShown(hours)} error={typedHours(hours) === null ? 'Write 40 or 40:30.' : undefined}
+    onChange={event => onHours(event.currentTarget.value.replace(/[^\d.,:]/g, ''))} />
+}
 
 export const NAME_NEEDED = 'Enter a name.'
 /** What stops a new task. Each of them belongs to one field, and is told there. */
@@ -74,7 +82,7 @@ export function AddTaskDialog(props: AddTaskProps) {
     : null
   return (
     <TrayDialog opened={props.opened} floating={props.floating} returnFocus={!props.added} title="Add task" onClose={props.onClose} action="Add task" doing="Adding…"
-      onAction={props.onAdd} ready={team === 'ready'} busy={props.busy} holds error={elsewhere}>
+      onAction={props.onAdd} ready={team === 'ready' && ![props.planned, props.cap, props.projectCap].some(hours => typedHours(hours) === null)} busy={props.busy} holds error={elsewhere}>
       {team === 'ready' ? (
         <p className="tu-muted">The whole team sees this task.</p>
       ) : (
@@ -95,9 +103,9 @@ export function AddTaskDialog(props: AddTaskProps) {
           disabled={jira !== 'ready' || !epics.length} error={epicNeeded} />
       ) : null}
       <div className="td-three">
-        <NumberInput label="Planned hours" placeholder="None" hideControls min={0} value={props.planned} onChange={props.onPlanned} />
-        <NumberInput label="Task cap" placeholder="None" hideControls min={0} value={props.cap} onChange={props.onCap} />
-        <NumberInput label="Project cap" placeholder={!props.projectCaps ? 'Not available' : projectCapSet ? String(projectCapSet.hours) : 'None'} hideControls min={0} value={props.projectCap} onChange={props.onProjectCap} disabled={!props.projectCaps || projectCapSet?.fixed} />
+        <HoursInput label="Planned hours" placeholder="None" hours={props.planned} onHours={props.onPlanned} />
+        <HoursInput label="Task cap" placeholder="None" hours={props.cap} onHours={props.onCap} />
+        <HoursInput label="Project cap" placeholder={!props.projectCaps ? 'Not available' : projectCapSet ? hoursShown(projectCapSet.hours) : 'None'} hours={props.projectCap} onHours={props.onProjectCap} disabled={!props.projectCaps || projectCapSet?.fixed} />
       </div>
       <div className="td-hint">In hours.{projectCapSet
         ? <> {projectCapSet.mine ? 'You' : projectCapSet.setBy ? <bdi>{projectCapSet.setBy}</bdi> : 'A colleague'} set it{projectCapSet.fixed ? ', so only they or a manager can change it.' : '.'}</> : null}</div>
@@ -131,6 +139,30 @@ export function RenameTaskDialog({ busy, ...props }: RenameProps & { busy: boole
       <Whose {...props} />
       <TextInput {...field} data-autofocus label="Shared task name" dir="auto" autoComplete="off" value={props.name} readOnly={busy} error={props.error === NAME_NEEDED ? props.error : undefined}
         onChange={event => props.onName(event.currentTarget.value)} onKeyDown={event => { if (event.key === 'Enter' && !busy) props.onSave() }} />
+    </TrayDialog>
+  )
+}
+
+/** Another cap for a project or a shared task. It holds for everybody. */
+export function CapDialog({ busy, task, used, needs, hours, onHours, ...props }: Omit<RenameProps, 'name' | 'onName'> & {
+  busy: boolean
+  /** The shared task whose cap it is, '' for the cap of the project. */
+  task: string
+  /** The minutes used so far, null when they are not known, and what the reports on screen add to them. */
+  used: number | null
+  needs: number
+  hours: Hours
+  onHours: (hours: Hours) => void
+}) {
+  const ready = Boolean(typedHours(hours)), kind = task ? 'Task cap' : 'Project cap'
+  return (
+    <TrayDialog opened={props.opened} floating={props.floating} title={task ? 'Change task cap' : 'Change project cap'} onClose={props.onClose} action="Save cap" doing="Saving…"
+      onAction={props.onSave} ready={ready} busy={busy} holds error={props.error ? failed('The cap could not be saved.', props.error) : null}>
+      <Whose {...props} />
+      {task ? <p><bdi>{task}</bdi></p> : null}
+      <HoursInput data-autofocus label={kind} hours={hours} readOnly={busy} onHours={onHours}
+        onKeyDown={event => { if (event.key === 'Enter' && ready && !busy) props.onSave() }} />
+      <div className="td-hint">In hours.{used === null ? '' : ` ${clock(used)} used so far${needs ? `, ${clock(used + needs)} with these reports` : ''}.`}</div>
     </TrayDialog>
   )
 }

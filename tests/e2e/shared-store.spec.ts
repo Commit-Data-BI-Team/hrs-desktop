@@ -70,12 +70,63 @@ test('who may not rename a task is told so, and nothing changes', async () => {
   expect(server.tables.shared_fictive_tasks[0]).toMatchObject({ name: 'Launch page', ...ARCHIVED })
 })
 
+test('a report of an earlier day moves the first day of its shared task back, never forward', async () => {
+  const server = teamServer({ shared_fictive_tasks: [task({ created_at: '2026-12-27T22:30:00Z' })] }), first = () => server.tables.shared_fictive_tasks[0].created_at
+  const [dana, noam, maya] = [await computer(server, DANA), await computer(server, NOAM), await computer(server, MAYA)]
+  const from = (date: string) => ({ id: task().id, date })
+  // Noon in Israel, so it is the same day there and everywhere near it. Nothing else of the task is written.
+  expect(await dana('startSharedFictiveTask', from('2026-12-20'))).toEqual({ createdAt: '2026-12-20T10:00:00.000Z' })
+  expect(server.writes).toEqual([['PATCH', 'shared_fictive_tasks', { created_at: '2026-12-20T10:00:00.000Z' }]])
+  expect(server.tables.shared_fictive_tasks[0]).toMatchObject({ name: 'Launch page', capped_seconds: 36000, created_by: DANA.id, archived_at: null })
+  // A window that does not know it yet asks for a later day and learns which one holds.
+  for (const ask of [dana, noam, maya]) expect(await ask('startSharedFictiveTask', from('2026-12-23'))).toEqual({ createdAt: first() })
+  expect(first()).toBe('2026-12-20T10:00:00.000Z')
+  await expect(noam('startSharedFictiveTask', from('2026-12-13'))).rejects.toThrow('Only the employee who created this shared task or a manager can count earlier days in it.')
+  expect(first()).toBe('2026-12-20T10:00:00.000Z')
+  expect(await maya('startSharedFictiveTask', from('2026-12-13'))).toEqual({ createdAt: '2026-12-13T10:00:00.000Z' })
+  for (const date of ['', 'soon', '2026-13-01', '13.12.2026']) await expect(dana('startSharedFictiveTask', from(date)), date).rejects.toThrow('Invalid date')
+  Object.assign(server.tables.shared_fictive_tasks[0], ARCHIVED)
+  await expect(dana('startSharedFictiveTask', from('2026-12-01'))).rejects.toThrow('This shared task was deleted meanwhile.')
+  expect(first()).toBe('2026-12-13T10:00:00.000Z')
+})
+
+test('a cap is changed alone, by who set it or a manager', async () => {
+  const other = { scope_key: '["globex","analytics"]', customer: 'Globex', project: 'Analytics' }
+  const server = teamServer({ shared_fictive_tasks: [task()], shared_project_hour_budgets: [hours({ updated_by: MAYA.id }), hours(other)] })
+  const { shared_fictive_tasks: tasks, shared_project_hour_budgets: budgets } = server.tables, [dana, noam, maya] = [await computer(server, DANA), await computer(server, NOAM), await computer(server, MAYA)]
+  // The name of a project is found however it is written. The day that the cap was set, and so what counts in it, stays.
+  expect(await dana('setSharedCap', { customer: ' acme  Labs', project: 'Website Revamp', hours: 44.5 })).toBe(true)
+  expect(await maya('setSharedCap', { taskId: task().id, customer: 'Acme Labs', project: 'Website revamp', hours: 12 })).toBe(true)
+  expect(server.writes).toEqual([['PATCH', 'shared_project_hour_budgets', { capped_seconds: 44.5 * 3600, updated_by: DANA.id }], ['PATCH', 'shared_fictive_tasks', { capped_seconds: 12 * 3600 }]])
+  expect(budgets[0]).toMatchObject({ customer: 'Acme Labs', project: 'Website revamp', created_by: DANA.id, created_at: hours().created_at })
+  expect(budgets[1]).toMatchObject({ ...other, capped_seconds: 80 * 3600 })
+  expect(await maya('setSharedCap', { customer: 'Acme Labs', project: 'Website revamp', hours: 50 })).toBe(true)
+  expect(budgets[0]).toMatchObject({ capped_seconds: 50 * 3600, created_by: DANA.id, updated_by: MAYA.id })
+  await expect(noam('setSharedCap', { customer: 'Acme Labs', project: 'Website revamp', hours: 90 })).rejects.toThrow('Only the employee who set this cap or a manager can change it.')
+  await expect(noam('setSharedCap', { taskId: task().id, hours: 90 })).rejects.toThrow('Only the employee who created this shared task or a manager can change it.')
+  // Nothing takes a cap away by accident.
+  for (const value of ['', null, 0]) await expect(dana('setSharedCap', { taskId: task().id, hours: value }), String(value)).rejects.toThrow('Enter the hours of the cap.')
+  for (const value of [-5, 1e9]) await expect(dana('setSharedCap', { taskId: task().id, hours: value }), String(value)).rejects.toThrow('Invalid')
+  await expect(dana('setSharedCap', { hours: 5 })).rejects.toThrow('Customer and project are required')
+  Object.assign(tasks[0], ARCHIVED)
+  await expect(dana('setSharedCap', { taskId: task().id, hours: 5 })).rejects.toThrow('This shared task was deleted meanwhile.')
+  expect([tasks[0].capped_seconds, budgets[0].capped_seconds]).toEqual([12 * 3600, 50 * 3600])
+})
+
+test('a cap that was typed as 14.33 holds the whole minutes that the database lets through', async () => {
+  const seconds = Math.round(14.33 * 3600)
+  const server = teamServer({ shared_fictive_tasks: [task({ capped_seconds: seconds })], shared_project_hour_budgets: [hours({ capped_seconds: seconds })] })
+  const all = await (await computer(server, DANA))('getSharedFictiveTasks')
+  for (const cap of [all.tasks[0].cappedHours, all.tasks[0].projectCappedHours, all.projectHours[0].hours]) expect(Math.round(cap * 60)).toBe(14 * 60 + 19)
+})
+
 test('"not installed" is said only when the table is not there', async () => {
   const server = teamServer({ shared_fictive_tasks: [task()] }), call = await computer(server, DANA)
   const refuse = (code: string, message: string, status: number) => { server.trouble = request => request.startsWith('PATCH /rest/v1/shared_fictive_tasks')
     ? new Response(JSON.stringify({ code, message }), { status, headers: { 'content-type': 'application/json' } }) : undefined }
   const said = () => Promise.all([
-    call('upsertSharedFictiveTask', sent({ name: 'Landing page' })), call('renameSharedFictiveTask', { id: task().id, name: 'Landing page' }), call('archiveSharedFictiveTask', task().id)
+    call('upsertSharedFictiveTask', sent({ name: 'Landing page' })), call('renameSharedFictiveTask', { id: task().id, name: 'Landing page' }), call('archiveSharedFictiveTask', task().id),
+    call('startSharedFictiveTask', { id: task().id, date: '2026-11-20' }), call('setSharedCap', { taskId: task().id, hours: 5 })
   ].map(answer => answer.then(() => 'saved', (error: Error) => error.message)))
   refuse('42501', 'new row violates row-level security policy for table "shared_fictive_tasks"', 403)
   for (const text of await said()) expect(text).not.toMatch(/not installed/)
@@ -87,7 +138,7 @@ test('"not installed" is said only when the table is not there', async () => {
 
 test('without a sign-in a change says that the team data is not connected', async () => {
   const call = await computer(teamServer({ shared_fictive_tasks: [task()] }), null)
-  for (const [name, value] of [['upsertSharedFictiveTask', sent()], ['renameSharedFictiveTask', { id: task().id, name: 'Landing page' }], ['archiveSharedFictiveTask', task().id]])
+  for (const [name, value] of [['upsertSharedFictiveTask', sent()], ['renameSharedFictiveTask', { id: task().id, name: 'Landing page' }], ['startSharedFictiveTask', { id: task().id, date: '2026-11-20' }], ['setSharedCap', { taskId: task().id, hours: 5 }], ['archiveSharedFictiveTask', task().id]])
     expect(failed('It did not work.', await call(name as string, value).catch(error => error)), name as string).toBe('It did not work. The team data is not connected. Connect it in Settings.')
 })
 

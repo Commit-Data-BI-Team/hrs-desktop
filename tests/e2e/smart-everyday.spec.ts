@@ -71,7 +71,7 @@ test('after a stopped save the text does not forbid the rows that were never sen
   await saveBatch(store, api, routes)
   const note = store.get().batch!.note
   expect(sent).toHaveLength(3)
-  expect(note).toContain('the later reports were not sent')
+  expect(note).toContain('The later ones were not sent.')
   expect(note).not.toMatch(/HRS_[A-Z_]+:/)
   expect(note).not.toMatch(/not sent\. Do not log them again/)
 })

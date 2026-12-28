@@ -87,7 +87,7 @@ test('a list that had stopped comes back with what was saved, and only the rest 
   await set({ mode: { [days[1]]: 'refuse' } })
   await preview(page, `Acme 9-12 from ${days[0]} to ${days[4]}, regular work`)
   await button(page, 'Log 5 reports').click()
-  await expect(page.locator('.sbp-note')).toContainText('Confirmed 1 of 5')
+  await expect(page.locator('.sbp-note')).toContainText('Saved 1 of 5')
   await close(page)
   await undo(page).click()
   await expect(page.locator('.sbp-tag')).toHaveText(['saved', 'not saved', 'not sent', 'not sent', 'not sent'])

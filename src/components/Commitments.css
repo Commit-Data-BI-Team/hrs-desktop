@@ -1,0 +1,36 @@
+/* A commitment in My month: the line of its numbers, a thin bar with the mark of today, and quiet facts. */
+.commitment-meter { display: grid; gap: 5px; min-width: 0; }
+.commitment-meter-percent { display: inline-block; min-width: 4.5ch; margin-inline-start: 6px; text-align: end; }
+.commitment-meter-track { display: block; position: relative; margin-block: 3px; }
+.commitment-meter .tu-bar { display: flex; }
+.commitment-meter .tu-bar > i { flex: none; border-radius: 0; }
+.commitment-meter .tu-bar > .is-planned { opacity: 0.4; }
+.commitment-meter-pace { position: absolute; inset-block: -3px; width: 2px; margin-inline-start: -1px; border-radius: 1px; background: var(--tu-muted); }
+
+/* Allocations of an open person, and of an account without a person. */
+.commitments-rows > .tu-item:first-child { padding-top: 0; }
+.commitments-notice { display: flex; align-items: center; gap: 6px; }
+.commitments-notice:empty { display: none; }
+.commitments-panel { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.commitments-under { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 2px; }
+.commitments-actions { display: flex; gap: 10px; margin-inline: auto 0; }
+.commitments-actions > .tu-link { margin-block: 0; }
+.commitments-row.is-ended .names { color: var(--tu-muted); }
+.commitments-opened { padding-inline-start: 12px; }
+.commitments-panel > p { margin-bottom: var(--tu-gap-line) !important; }
+
+/* The forms stand in the row they belong to. */
+.commitments-editor, .commitments-add { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--tu-gap-field); padding-block: 6px 4px; }
+.commitments-fields { display: flex; gap: var(--tu-gap-field); }
+.commitments-fields > .tu-field { flex: 1 1 0; }
+.commitments-fields > .is-narrow { flex: 0 0 64px; }
+.commitments-buttons { display: flex; gap: var(--tu-gap-field); }
+.commitments-buttons > .tu-go { flex: 1; }
+.commitments-buttons > .tu-go + .tu-btn { min-height: 36px; border-radius: 9px; }
+.commitments-issue { margin-top: 4px !important; }
+
+.tu-card.commitments { padding-block: 4px; }
+.commitments-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--tu-gap-line); padding-block: 2px 6px; }
+.commitments-body > :is(p, .tu-row) { padding-inline-end: var(--tu-end-room); }
+.commitments-people > .tu-item:first-child { border-top: 1px solid var(--tu-line); }
+.commitments-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

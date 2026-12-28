@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import _thread
 import argparse
 import base64
 import json
 import os
+import signal
 import sys
+import queue
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -38,7 +42,9 @@ GRAPH_EXPLORER_SCOPES = (
     "openid profile"
 )
 DUO_ACTION_REQUIRED_SIGNAL = "__HRS_DUO_ACTION_REQUIRED__"
-DUO_MICROSOFT_REDIRECT_TIMEOUT_SECONDS = 30
+# Finding the phone and unlocking it takes a while. DUO itself gives up after about a minute.
+DUO_MICROSOFT_REDIRECT_TIMEOUT_SECONDS = 75
+DUO_CHOICE_TIMEOUT_SECONDS = 120
 OAUTH_CAPTURE_PREFIX = "__HRS_GRAPH_OAUTH_FRAGMENT__"
 WINDOWS_TZ_MAP = {
     "Israel Standard Time": "Asia/Jerusalem",
@@ -63,9 +69,61 @@ def log(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
 
 
+stopping = threading.Event()
+app_replies: queue.Queue[str] | None = None
+
+
+def stop(*_signal) -> None:
+    # A normal exit, so that the browser is closed as well. Only the first request counts: a second one would
+    # interrupt the closing.
+    if not stopping.is_set():
+        stopping.set()
+        raise SystemExit(1)
+
+
+def read_app_input(replies: queue.Queue[str], until_closed: bool) -> None:
+    # select() cannot wait on Windows pipes. Read the pipe in a daemon with
+    # an independent raw stream so a timeout never holds stdin's shutdown lock.
+    def read() -> None:
+        try:
+            if sys.stdin is sys.__stdin__:
+                with os.fdopen(os.dup(sys.stdin.fileno()), "rb", buffering=0) as pipe:
+                    line = pipe.readline(256)
+                    while line and until_closed:
+                        replies.put(line.decode("utf-8"))
+                        line = pipe.readline(256)
+                    reply = line.decode("utf-8")
+            else:
+                reply = sys.stdin.readline(256)
+        except (OSError, UnicodeError, ValueError):
+            reply = ""
+        if until_closed:
+            _thread.interrupt_main()
+        replies.put(reply)
+
+    threading.Thread(target=read, daemon=True).start()
+
+
+def stop_with_the_app() -> None:
+    global app_replies
+    signal.signal(signal.SIGTERM, stop)
+    if os.getenv("MEETINGS_STOP_WITH_APP") == "1":
+        # Windows has no signal that a program can answer. There the end of the input asks for the exit.
+        signal.signal(signal.SIGINT, stop)
+        app_replies = queue.Queue()
+        read_app_input(app_replies, until_closed=True)
+
+
 def request_duo_action() -> tuple[str, str | None]:
     log(DUO_ACTION_REQUIRED_SIGNAL)
-    raw = sys.stdin.readline().strip()
+    replies = app_replies
+    if replies is None:
+        replies = queue.Queue(maxsize=1)
+        read_app_input(replies, until_closed=False)
+    try:
+        raw = replies.get(timeout=DUO_CHOICE_TIMEOUT_SECONDS).strip()
+    except queue.Empty:
+        raise RuntimeError("DUO verification timed out. Start a new sync.") from None
     if not raw:
         raise RuntimeError("DUO verification choice was not received from HRS Desktop.")
     passcode = None
@@ -82,7 +140,7 @@ def request_duo_action() -> tuple[str, str | None]:
     if selected not in {"push", "call", "passcode"}:
         if not selected:
             raise RuntimeError("DUO verification choice was not received from HRS Desktop.")
-        raise RuntimeError(f"Unsupported DUO verification choice: {selected[:40]}")
+        raise RuntimeError("Unsupported DUO verification choice.")
     if selected == "passcode":
         if not passcode or not passcode.isdigit() or not 4 <= len(passcode) <= 10:
             raise RuntimeError("Enter a valid numeric DUO passcode.")
@@ -543,9 +601,14 @@ def build_driver(browser: str, headless: bool):
                 log_output=subprocess.DEVNULL,
                 **service_kwargs,
             )
-            driver = webdriver.Chrome(service=service, options=options)
         else:
-            driver = webdriver.Chrome(options=options)
+            service = ChromeService()
+        try:
+            driver = webdriver.Chrome(service=service, options=options)
+        except SystemExit:
+            # Stopped while Chrome was starting: there is no driver yet that could be closed.
+            service.stop()
+            raise
         try:
             driver.execute_cdp_cmd("Network.enable", {})
         except Exception:
@@ -938,7 +1001,7 @@ def microsoft_sign_in_error_message(driver) -> str | None:
     ):
         return (
             "Microsoft rejected the saved username or password. "
-            "Open Settings > Access > Meetings access, edit and save the current Microsoft password, then sync again."
+            "Open Settings, Calendar, save the current Microsoft password, then sync again."
         )
     if any(
         marker in body_text
@@ -950,7 +1013,7 @@ def microsoft_sign_in_error_message(driver) -> str | None:
     ):
         return (
             "Microsoft could not find the saved account. "
-            "Open Settings > Access > Meetings access and verify the saved username."
+            "Open Settings, Calendar, and verify the saved username."
         )
     if "password has expired" in body_text or "change your password" in body_text:
         return (
@@ -1150,6 +1213,34 @@ def wait_for_microsoft_oauth_redirect(
             last_log = now
         time.sleep(0.25)
     return None
+
+
+def duo_still_asks(driver) -> bool:
+    """Whether a window still shows the page of DUO, so that nobody has approved the sign-in yet."""
+    try:
+        handles = list(driver.window_handles)
+    except (NoSuchWindowException, WebDriverException, ProtocolError, OSError):
+        return False
+    for handle in handles:
+        try:
+            driver.switch_to.window(handle)
+            frames = driver.find_elements(By.CSS_SELECTOR, "iframe, frame")
+            for address in [driver.current_url, *(frame.get_attribute("src") for frame in frames)]:
+                host = (urlparse(address or "").hostname or "").lower()
+                if host == "duosecurity.com" or host.endswith(".duosecurity.com"):
+                    return True
+        except (NoSuchWindowException, WebDriverException, ProtocolError, OSError):
+            continue
+    return False
+
+
+def missing_duo_redirect_message(driver) -> str:
+    if duo_still_asks(driver):
+        return "DUO verification timed out. Start a new sync."
+    return (
+        "DUO was approved, but Graph Explorer did not complete its Microsoft token exchange within "
+        f"{DUO_MICROSOFT_REDIRECT_TIMEOUT_SECONDS} seconds. Try meeting sync again."
+    )
 
 
 def collect_token_candidates_from_object(data, source: str, key: str) -> list[dict]:
@@ -1547,12 +1638,14 @@ def extract_token_from_dom(driver) -> str | None:
     return None
 
 
-def try_select_account_tile(driver, username: str | None) -> bool:
+def try_select_account_tile(driver, username: str | None, only_this: bool = False) -> bool:
     def click_first(elements: list) -> bool:
         for element in elements:
             try:
                 text = (element.text or "").strip().lower()
                 if "use another account" in text:
+                    continue
+                if only_this and username.lower() not in (line.strip() for line in text.splitlines()):
                     continue
                 element.click()
                 return True
@@ -1720,9 +1813,11 @@ def wait_for_graph_explorer_after_duo(driver, timeout_seconds: int = 60) -> bool
         return False
 
 
-def obtain_graph_token_via_browser(browser: str, headless: bool) -> str:
+def sign_in_with_browser(browser: str, headless: bool, anybody: bool) -> tuple[str | None, bool]:
+    """The token, and whether the saved user name was used to get it. Without `anybody` no other account is chosen."""
     username = os.getenv("MS_USERNAME", "").strip()
     password = os.getenv("MS_PASSWORD", "")
+    named = False
     duo_clicked = False
     auth_window_closed = False
 
@@ -1736,7 +1831,7 @@ def obtain_graph_token_via_browser(browser: str, headless: bool) -> str:
         access_token = wait_for_access_token(driver, 10)
         if access_token:
             log("Using existing Microsoft session.")
-            return access_token
+            return access_token, named
 
         # Start from Graph Explorer's own MSAL flow. It owns the PKCE verifier and can
         # exchange Microsoft's post-DUO authorization code. A hand-built implicit-flow
@@ -1757,7 +1852,7 @@ def obtain_graph_token_via_browser(browser: str, headless: bool) -> str:
                 WebDriverWait(driver, 30).until(EC.presence_of_element_located((By.TAG_NAME, "body")))
                 access_token = wait_for_access_token_in_current_url(driver, 4)
                 if access_token:
-                    return access_token
+                    return access_token, named
                 login_window_found = wait_for_login_window(driver, 20)
             if login_window_found:
                 WebDriverWait(driver, 20).until(EC.presence_of_element_located((By.TAG_NAME, "body")))
@@ -1771,9 +1866,12 @@ def obtain_graph_token_via_browser(browser: str, headless: bool) -> str:
                         EC.presence_of_element_located((By.NAME, "loginfmt"))
                     )
                 except TimeoutException:
-                    account_picked = try_select_account_tile(driver, username if username else None)
+                    account_picked = try_select_account_tile(driver, username if username else None, not anybody)
                     if account_picked:
                         log("Selected existing account tile.")
+                        named = not anybody
+                    elif not anybody:
+                        return None, named
 
                 if username_field:
                     if not username:
@@ -1781,13 +1879,14 @@ def obtain_graph_token_via_browser(browser: str, headless: bool) -> str:
                     else:
                         username_field.send_keys(username)
                         username_field.send_keys(Keys.RETURN)
+                        named = True
                 elif not account_picked:
                     log("Username field not found. Reusing current browser session.")
                     if find_graph_explorer_window(driver):
                         access_token = wait_for_access_token(driver, 20)
                         if access_token:
                             log("Recovered Graph access token from existing session.")
-                            return access_token
+                            return access_token, named
                 password_field = None
                 try:
                     password_field = WebDriverWait(driver, 8).until(
@@ -1919,16 +2018,14 @@ def obtain_graph_token_via_browser(browser: str, headless: bool) -> str:
                         driver, DUO_MICROSOFT_REDIRECT_TIMEOUT_SECONDS
                     )
                     if not access_token:
-                        raise RuntimeError(
-                            "DUO was approved, but Graph Explorer did not complete its Microsoft token exchange within 30 seconds. Try meeting sync again."
-                        )
+                        raise RuntimeError(missing_duo_redirect_message(driver))
                 elif not auth_window_closed:
                     click_stay_signed_in_confirmation(driver)
                     access_token = wait_for_microsoft_oauth_redirect(driver, 20)
                 else:
                     access_token = None
                 if access_token:
-                    return access_token
+                    return access_token, named
             else:
                 log("Microsoft sign-in window not detected. Continuing Graph token recovery.")
 
@@ -1973,9 +2070,66 @@ def obtain_graph_token_via_browser(browser: str, headless: bool) -> str:
                 f"reason={token_rejection_reason(access_token)}"
             )
         log("Graph access token acquired.")
-        return access_token
+        return access_token, named
     finally:
         driver.quit()
+
+
+def account_of(token: str, username: str) -> tuple[str, bool]:
+    """The id of the account that this token belongs to, and whether it has this user name."""
+    claims = decode_jwt_payload(token)
+    names = [claims.get("upn"), claims.get("unique_name")]
+    account = claims.get("oid")
+    if username.casefold() not in (str(name).casefold() for name in names):
+        # Not every token can be read, and some people sign in with their e-mail address instead.
+        try:
+            response = requests.get(
+                "https://graph.microsoft.com/v1.0/me?$select=id,userPrincipalName,mail",
+                headers={"Authorization": f"Bearer {token}"}, timeout=30, allow_redirects=False,
+            )
+            answer = response.json() if response.status_code == 200 else {}
+        except (requests.RequestException, ValueError):
+            answer = {}
+        if isinstance(answer, dict):
+            names = [answer.get("userPrincipalName"), answer.get("mail")]
+            account = answer.get("id") or account
+    return str(account or ""), username.casefold() in (str(name).casefold() for name in names)
+
+
+def obtain_graph_token_via_browser(browser: str, headless: bool) -> str:
+    """Signs in as the user in Settings. The browser stays signed in, and that can be somebody else."""
+    username = os.getenv("MS_USERNAME", "").strip()
+    profile = os.getenv("MEETINGS_CHROME_PROFILE", "").strip()
+    # The account that this user name signed in as in this profile. Without it nobody knows whose profile it is.
+    note = os.path.join(profile, "hrs-account")
+    for last_try in (False, True):
+        try:
+            with open(note, encoding="utf-8") as file:
+                known = file.read()
+        except OSError:
+            known = None
+        token, named = sign_in_with_browser(browser, headless, not username or known is not None or last_try)
+        if token and not username:
+            return token
+        if token:
+            account, same_name = account_of(token, username)
+            if named or same_name or (known is not None and (not known or not account or known == account)):
+                if profile:
+                    try:
+                        with open(note, "w", encoding="utf-8") as file:
+                            file.write(account)
+                    except OSError:
+                        pass
+                return token
+        log("Signing in again with the saved user name.")
+        if os.path.basename(profile).startswith("meetings-chrome-profile"):
+            # Windows keeps the files for a moment after the browser has closed.
+            for _ in range(25):
+                shutil.rmtree(profile, ignore_errors=True)
+                if not os.path.exists(profile):
+                    break
+                time.sleep(0.2)
+    raise RuntimeError("Microsoft opened the calendar of another account than the saved user name.")
 
 
 def ipc_text(value, max_units: int) -> str:
@@ -1985,15 +2139,25 @@ def ipc_text(value, max_units: int) -> str:
     return value.strip().encode("utf-16-le", errors="replace")[:max_units * 2].decode("utf-16-le", errors="ignore")
 
 
+def did_not_take_place(event: dict) -> bool:
+    # The word that Outlook puts before the subject of a cancelled meeting is in the organizer's language.
+    answer = event.get("responseStatus")
+    return event.get("isCancelled") is True or (isinstance(answer, dict) and answer.get("response") == "declined")
+
+
 def normalize_calendar_events(all_events, timezone_name, attendance_lookup=None):
     meetings = []
     tz = pytz.timezone(timezone_name)
     skipped_events = 0
+    left_out = 0
     for index, event in enumerate(all_events):
         try:
             if not isinstance(event, dict):
                 skipped_events += 1
                 log(f"Skipping malformed calendar event {index + 1}: payload is {type(event).__name__}.")
+                continue
+            if did_not_take_place(event):
+                left_out += 1
                 continue
 
             raw_subject = event.get("subject")
@@ -2015,10 +2179,11 @@ def normalize_calendar_events(all_events, timezone_name, attendance_lookup=None)
                 name = email_info.get("name")
                 address = email_info.get("address")
                 if isinstance(name, str) and name:
-                    attendee_names.append(ipc_text(name, 500))
+                    attendee_names.append(ipc_text(name.replace(";", ","), 500))
                 if isinstance(address, str) and address and len(address.encode("utf-16-le")) <= 640:
                     attendee_emails.append(address)
-            attendees = ipc_text(", ".join(attendee_names), 20_000)
+            # Not a comma: Outlook also writes "Example, Dana".
+            attendees = ipc_text("; ".join(attendee_names), 20_000)
 
             online_meeting = event.get("onlineMeeting") if isinstance(event.get("onlineMeeting"), dict) else {}
             join_url = event.get("onlineMeetingUrl") or online_meeting.get("joinUrl")
@@ -2055,13 +2220,14 @@ def normalize_calendar_events(all_events, timezone_name, attendance_lookup=None)
 
     if skipped_events:
         log(f"Skipped {skipped_events} malformed calendar events.")
-    if all_events and not meetings:
+    if len(all_events) > left_out and not meetings:
         raise ValueError("Calendar returned events, but none had usable dates.")
     return meetings
 
 
 def main() -> int:
     args = parse_args()
+    stop_with_the_app()
     username = os.getenv("MS_USERNAME", "").strip()
     password = os.getenv("MS_PASSWORD", "")
 
@@ -2069,7 +2235,7 @@ def main() -> int:
     api_url = (
         "https://graph.microsoft.com/v1.0/me/calendarView"
         f"?startDateTime={start_of_month}&endDateTime={end_of_month}"
-        "&$select=subject,start,end,attendees,onlineMeeting,onlineMeetingUrl"
+        "&$select=subject,start,end,attendees,onlineMeeting,onlineMeetingUrl,isCancelled,responseStatus"
         "&$orderby=start/dateTime"
         "&$top=200"
     )

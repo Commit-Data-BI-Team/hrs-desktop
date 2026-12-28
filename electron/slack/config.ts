@@ -1,6 +1,5 @@
-import Store from 'electron-store'
-
-type KeytarModule = typeof import('keytar')
+import { isTemporary, readSecret, writeSecret } from '../utils/secretVault'
+import { settingsStore } from '../utils/settingsFile'
 
 export type SlackChannelMapping = {
   customerName: string
@@ -14,58 +13,28 @@ type Schema = {
   mappings?: Record<string, SlackChannelMapping>
 }
 
-const store = new Store<Schema>({
-  name: 'slack-config'
-})
+const store = settingsStore<Schema>('slack-config', 'connection to Slack')
 
 const KEYTAR_SERVICE = 'hrs-desktop-slack'
 const KEYTAR_ACCOUNT = 'bot-token'
-let keytarPromise: Promise<KeytarModule | null> | null = null
-
 function nowIso() {
   return new Date().toISOString()
 }
 
-async function getKeytar(): Promise<KeytarModule | null> {
-  if (!keytarPromise) {
-    keytarPromise = import('keytar')
-      .then(mod => mod)
-      .catch(() => null)
-  }
-  return keytarPromise
-}
-
 async function getStoredBotToken() {
-  const keytar = await getKeytar()
-  if (keytar) {
-    try {
-      const token = await keytar.getPassword(KEYTAR_SERVICE, KEYTAR_ACCOUNT)
-      if (token) return token
-    } catch {}
-  }
-  return store.get('botToken') ?? null
+  const legacy = store.get('botToken')
+  const value = await readSecret(KEYTAR_SERVICE, KEYTAR_ACCOUNT, legacy)
+  if (legacy && value && !isTemporary(KEYTAR_SERVICE, KEYTAR_ACCOUNT)) store.delete('botToken')
+  return value
 }
 
-async function setStoredBotToken(token: string) {
-  const trimmed = token.trim()
-  const keytar = await getKeytar()
-  if (keytar) {
-    try {
-      await keytar.setPassword(KEYTAR_SERVICE, KEYTAR_ACCOUNT, trimmed)
-      store.delete('botToken')
-      return
-    } catch {}
-  }
-  store.set('botToken', trimmed)
+async function setStoredBotToken(value: string) {
+  await writeSecret(KEYTAR_SERVICE, KEYTAR_ACCOUNT, value.trim())
+  store.delete('botToken')
 }
 
 async function clearStoredBotToken() {
-  const keytar = await getKeytar()
-  if (keytar) {
-    try {
-      await keytar.deletePassword(KEYTAR_SERVICE, KEYTAR_ACCOUNT)
-    } catch {}
-  }
+  await writeSecret(KEYTAR_SERVICE, KEYTAR_ACCOUNT, null)
   store.delete('botToken')
 }
 

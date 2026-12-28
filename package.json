@@ -2,7 +2,7 @@
   "name": "hrs-desktop",
   "description": "HRS Desktop time logging app",
   "private": true,
-  "version": "1.0.22",
+  "version": "1.0.34",
   "author": "b4db1r3",
   "type": "module",
   "scripts": {
@@ -43,30 +43,30 @@
     "react-dom": "^18.2.0",
     "react-window": "^1.8.10",
     "ws": "^8.21.0",
-    "xlsx": "^0.18.5",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "zod": "^4.3.5"
   },
   "optionalDependencies": {
     "electron-liquid-glass": "1.1.1"
   },
   "devDependencies": {
-    "@playwright/test": "^1.48.2",
+    "@playwright/test": "^1.66.1",
     "@types/pg": "^8.20.0",
     "@types/react": "^18.2.64",
     "@types/react-dom": "^18.2.21",
     "@types/react-window": "^1.8.8",
     "@types/ws": "^8.18.1",
-    "@typescript-eslint/eslint-plugin": "^7.1.1",
-    "@typescript-eslint/parser": "^7.1.1",
+    "@typescript-eslint/eslint-plugin": "^8.77.0",
+    "@typescript-eslint/parser": "^8.77.0",
     "@vitejs/plugin-react": "^4.2.1",
-    "electron": "^30.5.1",
-    "electron-builder": "^24.13.3",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.1",
     "eslint": "^8.57.0",
     "eslint-plugin-react-hooks": "^4.6.0",
     "eslint-plugin-react-refresh": "^0.4.5",
-    "playwright": "^1.48.2",
+    "playwright": "^1.66.1",
     "typescript": "^5.2.2",
-    "vite": "^5.1.6",
+    "vite": "^6.4.6",
     "vite-plugin-electron": "^0.28.6",
     "vite-plugin-electron-renderer": "^0.14.5"
   },
@@ -87,6 +87,7 @@
       "scripts/**",
       "!scripts/hrs-report-rekey.mjs",
       "!scripts/verify-packaged-calendar.mjs",
+      "!scripts/verify-windows-update.mjs",
       "package.json"
     ],
     "asarUnpack": [
@@ -161,7 +162,9 @@
         }
       ],
       "icon": "build/icon.ico",
-      "publisherName": "HRS Desktop",
+      "signtoolOptions": {
+        "publisherName": "HRS Desktop"
+      },
       "verifyUpdateCodeSignature": false
     },
     "nsis": {
@@ -179,5 +182,8 @@
     "portable": {
       "artifactName": "${productName}-${version}-portable.exe"
     }
+  },
+  "overrides": {
+    "semver@7": "^7.8.6"
   }
 }

@@ -1,6 +1,5 @@
-import Store from 'electron-store'
-
-type KeytarModule = typeof import('keytar')
+import { isTemporary, readSecret, writeSecret } from '../utils/secretVault'
+import { settingsStore } from '../utils/settingsFile'
 
 type JiraMappings = Record<string, string>
 
@@ -11,55 +10,16 @@ type Schema = {
   mappings?: JiraMappings
 }
 
-const store = new Store<Schema>({
-  name: 'jira-config'
-})
+const store = settingsStore<Schema>('jira-config', 'connection to Jira')
 
 const DEFAULT_BASE_URL = 'https://commit.atlassian.net'
 const KEYTAR_SERVICE = 'hrs-desktop-jira'
-let keytarPromise: Promise<KeytarModule | null> | null = null
-
-async function getKeytar(): Promise<KeytarModule | null> {
-  if (!keytarPromise) {
-    keytarPromise = import('keytar')
-      .then(mod => mod)
-      .catch(() => null)
-  }
-  return keytarPromise
-}
-
 async function getStoredToken(email: string | null, baseUrl: string) {
   if (!email) return null
-  const keytar = await getKeytar()
-  if (keytar) {
-    try {
-      const token = await keytar.getPassword(KEYTAR_SERVICE, `${baseUrl}:${email}`)
-      if (token) return token
-    } catch {}
-  }
-  return store.get('token') ?? null
-}
-
-async function setStoredToken(email: string, baseUrl: string, token: string) {
-  const keytar = await getKeytar()
-  if (keytar) {
-    try {
-      await keytar.setPassword(KEYTAR_SERVICE, `${baseUrl}:${email}`, token)
-      store.delete('token')
-      return
-    } catch {}
-  }
-  store.set('token', token)
-}
-
-async function clearStoredToken(email: string | null, baseUrl: string) {
-  const keytar = await getKeytar()
-  if (keytar && email) {
-    try {
-      await keytar.deletePassword(KEYTAR_SERVICE, `${baseUrl}:${email}`)
-    } catch {}
-  }
-  store.delete('token')
+  const legacy = store.get('token')
+  const value = await readSecret(KEYTAR_SERVICE, baseUrl + ':' + email, legacy)
+  if (legacy && value && !isTemporary(KEYTAR_SERVICE, baseUrl + ':' + email)) store.delete('token')
+  return value
 }
 
 export async function getJiraCredentials() {
@@ -80,16 +40,18 @@ export async function setJiraCredentials(
 ): Promise<void> {
   const trimmedEmail = email.trim()
   const trimmedUrl = baseUrl.trim()
+  await writeSecret(KEYTAR_SERVICE, trimmedUrl + ':' + trimmedEmail, token.trim())
+  store.delete('token')
   store.set('email', trimmedEmail)
   store.set('baseUrl', trimmedUrl)
-  await setStoredToken(trimmedEmail, trimmedUrl, token.trim())
 }
 
 export async function clearJiraCredentials(): Promise<void> {
   const baseUrl = store.get('baseUrl') ?? DEFAULT_BASE_URL
   const email = store.get('email') ?? null
   store.delete('email')
-  await clearStoredToken(email, baseUrl)
+  store.delete('token')
+  if (email) await writeSecret(KEYTAR_SERVICE, baseUrl + ':' + email, null)
 }
 
 export function getJiraMappings(): JiraMappings {

@@ -1,0 +1,74 @@
+/* The Log screen: calendar card and manual report. Loaded after index.css, so it only restates what differs. */
+.tray-smart-slot { margin-block: var(--tu-gap-block); }
+.tray-content > .mantine-Stack-root > .tray-panel-body { margin-top: 1px; }
+.tray-panel-body > .mantine-Stack-root { gap: var(--tu-gap-block); }
+.tray-panel-body > .mantine-Stack-root > .tu-card + .tu-card { margin-top: 0; }
+
+/* Calendar: filled days are reported, red ones are empty, a yellow dot means hours are missing. */
+.tray-calendar-shell.tu-card { padding: 7px 8px 6px; }
+.tray-calendar-shell .tray-calendar { --tray-day-gap: 3px; --tray-day-height: 36px; --tray-day-radius: 8px; gap: 3px; }
+html[data-platform='windows'] .tray-calendar-shell .tray-calendar { --tray-day-gap: 3px; --tray-day-height: 36px; }
+.tray-calendar-shell .tray-calendar-weekday { height: 16px; color: var(--tu-muted); font-size: 11px; font-weight: 400; letter-spacing: 0; }
+.tray-calendar-shell .tray-day-button,
+.tray-calendar-shell .tray-day-button.is-weekend,
+.tray-calendar-shell .tray-day-button.has-meetings,
+.tray-calendar-shell .tray-day-button.has-many-meetings {
+  gap: 1px; border: 0; background: none; box-shadow: none; color: var(--ink); transition: background 140ms ease;
+}
+.tray-calendar-shell .tray-day-number { font-size: 13px; font-weight: 500; }
+.tray-calendar-shell .tray-day-button:is(.is-weekend, .is-later):not(.has-reports) { color: var(--tu-muted); }
+.tray-calendar-shell .tray-day-button.is-holiday { background: color-mix(in srgb, var(--tu-warn) 14%, transparent); }
+.tray-calendar-shell .tray-day-button.has-reports,
+.tray-calendar-shell .tray-day-button.has-reports.heatmap { background: var(--tu-day); }
+.tray-calendar-shell .tray-day-button.is-missing { background: var(--tu-bad-fill); color: #fff; }
+/* Pointed at, a day keeps the colour that says something about it. Only its strength changes, as fast as on every other row. */
+.tray-calendar-shell .tray-day-button:hover:not(:disabled) { transform: none; background: var(--tu-hover); transition-duration: 140ms !important; }
+.tray-calendar-shell .tray-day-button.is-holiday:hover:not(:disabled) { background: color-mix(in srgb, var(--tu-warn) 24%, transparent); }
+.tray-calendar-shell .tray-day-button.has-reports:hover:not(:disabled) { background: var(--tu-day-hover); }
+.tray-calendar-shell .tray-day-button.is-missing:hover:not(:disabled) { background: color-mix(in srgb, var(--tu-bad-fill) 82%, var(--ink)); }
+.tray-calendar-shell .tray-day-button.is-today .tray-day-number { color: var(--tu-accent); font-weight: 600; }
+.tray-calendar-shell .tray-day-button.is-selected,
+.tray-calendar-shell .tray-day-button.is-selected:hover:not(:disabled) { z-index: 1; transform: none; box-shadow: inset 0 0 0 2px var(--ink); }
+.tray-calendar-shell .tray-day-button.is-selected::after,
+.tray-calendar-shell .tray-day-button.is-under-target::after { display: none; }
+.tray-calendar-shell .tray-day-button.is-under-target::before { top: 4px; right: 4px; width: 6px; height: 6px; background: var(--tu-warn); box-shadow: none; }
+.tray-calendar-shell .tray-day-button:not(.is-selected):focus-visible { box-shadow: none; }
+/* Days of the previous month keep their status, only quieter. */
+.tray-calendar-shell .tray-day-button.is-outside-previous { opacity: 0.5; filter: none; }
+.tray-calendar-shell .tray-day-button.is-outside-next { background: none !important; color: color-mix(in srgb, var(--ink) 34%, transparent) !important; }
+.tray-calendar-shell .tray-day-holiday-name,
+.tray-calendar-shell .tray-day-button.is-selected .tray-day-holiday-name {
+  display: block; overflow: hidden; color: var(--tu-warn); font-size: 10px; font-weight: 400; line-height: 1.1; text-overflow: ellipsis; white-space: nowrap;
+}
+/* The chosen day stands on the text edge of the other groups. */
+.quick-report-day { gap: 8px; min-height: 26px; margin-top: 3px; padding: 0 3px; }
+.quick-report-day > strong { font-weight: 600; }
+.quick-report-day > .tu-link + .tu-link { margin-inline-start: 6px; }
+
+/* Manual report: the quiet second way. Closed it is one row as high as Smart Log's; opened, the form stands under that row in the same group. */
+.tu.manual-card { padding-block: 5px; }
+.tu .manual-toggle { width: calc(100% + 12px); font-size: 12.5px; }
+.tu .manual-toggle > .tu-chevron.is-end { margin-inline-start: auto; }
+.tu .manual-toggle > span { font-weight: 600; }
+.manual-report { display: grid; gap: var(--tu-gap-field); padding: 3px 0 6px; scroll-margin: 42px 0; }
+.manual-report > * { min-width: 0; }
+.manual-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--tu-gap-field); }
+/* The tasks of the last reports: small quiet buttons, as many in a line as fit. */
+.manual-recent { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 2px; }
+.manual-recent > .tu-btn { justify-content: flex-start; min-width: 0; max-width: 100%; transform: none; }
+.quicklog-recent-shortcut > .quicklog-recent-route { display: flex; min-width: 0; font-size: 12px; font-weight: 400; line-height: 1.45; white-space: pre; color: inherit; }
+.manual-menu-item { display: block; width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: var(--ink); font: inherit; font-size: 12.5px; line-height: 1.4; text-align: start; cursor: pointer; appearance: none; }
+.manual-menu-item:is(:hover, :focus-visible) { background: var(--tu-fill); outline: none; }
+/* The cap of the chosen task stands under the fields, on their text. */
+.manual-cap { padding-inline: 10px; }
+.manual-cap > .tu-open > .quick-project-under { flex: 1; }
+.manual-cap > .tu-inside { padding: 0 0 8px; padding-inline-start: 12px; }
+.manual-share { width: 38px; text-align: end; }
+.manual-jira { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; min-height: 26px; outline: none; }
+.manual-jira .mantine-Switch-label { padding-inline-start: 8px; }
+.manual-jira .mantine-Switch-root:has(:disabled) { opacity: 0.5; }
+
+/* Why nothing can be reported: as wide as a group, with its text on the same edge. */
+.log-notes > .tu-note { padding: 11px; border-radius: 12px; }
+/* The messages below the groups stand on the same edges. */
+.log-messages > .tu-note { padding: 11px; border-radius: 12px; }

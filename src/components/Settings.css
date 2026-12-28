@@ -1,0 +1,117 @@
+/* Settings. One grid for the whole screen: the name (74px), the fact, and at the end a state, a switch, a button or a chevron.
+   What a row opens stands under its fact. A row is 37px high: 32px, 2px above and below, and its hairline.
+   tray-ui.css may load after this file, so whatever changes one of its classes starts with .tu.set. */
+.set { --set-name: 74px; --set-gap: 8px; display: grid; gap: var(--tu-gap-block); }
+.tu.set > .tu-card { margin: 0; padding: 4px 11px; }
+.tu.set .tu-item { padding: 2px 0; }
+.tu.set .tu-item:focus { outline: none; }
+
+.set-row { display: flex; align-items: center; gap: var(--set-gap); min-width: 0; min-height: 32px; }
+.tu.set .tu-title { flex: 1; }
+.set-name { flex: none; width: var(--set-name); white-space: nowrap; }
+.set-fact { flex: 1; min-width: 0; overflow: hidden; color: var(--tu-muted); text-overflow: ellipsis; white-space: nowrap; }
+.set-fact.is-now { display: flex; align-items: center; gap: 7px; color: var(--ink); }
+.set-fact b { margin-inline-start: 7px; color: var(--tu-muted); font-weight: 400; }
+.set-state, .set-connect, .set-said { flex: none; white-space: nowrap; }
+.set-connect { color: var(--tu-accent); }
+.set-said { display: inline-flex; align-items: center; gap: 5px; }
+.set-connect + .tu-chevron { color: var(--tu-accent); opacity: 0.8; }
+.set-version { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+
+/* What stands under a fact: 8px between its lines, 14px between different things, 12px under the last line. */
+.tu.set .tu-inside { grid-template-columns: minmax(0, 1fr); padding-inline-start: calc(var(--set-name) + var(--set-gap)); }
+.set-part { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--tu-gap-line); min-width: 0; }
+.set-part ~ .set-part { margin-top: 6px; }
+.set-line { display: flex; align-items: center; justify-content: space-between; gap: var(--set-gap); min-width: 0; min-height: 24px; }
+label.set-line { cursor: pointer; }
+.set-line.is-tall { gap: 14px; }
+.set-what { display: flex; align-items: center; gap: 7px; min-width: 0; white-space: nowrap; }
+.set-part > .tu-link { justify-self: start; }
+/* Customer / project: when they do not fit, each loses its own end, so both can still be recognized. */
+.set-names { display: flex; min-width: 0; white-space: pre; }
+.set-names > span { flex: none; }
+.set-names > bdi { overflow: hidden; min-width: 0; text-overflow: ellipsis; }
+.set-foot { display: flex; align-items: center; gap: 14px; min-height: 24px; }
+/* The presses of a form are another thing than its fields. */
+.set-part > * + .set-foot { margin-top: 6px; }
+.set-foot > .tu-go + .tu-btn { margin-inline-start: -6px; }
+/* Beside the first press of a line stands its answer; after a second one it moves to the end. */
+.set-foot > .tu-link ~ .set-said { margin-inline-start: auto; }
+.set-quick { display: flex; align-items: center; gap: var(--set-gap); min-width: 0; }
+.set-quick > .set-field { flex: 1; }
+
+/* The text of a link starts and ends on the edge. Its padding hangs out, and keeps the focus ring off the letters. */
+.tu.set .tu-link { flex: none; margin: 0 -5px; padding: 0 5px; white-space: nowrap; }
+.tu.set .tu-link.is-quiet:hover:not(:disabled) { color: var(--ink) !important; }
+.tu.set .tu-note > .tu-link { min-height: 0; }
+/* The main press is as high as the others here, and as wide as its word. */
+.tu.set .tu-go { display: inline-flex; align-items: center; justify-content: center; flex: none; width: auto; min-height: 28px; padding: 4px 14px; border-radius: 8px; font-size: 12px !important; white-space: nowrap; }
+.tu.set .tu-btn { flex: none; }
+.tu.set .tu-btn:disabled { opacity: 1; }
+
+/* Fields: the label above the value, 49px high. */
+.set-field { position: relative; min-width: 0; }
+.tu.set .tu-field > small { line-height: 16px; }
+.tu.set .tu-field input:not(.pick-input) { height: 20px; }
+.tu.set .tu-field input:disabled { opacity: 1; }
+.tu.set .set-show { position: absolute; right: 10px; bottom: 6px; min-height: 20px; font-size: 11px; }
+.set-field:has(> .set-show) input { padding-inline-end: 38px; }
+
+/* Which customer goes to which channel, and the line that adds one. */
+.set-pairs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: center; gap: var(--tu-gap-line); min-width: 0; }
+.set-pair { display: contents; }
+.set-pair > bdi { overflow: hidden; line-height: 24px; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.set-pair > .tu-link { justify-self: end; }
+.set-all { grid-column: 1 / -1; }
+
+.set-month { display: inline-flex; align-items: center; margin-inline-start: -10px; }
+.tu.set .set-month > .tu-icon { width: 24px; height: 24px; }
+.set-steps { display: grid; gap: var(--tu-gap-line); counter-reset: step; }
+.set-steps > li { position: relative; padding-inline-start: 16px; counter-increment: step; }
+.set-steps > li::before { content: counter(step); position: absolute; left: 0; color: var(--tu-muted); }
+.set-steps .set-line { min-height: 18px; }
+.tu.set .set-steps .tu-link { min-height: 18px; }
+.set-address { display: block; user-select: text; overflow-wrap: anywhere; }
+.set-news { display: grid; gap: var(--tu-gap-line); }
+p + .set-news { margin-top: 6px !important; }
+.set-progress { display: flex; align-items: center; gap: 10px; min-height: 18px; }
+.set-progress > .tu-bar { flex: 1; }
+
+/* The engines of the row "AI": a line for each, and what one opens stands below it on the same edge. */
+.set-engines { min-width: 0; }
+.set-engines .set-name { width: auto; }
+.set-fact.is-name { color: inherit; }
+.tu.set .set-engines .tu-inside { padding-inline-start: 0; }
+.set-engines .set-foot { flex-wrap: wrap; row-gap: 4px; }
+/* The button of ChatGPT looks the way OpenAI asks for: its mark and black words on white. */
+.tu.set .set-chatgpt {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex: none; min-height: 32px; padding: 4px 14px 4px 11px; border: 0; border-radius: 8px;
+  background: #fff; color: #0d0d0d; font-weight: 600; text-decoration: none; white-space: nowrap; cursor: pointer; appearance: none;
+}
+.set-chatgpt > img { width: 18px; height: 18px; }
+
+/* The themes: a small window in the colours of each. The pictures keep their colours, so these are not tokens. */
+.set-row.is-theme { align-items: flex-start; padding: 8px 0; }
+.set-themes { flex: 1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--set-gap); min-width: 0; }
+.set-theme { position: relative; display: grid; gap: 7px; justify-items: center; min-width: 0; color: var(--tu-muted); white-space: nowrap; cursor: pointer; }
+.set-theme > input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.set-theme:hover { color: var(--ink); }
+.set-theme:has(:checked) { color: var(--tu-accent); }
+.set-picture { display: block; width: 100%; height: 46px; border-radius: 7px; box-shadow: 0 0 0 1px var(--tu-line); }
+.set-theme > :checked ~ .set-picture { outline: 2px solid var(--tu-accent); outline-offset: 2px; }
+/* The ring around the picture says which theme is on, so the keyboard marks its name. */
+.set-theme > :focus-visible ~ .tu-small { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.set-picture .is-ground { fill: var(--picture-ground); }
+.set-picture .is-title { fill: var(--picture-ink); opacity: 0.7; }
+.set-picture .is-group { fill: var(--picture-card); }
+.set-picture .is-day { fill: var(--picture-accent); opacity: 0.3; }
+.set-picture .is-chosen { fill: var(--picture-accent); }
+.set-picture.is-dark { --picture-ground: #0f161a; --picture-card: #182126; --picture-ink: #edf4f6; --picture-accent: #5dc8d5; }
+.set-picture.is-oled { --picture-ground: #000; --picture-card: #121416; --picture-ink: #fff; --picture-accent: #4fceff; }
+.set-picture.is-liquid { --picture-ground: #0b0b0c; --picture-card: #18191b; --picture-ink: #f5f5f6; --picture-accent: #f5f5f6; }
+.set-picture.is-h4c37 { --picture-ground: #030a06; --picture-card: #0b1710; --picture-ink: #f4fff5; --picture-accent: #4affa4; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .set .tu-inside, .set-ask, .set .tu-note, .set-said, .set-connect { animation: tu-fade 240ms var(--tu-ease); }
+  .set-theme { transition: color 140ms ease; }
+}

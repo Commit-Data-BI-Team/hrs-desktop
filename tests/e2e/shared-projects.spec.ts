@@ -1,12 +1,14 @@
 import { expect, test } from '@playwright/test'
+import dayjs from 'dayjs'
 import {
   CUMULATIVE_USAGE_RANGE,
-  aggregateEmployeeProjects,
   aggregateSharedProjects,
+  countedIn,
+  countsFrom,
   getGlobalProjectCapMinutes,
-  getSharedProjectCapMinutes,
   getSharedProjectKey,
   mergeProjectUsageContributors,
+  notCounted,
   resolveOverallProjectUsage,
   replaceEmployeeEntriesWithLive,
   type SharedProjectSourceEntry
@@ -79,17 +81,6 @@ test('combines different tasks only when customer and project both match', () =>
   expect(support?.employees).toHaveLength(1)
 })
 
-test('keeps project identity in each employee breakdown', () => {
-  const employees = aggregateEmployeeProjects(entries)
-  const alice = employees.find(employee => employee.employee === 'Alice')
-
-  expect(alice?.totalMinutes).toBe(90)
-  expect(alice?.customers.map(project => project.project).sort()).toEqual([
-    'Implementation',
-    'Support'
-  ])
-})
-
 test('normalizes customer and project keys without mixing different projects', () => {
   expect(getSharedProjectKey(' ACME ', 'Implementation')).toBe(
     getSharedProjectKey('acme', ' implementation ')
@@ -99,85 +90,44 @@ test('normalizes customer and project keys without mixing different projects', (
   )
 })
 
-test('uses one combined cap for all capped tasks in the same project', () => {
-  const capMinutes = getSharedProjectCapMinutes(
-    [
-      { customerName: 'Acme', projectName: 'Implementation', cappedHours: 10 },
-      { customerName: 'Acme', projectName: 'Implementation', cappedHours: 5.5 },
-      { customerName: 'Acme', projectName: 'Support', cappedHours: 100 }
-    ],
-    'Acme',
-    'Implementation'
-  )
-
-  expect(capMinutes).toBe(15.5 * 60)
-})
-
-test('uses the independent global project cap when one is configured', () => {
-  const capMinutes = getSharedProjectCapMinutes(
-    [
-      {
-        customerName: 'Acme',
-        projectName: 'Implementation',
-        cappedHours: 10,
-        projectCappedHours: 80
-      },
-      { customerName: 'Acme', projectName: 'Implementation', cappedHours: 5.5 },
-      { customerName: 'Acme', projectName: 'Support', projectCappedHours: 100 }
-    ],
-    'Acme',
-    'Implementation'
-  )
-
-  expect(capMinutes).toBe(80 * 60)
-  expect(
-    getGlobalProjectCapMinutes(
-      [
-        { customerName: 'Acme', projectName: 'Implementation', cappedHours: 10 },
-        {
-          customerName: 'Acme',
-          projectName: 'Implementation',
-          projectCappedHours: 80
-        }
-      ],
-      'Acme',
-      'Implementation'
-    )
-  ).toBe(80 * 60)
+test('uses the independent global project cap, never the caps of single tasks', () => {
+  const tasks = [
+    { customerName: 'Acme', projectName: 'Implementation', cappedHours: 10 },
+    { customerName: 'Acme', projectName: 'Implementation', projectCappedHours: 80 },
+    { customerName: 'Acme', projectName: 'Support', projectCappedHours: 100 }
+  ]
+  expect(getGlobalProjectCapMinutes(tasks, 'Acme', 'Implementation')).toBe(80 * 60)
+  expect(getGlobalProjectCapMinutes(tasks.slice(0, 1), 'Acme', 'Implementation')).toBe(0)
 })
 
 test('keeps peer rows but replaces the signed-in employee with authoritative live HRS rows', () => {
   const shared = [
-    { employeeId: '1527', task: 'Stale Chen row' },
-    { employeeId: '135', task: 'Dror shared row' }
+    { employeeId: '1527', task: 'Stale Omer row' },
+    { employeeId: '135', task: 'Eden shared row' }
   ]
-  const live = [{ employeeId: '1527', task: 'Current Chen HRS row' }]
+  const live = [{ employeeId: '1527', task: 'Current Omer HRS row' }]
 
   expect(replaceEmployeeEntriesWithLive(shared, '1527', live)).toEqual([
-    { employeeId: '135', task: 'Dror shared row' },
-    { employeeId: '1527', task: 'Current Chen HRS row' }
+    { employeeId: '135', task: 'Eden shared row' },
+    { employeeId: '1527', task: 'Current Omer HRS row' }
   ])
   expect(replaceEmployeeEntriesWithLive(shared, '1527', [])).toEqual([
-    { employeeId: '135', task: 'Dror shared row' }
+    { employeeId: '135', task: 'Eden shared row' }
   ])
 })
 
-test('recovers every shared-task contributor in the overall project gauge without double counting', () => {
-  const employees = mergeProjectUsageContributors(
-    [{ employeeId: 135, employeeName: 'Dror Rahamim', seconds: 3600 }],
-    [
-      [
-        { employeeId: 1527, employeeName: 'Chen Aharon', seconds: 3600 },
-        { employeeId: 135, employeeName: 'Dror Rahamim', seconds: 3600 }
-      ]
-    ]
-  )
+test('rejects ambiguous mixed aggregate sources instead of estimating their union', () => {
+  const row = { employeeId: 1, employeeName: 'Reporter', seconds: 3600 }
+  expect(() => mergeProjectUsageContributors([row], [[row]])).toThrow(/report-level union/)
+})
 
-  expect(employees).toEqual([
-    { employeeId: 1527, employeeName: 'Chen Aharon', seconds: 3600 },
-    { employeeId: 135, employeeName: 'Dror Rahamim', seconds: 3600 }
-  ])
-  expect(employees.reduce((sum, employee) => sum + employee.seconds, 0)).toBe(7200)
+test('groups by employee ID even across a rename and disambiguates equal names', () => {
+  const report = { ...entries[0], employee: 'Same', employeeId: 1 }
+  const reports = [{...report, employee:'Old'},report,{...report,employeeId:2}]
+  const summary = aggregateSharedProjects(reports)[0].employees
+  expect(summary).toHaveLength(2)
+  expect(summary[0]).toMatchObject({ employeeId: '1', employee:'Same #1', totalMinutes:120 })
+  expect(summary[1]).toMatchObject({ employeeId: '2', employee:'Same #2', totalMinutes:60 })
 })
 
 test('adds an employee across all shared tasks in the same overall project', () => {
@@ -196,18 +146,18 @@ test('overall gauge prefers the complete Supabase project usage over a partial t
     {
       usedSeconds: 53.5 * 60 * 60,
       employees: [
-        { employeeId: 1, employeeName: 'Vitaly', seconds: 29 * 60 * 60 },
+        { employeeId: 1, employeeName: 'Omer', seconds: 29 * 60 * 60 },
         { employeeId: 2, employeeName: 'Rotem', seconds: 18 * 60 * 60 },
-        { employeeId: 3, employeeName: 'Talia', seconds: 6.5 * 60 * 60 }
+        { employeeId: 3, employeeName: 'Maya', seconds: 6.5 * 60 * 60 }
       ]
     },
     {
       ready: true,
       usedSeconds: 35.5 * 60 * 60,
       employees: [
-        { employeeId: 1, employeeName: 'Vitaly', seconds: 20 * 60 * 60 },
+        { employeeId: 1, employeeName: 'Omer', seconds: 20 * 60 * 60 },
         { employeeId: 2, employeeName: 'Rotem', seconds: 9 * 60 * 60 },
-        { employeeId: 3, employeeName: 'Talia', seconds: 6.5 * 60 * 60 }
+        { employeeId: 3, employeeName: 'Maya', seconds: 6.5 * 60 * 60 }
       ]
     }
   )
@@ -218,4 +168,23 @@ test('overall gauge prefers the complete Supabase project usage over a partial t
     18 * 60 * 60,
     6.5 * 60 * 60
   ])
+})
+
+test('hours count in a shared task from the day in Israel on which it was made', () => {
+  const made = (createdAt: string | null) => ({ shared: true, createdAt })
+  // Half past ten in the evening in London is already the next day in Israel, in winter and in summer.
+  expect(countsFrom(made('2026-12-23T21:59:00+00:00'))).toBe('2026-12-23')
+  expect(countsFrom(made('2026-12-23T22:30:00+00:00'))).toBe('2026-12-24')
+  expect(countsFrom(made('2026-07-31T21:30:00Z'))).toBe('2026-08-01')
+  expect(countsFrom(made('2026-12-31T23:00:00Z'))).toBe('2027-01-01')
+  const task = made('2026-12-23T22:30:00Z')
+  expect(countedIn(task, '2026-12-23')).toBeNull()
+  expect(countedIn(task, '2026-12-24')).toBe(task)
+  expect(notCounted(countsFrom(task), '2026-12-23')).toBe('not counted in the shared task, it starts ' + dayjs('2026-12-24').format(dayjs().year() === 2026 ? 'D MMM' : 'D MMM YYYY'))
+  expect(notCounted(countsFrom(task), '2026-12-24')).toBe('')
+  // A task of this computer has no such day, and an unreadable one stops nothing: the server has the last word.
+  const local = { shared: false, createdAt: '2026-12-24T08:00:00Z' }
+  expect(countedIn(local, '2026-12-01')).toBe(local)
+  for (const createdAt of ['', 'soon', null]) expect(countedIn(made(createdAt), '2026-12-01')).not.toBeNull()
+  expect(countedIn(null, '2026-12-01')).toBeNull()
 })

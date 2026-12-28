@@ -1,0 +1,32 @@
+/* Several reports under review: a list of rows, one shared question, one main action. */
+.sbp { position: relative; display: grid; gap: var(--tu-gap-field); min-width: 0; }
+.sbp > * { min-width: 0; }
+.sbp-list { display: grid; grid-template-columns: minmax(0, 1fr); border-block: 1px solid var(--tu-line); }
+.sbp-row { min-width: 0; }
+.sbp-row + .sbp-row { border-top: 1px solid var(--tu-line); }
+.sbp-row.is-off .sbp-toggle { opacity: 0.55; }
+/* The box stands on the first line of its row. */
+.sbp-sum { display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: start; gap: 3px; }
+.sbp-sum > input { position: relative; margin-top: 10px; }
+/* The small box can be pressed beside it too. */
+.sbp-sum > input::after { content: ''; position: absolute; inset: -10px -3px -10px -9px; }
+.sbp-toggle { display: grid; gap: 2px; min-width: 0; margin: 1px 0; padding: 7px 0 7px 6px; border: 0; border-radius: 7px; background: none; text-align: start; cursor: pointer; appearance: none; }
+.sbp-toggle:hover { background: var(--tu-hover); }
+.tu .sbp .sbp-toggle:focus-visible { outline-offset: -2px; }
+/* The times stand below each other, whatever the name of the day. */
+.sbp-toggle b { min-width: 71px; font-weight: 600; }
+.sbp-toggle > .tu-row > .tu-chevron { margin-inline-start: auto; }
+.sbp-toggle > .tu-row > .sbp-tag + .tu-chevron { margin-inline-start: 7px; }
+.tu-row.sbp-what { gap: 4px; padding-inline-end: var(--tu-end-room); }
+.sbp-own { padding-inline-end: var(--tu-end-room); overflow-wrap: anywhere; }
+.sbp-edit { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--tu-gap-field); padding: 2px 0 12px 23px; }
+.sbp-wide { grid-column: 1 / -1; }
+.sbp-edit > .tu-row { flex-wrap: wrap; gap: 4px 14px; }
+.sbp-edit > .tu-row:empty { display: none; }
+/* With an opened row the list can be longer than the window. Its main action is held at the bottom, above the rows. */
+.sbp-foot { position: sticky; bottom: -10px; z-index: 2; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--tu-gap-field) 12px; margin: -4px -11px -11px; padding: 8px 11px 11px; border-radius: 0 0 12px 12px; }
+.sbp-foot.is-held { background: var(--tu-card); box-shadow: 0 -1px 0 var(--tu-line); }
+.sbp-note { grid-column: 2; }
+.sbp-note.is-end { grid-column: 1 / -1; order: -1; }
+.sbp-end { position: absolute; bottom: 0; width: 1px; height: 1px; }
+.sbp :is(select, input[type='text']):disabled { opacity: 0.6; cursor: default; }

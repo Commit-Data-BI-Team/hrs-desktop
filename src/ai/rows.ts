@@ -1,0 +1,247 @@
+import dayjs from 'dayjs'
+import type { EditRequest, ExactEdit } from '../reportEditDraft'
+import { hhmm, mins } from '../smartBatch'
+import { aliasKey } from '../smartCustomerAliases'
+import { customerRoutes, type Route } from '../smartLog'
+import { DEFAULT_WORK_NOTE, plainText } from '../smartNote'
+import { shift } from '../smartPlan'
+import { LIST_MAX, type ListRow } from '../smartRequest'
+import type { VMeeting, VReport } from '../smartV2Types'
+import type { Guess, Step, StepEdit, StepRow } from './contract'
+import type { Facts } from './facts'
+
+// From the step of an engine to what the app shows. Every value is checked here, and nothing is corrected silently: a mistake
+// goes back to the engine once, in words. What is only doubtful the second time is shown to the person as a guess.
+
+const words = (text: string) => plainText(text).normalize('NFKC').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
+/** "t12", also when it was written as "T12" or "12". */
+const byNumber = <T>(list: Map<string, T>, kind: string, id: string) => list.get(id.trim().toLowerCase().replace(/^(?=\d)/, kind))
+
+const isDay = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date) && dayjs(date).format('YYYY-MM-DD') === date
+/** Reports are written for the last year and planned for some months. Everything else is a wrong year. */
+const plausible = (date: string, today: string) => isDay(date) && date > shift(today, -400) && date < shift(today, 200)
+
+/** The times of a report, or only its length. null: neither of them is there. */
+function timesOf({ from, to, minutes }: Pick<StepRow, 'from' | 'to' | 'minutes'>, meeting?: VMeeting) {
+  const end = to === '24:00' ? '23:59' : to
+  if (from && end) return mins(from) < mins(end) ? { from, to: end, minutes: mins(end) - mins(from) } : null
+  if (from || end) {
+    const start = from ? mins(from) : mins(end) - minutes
+    return minutes && start >= 0 && start + minutes < 1440 ? { from: hhmm(start), to: hhmm(start + minutes), minutes } : null
+  }
+  return minutes ? { from: '', to: '', minutes } : meeting ? { from: meeting.from, to: meeting.to, minutes: mins(meeting.to) - mins(meeting.from) } : null
+}
+
+const customerOf = (row: StepRow, { customers }: Facts) => customers.get(aliasKey(row.customer))
+/** An older comment or a title is taken over with everything that the text of the facts cuts. */
+const wholeOf = (comment: string, { whole }: Facts) => whole.get(comment.trim()) ?? whole.get(`${comment.trim()}…`) ?? comment.trim()
+
+/** The same word, also with another ending or with a Hebrew letter such as ב or ה before it. */
+function alike(a: string, b: string) {
+  const bare = (word: string) => word.length > 3 ? word.replace(/^[ובכלמהש](?=\p{Script=Hebrew}{3})/u, '') : word
+  return [[a, b], [bare(a), b], [a, bare(b)], [bare(a), bare(b)]].some(([x, y]) => {
+    const short = Math.min(x.length, y.length), long = Math.max(x.length, y.length)
+    let same = 0
+    while (same < short && x[same] === y[same]) same++
+    return same >= Math.min(short, Math.max(/\p{Script=Hebrew}/u.test(x) ? 3 : 4, short - 2)) && same >= long / 2
+  })
+}
+/** One letter too many, too few, another one, or two of them swapped: the slip that the engine corrects. */
+function slip(a: string, b: string) {
+  const short = Math.min(a.length, b.length), long = Math.max(a.length, b.length)
+  let from = 0, end = 0
+  while (from < short && a[from] === b[from]) from++
+  while (end < short - from && a[a.length - 1 - end] === b[b.length - 1 - end]) end++
+  return long - from - end < 2 || (a.length === b.length && long - from - end === 2 && a[from] === b[from + 1] && a[from + 1] === b[from])
+}
+/** "ומרגנית" says "מרגנית", too. */
+const within = (heard: string, word: string) => heard === word || (heard.endsWith(word) && /^[ושבכלמה]{1,3}$/.test(heard.slice(0, -word.length)))
+/** The words of a comment that nobody said: not the person, no meeting and no older report. */
+function ownWords(comment: string, known: Set<string>) {
+  return words(comment).filter(word => (word.length > 3 || /\p{N}/u.test(word)) && !known.has(word) && (/\p{N}/u.test(word) || ![...known].some(other => alike(word, other) || slip(word, other))))
+}
+
+type Heard = {
+  /** Everything the person wrote in this conversation. */
+  said: string
+  /** The engine was told about its mistakes before. */
+  again: boolean
+}
+/** What is known about the words in a message. It is the same for all the rows of a step. */
+function listener(facts: Facts, said: string, rows: StepRow[]) {
+  const heard = new Set(words(said))
+  const known = new Set([...heard, ...words([DEFAULT_WORK_NOTE, ...[...facts.meetings.values()].map(meeting => meeting.subject),
+    ...[...facts.reports.values(), ...facts.draft].map(report => report.comment)].join(' '))])
+  const names = new Map<string, Set<string>>(), served = new Set(rows.map(row => byNumber(facts.tasks, 't', row.task)?.customerName ?? customerOf(row, facts)))
+  return {
+    missing: (text: string) => words(text).filter(word => !heard.has(word) && ![...heard].some(other => within(other, word))),
+    own: (comment: string) => ownWords(comment, known),
+    /** The customers that are named in these words. */
+    named(text: string) {
+      const found = names.get(text) ?? new Set(customerRoutes(text, facts.routes).map(route => route.customerName))
+      names.set(text, found)
+      return found
+    },
+    /** There is a row for this customer. */
+    served: (name: string) => served.has(name)
+  }
+}
+
+// What can be read in the words of one report without an engine, only to notice when its row says something else. Whatever is not certain says nothing.
+const DAY_WORDS: [RegExp, number][] = [[/(?<!\p{L})(?:today|היום|this\s+morning|הבוקר)(?!\p{L})/giu, 0], [/(?<!\p{L})(?:(?<!before\s)yesterday|[וב]?אתמול)(?!\p{L})/giu, -1], [/(?<!\p{L})(?:day\s+before\s+yesterday|שלשום)(?!\p{L})/giu, -2]]
+const MANY_DAYS = /week|month|every|each|all|gap|except|same|like|since|until\s+(?:today|yesterday)|שבוע|חודש|כל|חוץ|למעט|כמו|אותו|ימים|עד\s+(?:היום|אתמול)|ומ?(?:אתמול|היום)/iu
+/** The one day in these words, or ''. */
+function dayIn(said: string, today: string): string {
+  if (MANY_DAYS.test(said)) return ''
+  const near = DAY_WORDS.flatMap(([word, back]) => [...said.matchAll(word)].map(() => shift(today, back)))
+  const dates = [...said.matchAll(/(?<![\d:.\/-])(\d{1,2})[.\/](\d{1,2})(?:[.\/](?:20)?(\d\d))?(?![\d:.\/-])/g)].filter(m => Number(m[2]) > 0 && Number(m[2]) < 13 && Number(m[1]) > 0 && Number(m[1]) < 32)
+    .map(m => `${m[3] ? '20' + m[3] : ''}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`)
+  if (near.length + dates.length !== 1) return ''
+  return near[0] ?? (dates[0].length > 6 ? dates[0] : [0, -1].map(n => `${Number(today.slice(0, 4)) + n}${dates[0]}`).find(day => day <= shift(today, 45)) ?? '')
+}
+/** The one pair of hours in these words, as a test for the times of a row. "6 to 8" can be in the evening. */
+function clockIn(said: string): ((from: string, to: string) => boolean) | null {
+  const pairs = [...said.matchAll(/(?<![\d:.\/-])(\d{1,2})(?::(\d\d))?\s*(?:[-–—]|to|until|till|עד)\s*(\d{1,2})(?::(\d\d))?(?![\d:.\/-]|\s*(?:h|שעות|%))/giu)]
+  if (pairs.length !== 1) return null
+  const [, h1, m1, h2, m2] = pairs[0], fits = (at: string, h: string, m: string | undefined) => [0, 12].some(more => mins(at) % 1440 === (Number(h) * 60 + more * 60 + Number(m ?? 0)) % 1440)
+  return Number(h1) > 24 || Number(h2) > 24 ? null : (from, to) => fits(from, h1, m1) && fits(to, h2, m2)
+}
+/** These words mean the task of another report. */
+const REFERS = /(?<!\p{L})(?:like|same|too|also|again|as\s+well|ditto|[וב]?כמו|ו?גם|ו?שוב|[בו]?אות[והםן]|כנ"ל)(?!\p{L})/iu
+/** A word beside the day and the hours, so somebody or something may be named. */
+const nameIn = (said: string) => !!aliasKey(said.replace(MANY_DAYS, ' ').replace(/\d+/g, ' ')).split(' ').some(word => word.length > 1 && !IDLE.has(word))
+const IDLE = new Set('today yesterday tomorrow היום אתמול שלשום מחר from to until till and then the at on in for hours hour am pm מ עד ואז גם של שעות שעה בבוקר בצהריים בערב morning afternoon evening noon day יום חצי half whole מלא שלם sunday monday tuesday wednesday thursday friday saturday ראשון שני שלישי רביעי חמישי שישי שבת'.split(' '))
+
+/** What the person has to look at in a row: what the engine says it added, and what the app doubts. */
+function guessesOf(row: StepRow, task: Route | undefined, facts: Facts, listen: ReturnType<typeof listener>) {
+  const named = listen.named(row.said), [only, ...others] = named, doubt: Guess[] = []
+  // A name can be written in a way that only the engine understands. So one that the app knows is a contradiction only when it stands alone and got no row.
+  const shared = words(only ?? '').filter(word => words(row.said).some(said => within(said, word))), both = shared.length > 0 && shared.every(word => words(task?.customerName ?? '').some(other => other === word))
+  if (task && only && !others.length && !both && !listen.served(only) && !listen.named(row.comment).has(only)) doubt.push('task')
+  if (listen.own(row.comment).length) doubt.push('comment')
+  // The only task of a customer who was named is no guess.
+  const sure = task && named.has(task.customerName) && facts.routes.filter(route => route.customerName === task.customerName).length === 1
+  // Nobody said this report, and it is none of the draft that stays: all of it is to be looked at.
+  const times = timesOf(row, byNumber(facts.meetings, 'm', row.meeting)), stays = facts.draft.some(old => old.date === row.date && old.routeId === (task?.id ?? '') &&
+    (row.from ? old.from === times?.from && old.to === times?.to : old.durationMinutes === row.minutes || mins(old.to) - mins(old.from) === row.minutes))
+  const unsaid: Guess[] = (row.said.trim() ? listen.missing(row.said).length : !stays) ? ['day', 'task', 'hours'] : []
+  if (task && !row.meeting && row.said.trim() && !named.size && !REFERS.test(row.said) && !nameIn(row.said) && !facts.draft.some(old => old.routeId === task.id)) unsaid.push('task')
+  const day = dayIn(row.said, facts.today), clock = clockIn(row.said)
+  if (day && day !== row.date) unsaid.push('day')
+  if (clock && times?.from && !clock(times.from, times.to)) unsaid.push('hours')
+  return { named, doubt, all: [...new Set([...row.guessed.filter(what => what !== 'task' || !sure), ...doubt, ...unsaid])] }
+}
+
+const list = (mistakes: string[]) => mistakes.length ? ['The app cannot take this step:', ...mistakes.slice(0, 12).map(text => `- ${text}`),
+  'Give the whole step again without these mistakes. If something is really open, ask the person.'].join('\n') : ''
+
+/** What is wrong with a report, a change or an edit, in words for the engine, or ''. */
+export function wrongRows(step: Step, facts: Facts, { said, again }: Heard): string {
+  if (step.kind === 'edit') return list(step.edits.flatMap((edit, i) => wrongEdit(edit, i, step.edits, facts)))
+  if (step.kind !== 'report' && step.kind !== 'change') return ''
+  if (step.kind === 'report' && facts.draft.length) return list(['There is a draft on the screen. Answer with "change" and give all its rows as they are after this message, together with new ones.'])
+  if (step.kind === 'change' && !facts.draft.length) return list(['There is no draft on the screen. Use "report" for new reports and "edit" for reports that HRS has.'])
+  if (step.rows.length > LIST_MAX) return list([`These are ${step.rows.length} reports. The app takes ${LIST_MAX} at once.`])
+  const listen = listener(facts, said, step.rows), mistakes: string[] = [], timed: { i: number; date: string; from: string; to: string }[] = [], used = new Map<VMeeting, number>()
+  step.rows.forEach((row, at) => {
+    const i = at + 1, bad = (text: string) => mistakes.push(`Row ${i}: ${text}`)
+    const task = byNumber(facts.tasks, 't', row.task), meeting = byNumber(facts.meetings, 'm', row.meeting), times = timesOf(row, meeting)
+    if (!plausible(row.date, facts.today)) bad(`${row.date || 'an empty date'} is no day to report on. Today is ${facts.today}.`)
+    if (!times) bad(row.from || row.to || row.minutes ? `the times ${row.from || '?'}-${row.to || '?'} with ${row.minutes} minutes do not fit. The end is after the start on the same day.` : 'it has no hours. Give from and to, or minutes.')
+    else if (times.from) {
+      const other = timed.find(o => o.date === row.date && o.from < times.to && times.from < o.to)
+      if (other && !again) bad(`${times.from}-${times.to} overlaps row ${other.i} (${other.from}-${other.to}) on ${row.date}. If the person really said so, ask.`)
+      timed.push({ i, date: row.date, from: times.from, to: times.to })
+    }
+    if (row.task && !task) bad(`${row.task} is no task of the facts.`)
+    if (row.meeting && !meeting) bad(`${row.meeting} is no meeting of the facts.`)
+    if (meeting) {
+      if (meeting.date !== row.date) bad(`the meeting ${row.meeting} is on ${meeting.date}.`)
+      if (used.has(meeting)) bad(`the meeting ${row.meeting} is row ${used.get(meeting)} already.`)
+      used.set(meeting, i)
+    }
+    // From here on it is told once. After that the person sees it on the row.
+    if (again) return
+    if (!task && row.customer && !customerOf(row, facts)) bad(`"${row.customer}" is no customer of the facts. Write the name exactly as it is there, or ask who is meant.`)
+    if (step.kind === 'report' && !row.said.trim()) bad('"said" is empty. Copy the words of the person that this report comes from.')
+    const missing = listen.missing(row.said)
+    if (missing.length) bad(`"said" is not in the message: ${missing.slice(0, 5).join(', ')}. Copy the words of the person.`)
+    const { named, doubt } = guessesOf(row, task, facts, listen)
+    if (task && doubt.includes('task')) bad(`the person said "${row.said}", which names ${[...named][0]}. ${row.task} is a task of ${task.customerName}.`)
+    if (doubt.includes('comment') && !row.guessed.includes('comment')) bad(`the comment has words that the person did not say: ${listen.own(row.comment).slice(0, 5).join(', ')}. Use their words. Only if they asked you to write it, put "comment" in guessed.`)
+  })
+  return list(mistakes)
+}
+
+function wrongEdit(edit: StepEdit, at: number, all: StepEdit[], facts: Facts): string[] {
+  const report = byNumber(facts.reports, 'r', edit.report), mistakes: string[] = [], bad = (text: string) => mistakes.push(`Edit ${at + 1}: ${text}`)
+  if (!report) return [`Edit ${at + 1}: ${edit.report || 'an empty number'} is no report of the facts. Look for it, or ask which one is meant.`]
+  if (all.findIndex(other => byNumber(facts.reports, 'r', other.report) === report) < at) bad(`${edit.report} is in this step twice.`)
+  if (edit.remove) return mistakes
+  if (edit.date && !plausible(edit.date, facts.today)) bad(`${edit.date} is no day to report on. Today is ${facts.today}.`)
+  if (edit.task && !byNumber(facts.tasks, 't', edit.task)) bad(`${edit.task} is no task of the facts.`)
+  if (edit.from && edit.to && !timesOf(edit)) bad(`the times ${edit.from}-${edit.to} do not fit. The end is after the start on the same day.`)
+  if (!edit.from && !edit.to && !edit.minutes && !edit.task && !edit.comment.trim() && (!edit.date || edit.date === report.date)) bad(`nothing changes in ${edit.report}.`)
+  return mistakes
+}
+
+/** The rows of a report or a change, as every other list of the app has them. */
+export function rowsOf(step: Step, facts: Facts, said: string): ListRow[] {
+  const listen = listener(facts, said, step.rows)
+  return step.rows.map((row): ListRow => {
+    const meeting = byNumber(facts.meetings, 'm', row.meeting), times = timesOf(row, meeting)!
+    const task = byNumber(facts.tasks, 't', row.task), customer = task?.customerName ?? customerOf(row, facts)
+    const own = facts.routes.filter(route => route.customerName === customer), route = task ?? (own.length === 1 ? own[0] : undefined)
+    const guessed = guessesOf(row, task, facts, listen).all, open = !route || guessed.includes('task')
+    return {
+      date: row.date, from: times.from, to: times.to, comment: wholeOf(row.comment, facts) || meeting?.subject.trim() || DEFAULT_WORK_NOTE, routeId: route?.id ?? '', defaultHours: false,
+      ...(times.from ? {} : { durationMinutes: times.minutes }),
+      // The tasks of this customer are offered above the list as long as it is not certain which one is meant.
+      ...(open && customer ? { customerName: customer, candidateIds: own.map(({ id }) => id) } : {}),
+      ...(!customer && row.customer.trim() ? { aliasSource: row.customer.trim() } : {}),
+      ...(meeting?.key ? { meeting: meeting.key } : {}),
+      ...(guessed.length ? { guessed } : {})
+    }
+  }).sort((a, b) => a.date.localeCompare(b.date) || (a.from || '~').localeCompare(b.from || '~'))
+}
+
+/** A change leaves a guess where it was, unless what was guessed is another one now. */
+export function keepGuesses(was: ListRow[], rows: ListRow[]): ListRow[] {
+  const same: Record<Guess, (a: ListRow, b: ListRow) => boolean> = {
+    day: () => true, task: (a, b) => a.routeId === b.routeId, comment: (a, b) => a.comment === b.comment,
+    hours: (a, b) => a.from === b.from && a.to === b.to && a.durationMinutes === b.durationMinutes
+  }
+  return rows.map(row => {
+    const kept = was.filter(old => old.date === row.date).flatMap(old => (old.guessed ?? []).filter(what => same[what](old, row) && old.routeId === row.routeId))
+    const guessed = [...new Set([...row.guessed ?? [], ...kept])]
+    return guessed.length ? { ...row, guessed } : row
+  })
+}
+
+const optionOf = (route?: Route) => !route ? '' : route.taskValue.startsWith('pm-mission:') ? route.taskValue : `hrs:${route.taskId}`
+/**
+ * The edits of HRS reports, one request for each day. HRS keeps a report on its day, so one that moves becomes a row of the
+ * draft, and the old one is removed once that is saved.
+ */
+export function editsOf(step: Step, facts: Facts, said: string): { rows: ListRow[]; requests: EditRequest[] } {
+  const rows: ListRow[] = [], days = new Map<string, ExactEdit[]>()
+  const count = (date: string) => [...facts.reports.values()].filter(report => report.date === date).length
+  for (const edit of step.edits) {
+    const report = byNumber(facts.reports, 'r', edit.report) as VReport, task = byNumber(facts.tasks, 't', edit.task), comment = wholeOf(edit.comment, facts)
+    const was = { at: report.at, of: count(report.date), taskId: report.taskId, minutes: report.durationMinutes ?? 0, comment: report.comment }
+    if (!edit.remove && edit.date && edit.date !== report.date) {
+      const minutes = edit.minutes || was.minutes, routeId = task?.id ?? report.routeId
+      const from = edit.from || (edit.to && edit.minutes ? '' : report.from), to = edit.to || (edit.from && !edit.minutes ? report.to : '')
+      const times = timesOf({ from, to, minutes }) ?? timesOf({ from, to: '', minutes }) ?? { from: '', to: '', minutes }
+      rows.push({ date: edit.date, from: times.from, to: times.to, comment: comment || report.comment || DEFAULT_WORK_NOTE, routeId, defaultHours: false,
+        ...(times.from ? {} : { durationMinutes: times.minutes }), ...(!routeId && report.candidateIds ? { candidateIds: report.candidateIds } : {}), moved: { date: report.date, was } })
+      continue
+    }
+    const exact: ExactEdit = edit.remove ? { was, remove: true, from: '', to: '', minutes: 0, comment: '', option: '' }
+      : { was, from: edit.from, to: edit.to === '24:00' ? '23:59' : edit.to, minutes: edit.from && edit.to ? 0 : edit.minutes, comment, option: optionOf(task) }
+    days.set(report.date, [...days.get(report.date) ?? [], exact])
+  }
+  // What is removed comes last, because the places of the others change with it.
+  return { rows, requests: [...days].sort(([a], [b]) => a.localeCompare(b)).map(([date, exact]) =>
+    ({ date, instruction: said, selector: '', exact: exact.sort((a, b) => Number(!!a.remove) - Number(!!b.remove)) })) }
+}

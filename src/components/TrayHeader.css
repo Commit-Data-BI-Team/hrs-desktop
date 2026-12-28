@@ -1,0 +1,28 @@
+body.tray-mode .tray-header { background: var(--tu-ground); }
+/* Month and arrows centred, screens by name below. The right edge is left free for close and pin. */
+.tray-top-title { display: flex; align-items: center; justify-content: center; gap: 2px; min-height: 28px; padding-inline: 34px; }
+.tray-top-title > strong { pointer-events: none; min-width: 118px; font-size: 14px; font-weight: 600; text-align: center; letter-spacing: 0; }
+.tray-top-title > button {
+  display: grid; place-items: center; width: 28px; height: 26px; padding: 0; border: 0; border-radius: 8px; background: none;
+  color: var(--tu-muted); cursor: pointer; appearance: none;
+}
+.tray-top-title > button:hover:not(:disabled) { background: var(--tu-hover); color: var(--ink); }
+.tray-top-title > button:disabled { opacity: 0.45; cursor: default; }
+
+.tray-top-tabs { display: grid; grid-template-columns: repeat(var(--tabs), minmax(0, 1fr)); gap: 2px; margin-inline-end: 32px; }
+.tray-top-tabs > div { position: relative; min-width: 0; }
+.tray-top-tabs [role='tab'] {
+  display: grid; justify-items: center; align-content: center; gap: 2px; width: 100%; min-height: 42px; padding: 4px 0; border: 0; border-radius: 9px;
+  background: none; color: var(--tu-muted); font-size: 11px; line-height: 1.2; white-space: nowrap; cursor: pointer; appearance: none;
+}
+/* The window is cut off right beside the first tab, so the ring stands inside. */
+.tray-top-tabs [role='tab']:focus-visible { outline-offset: -2px; }
+.tray-top-tabs [role='tab']:hover { background: var(--tu-hover); color: var(--ink); }
+.tray-top-tabs [role='tab'][aria-selected='true'] { background: none; color: var(--tu-accent); }
+
+/* News above a screen, between the arrow of the month and close. It is text and lets every press through. */
+.tray-update-note {
+  position: absolute; left: 50%; bottom: calc(100% + 6px); display: flex; align-items: center; gap: 5px; transform: translateX(-50%);
+  color: var(--ink); font-size: 11px; line-height: 16px; white-space: nowrap; pointer-events: none;
+}
+.tray-update-note > .tu-dot { width: 6px; height: 6px; }

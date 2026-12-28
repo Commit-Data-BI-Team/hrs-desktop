@@ -1,4 +1,5 @@
 import { app, ipcMain } from 'electron'
+import { createHash } from 'node:crypto'
 import {
   clearSlackConfig,
   getSlackBotToken,
@@ -13,6 +14,7 @@ import {
   validateStringLength
 } from '../utils/validation'
 import { resolveIntegrationAttachments } from '../integration/attachments'
+import { nameOnly, uniqueMentions } from './mentionIdentity'
 
 type SlackApiResponse<T> = T & {
   ok: boolean
@@ -94,7 +96,8 @@ type SlackMentionInput = {
   label: string
 }
 
-let slackUsersCache: { expiresAt: number; users: SlackUser[] } | null = null
+const slackAccountScope = (token: string) => createHash('sha256').update('delivery-scope:' + token).digest('hex')
+let slackUsersCache: { scope: string; expiresAt: number; users: SlackUser[] } | null = null
 
 type SlackUpdateMetrics = {
   capLabel?: string
@@ -161,7 +164,8 @@ function formatSlackApiFailure(method: string, error?: string) {
 }
 
 async function listSlackUsers(token: string) {
-  if (slackUsersCache && slackUsersCache.expiresAt > Date.now()) {
+  const scope = slackAccountScope(token)
+  if (slackUsersCache?.scope === scope && slackUsersCache.expiresAt > Date.now()) {
     return slackUsersCache.users
   }
   const users: SlackUser[] = []
@@ -177,7 +181,7 @@ async function listSlackUsers(token: string) {
   const activeUsers = users.filter(
     user => user.id && !user.deleted && !user.is_bot && !user.is_app_user && user.id !== 'USLACKBOT'
   )
-  slackUsersCache = { expiresAt: Date.now() + 5 * 60 * 1000, users: activeUsers }
+  slackUsersCache = { scope, expiresAt: Date.now() + 5 * 60 * 1000, users: activeUsers }
   return activeUsers
 }
 
@@ -212,9 +216,7 @@ function validateSlackMessageText(value: unknown) {
 }
 
 function buildSlackMentionText(text: string, mentions: SlackMentionInput[]) {
-  const mentionsByLabel = new Map(
-    mentions.map(mention => [mention.label.trim().toLocaleLowerCase(), mention])
-  )
+  const mentionsByLabel = uniqueMentions(mentions, mention => mention.slackUserId)
   const tokenPattern = /@\[([^\]\n]{1,200})\]/g
   let result = ''
   let cursor = 0
@@ -222,7 +224,7 @@ function buildSlackMentionText(text: string, mentions: SlackMentionInput[]) {
   while ((match = tokenPattern.exec(text)) !== null) {
     result += escapeSlackText(text.slice(cursor, match.index))
     const mention = mentionsByLabel.get(match[1].trim().toLocaleLowerCase())
-    result += mention ? `<@${mention.slackUserId}>` : escapeSlackText(match[0])
+    result += mention ? `<@${mention.slackUserId}>` : escapeSlackText(nameOnly(match[1]))
     cursor = match.index + match[0].length
   }
   result += escapeSlackText(text.slice(cursor))
@@ -272,6 +274,8 @@ async function postSlackMessageWithAttachments(payload: {
 }) {
   const attachments = await resolveIntegrationAttachments(payload.attachmentIds)
   if (!attachments.length) return null
+  const empty = attachments.find(attachment => !attachment.size)
+  if (empty) throw new Error(`${empty.name} is empty. Slack does not take it.`)
   const files: Array<{ id: string; title: string }> = []
   for (const attachment of attachments) {
     const reservation = await callSlackApi<SlackUploadUrlResponse>(
@@ -287,8 +291,9 @@ async function postSlackMessageWithAttachments(payload: {
     }
     const uploadResponse = await fetch(reservation.upload_url, {
       method: 'POST',
+      signal: AbortSignal.timeout(60_000),
       headers: { 'Content-Type': attachment.mimeType },
-      body: new Blob([attachment.bytes], { type: attachment.mimeType })
+      body: new Blob([new Uint8Array(attachment.bytes)], { type: attachment.mimeType })
     })
     if (!uploadResponse.ok) {
       const detail = (await uploadResponse.text().catch(() => '')).trim().slice(0, 240)
@@ -310,11 +315,13 @@ async function postSlackMessageWithAttachments(payload: {
       ...(payload.threadTs ? { thread_ts: payload.threadTs } : {})
     }
   )
+  if (!files.every(file => result.files?.some(sent => sent.id === file.id)))
+    throw Error('Slack did not confirm every uploaded file. Verify delivery before retrying.')
   return {
     posted: true,
     channelId: payload.channelId,
     ts: null,
-    files: result.files ?? files
+    files: result.files
   }
 }
 
@@ -347,13 +354,19 @@ async function callSlackApi<T>(
   token: string,
   body?: Record<string, unknown>
 ): Promise<T> {
+  // Slack ignores JSON in a method that lists only a form. Of the methods called here that is this one:
+  // https://docs.slack.dev/reference/methods/files.getUploadURLExternal/
+  const form = method === 'files.getUploadURLExternal'
   const response = await fetch(`https://slack.com/api/${method}`, {
+    signal: AbortSignal.timeout(30_000),
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json; charset=utf-8'
+      'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json; charset=utf-8'
     },
-    body: body ? JSON.stringify(body) : undefined
+    body: !body ? undefined : form
+      ? new URLSearchParams(Object.entries(body).map(([name, value]) => [name, String(value)])).toString()
+      : JSON.stringify(body)
   })
   const data = (await response.json()) as SlackApiResponse<T>
   if (!response.ok || !data.ok) {
@@ -372,6 +385,7 @@ async function callSlackGetApi<T>(
     if (value !== undefined && value !== '') params.set(key, String(value))
   }
   const response = await fetch(`https://slack.com/api/${method}?${params.toString()}`, {
+    signal: AbortSignal.timeout(30_000),
     method: 'GET',
     headers: {
       Authorization: `Bearer ${token}`
@@ -429,7 +443,8 @@ function escapeSlackText(value: string) {
 
 function truncateSlackText(value: string, max: number) {
   if (value.length <= max) return value
-  return `${value.slice(0, Math.max(0, max - 1)).trim()}...`
+  // A cut through the middle of an emoji leaves half a character, which is no valid text.
+  return `${value.slice(0, Math.max(0, max - 1)).replace(/[\uD800-\uDBFF]$/, '').trim()}...`
 }
 
 function formatSlackUpdateTitle(title: string) {
@@ -604,19 +619,19 @@ function validateSlackMetrics(value: unknown): SlackUpdateMetrics | null {
 export function registerSlackIpc() {
   if (SLACK_E2E) {
     let mappings: Record<string, { customerName: string; channelId: string; channelName: string; updatedAt: string }> = {
-      Microsoft: {
-        customerName: 'Microsoft',
+      'Orchid Software': {
+        customerName: 'Orchid Software',
         channelId: 'C0123456789',
-        channelName: 'microsoft-project',
+        channelName: 'orchid-project',
         updatedAt: new Date().toISOString()
       }
     }
-    const getStatus = () => ({ configured: true, hasToken: true, mappings })
+    const getStatus = () => ({ configured: true, hasToken: true, mappings, accountScope: 'fixture' })
     ipcMain.handle('slack:getStatus', async () => getStatus())
     ipcMain.handle('slack:setToken', async () => getStatus())
     ipcMain.handle('slack:clear', async () => ({ configured: false, hasToken: false, mappings: {} }))
     ipcMain.handle('slack:getChannels', async () => [
-      { id: 'C0123456789', name: 'microsoft-project', label: '#microsoft-project' },
+      { id: 'C0123456789', name: 'orchid-project', label: '#orchid-project' },
       { id: 'C9876543210', name: 'general', label: '#general' }
     ])
     ipcMain.handle('slack:setMapping', async (_event, payload: unknown) => {
@@ -647,17 +662,17 @@ export function registerSlackIpc() {
       const safeQuery = validateStringLength(query, 1, 100).toLocaleLowerCase()
       return [
         {
-          id: 'U012DROR',
-          displayName: 'Dror Rahamim',
-          realName: 'Dror Rahamim',
-          email: 'dror@example.com',
+          id: 'U012EDEN',
+          displayName: 'Eden Levi',
+          realName: 'Eden Levi',
+          email: 'eden@example.com',
           avatarUrl: null
         },
         {
-          id: 'U012VITALY',
-          displayName: 'Vitaly Shechtman',
-          realName: 'Vitaly Shechtman',
-          email: 'vitaly@example.com',
+          id: 'U012OMER',
+          displayName: 'Omer Katz',
+          realName: 'Omer Katz',
+          email: 'omer@example.com',
           avatarUrl: null
         }
       ].filter(user =>
@@ -670,8 +685,8 @@ export function registerSlackIpc() {
         {
           id: '1710000000.000100',
           source: 'slack',
-          authorId: 'U012VITALY',
-          authorName: 'Vitaly Shechtman',
+          authorId: 'U012OMER',
+          authorName: 'Omer Katz',
           avatarUrl: null,
           text: `The latest Slack update in ${safeChannelId} is ready for review.`,
           createdAt: '2026-09-03T14:45:00.000Z',
@@ -709,11 +724,21 @@ export function registerSlackIpc() {
     return
   }
 
-  ipcMain.handle('slack:getStatus', async () => getSlackConfigStatus())
+  async function scopedSlackStatus() {
+    const status = await getSlackConfigStatus()
+    const token = status.configured ? await getSlackBotToken() : null
+    const accountScope = token ? slackAccountScope(token) : null
+    return { ...status, accountScope }
+  }
+  ipcMain.handle('slack:getStatus', scopedSlackStatus)
 
-  ipcMain.handle('slack:setToken', async (_event, token: unknown) => {
+  ipcMain.handle('slack:setToken', async (_event, value: unknown) => {
+    const token = validateSlackToken(value)
+    // Stored without asking, a token that Slack refuses would look connected.
+    await callSlackApi('auth.test', token)
     slackUsersCache = null
-    return setSlackBotToken(validateSlackToken(token))
+    await setSlackBotToken(token)
+    return scopedSlackStatus()
   })
 
   ipcMain.handle('slack:clear', async () => {
@@ -829,11 +854,9 @@ export function registerSlackIpc() {
       unfurl_media: false,
       ...(threadTs ? { thread_ts: threadTs } : {})
     })
-    return {
-      posted: true,
-      channelId: result.channel ?? channelId,
-      ts: result.ts ?? null
-    }
+    if (result.channel !== channelId || !result.ts)
+      throw Error('Slack did not confirm the message and channel. Verify delivery before retrying.')
+    return { posted: true, channelId: result.channel, ts: result.ts }
   })
 
   ipcMain.handle('slack:setMapping', async (_event, payload: unknown) => {
@@ -882,7 +905,8 @@ export function registerSlackIpc() {
     if (!Array.isArray(safe.lines)) throw new Error('Invalid Slack update lines.')
     const lines = safe.lines
       .slice(0, 12)
-      .map(line => validateOptionalString(line, { min: 0, max: 600 }) ?? '')
+      // A long comment is shortened. Refused, the message would never arrive, also not when it is sent again.
+      .map(line => truncateSlackText(validateOptionalString(line, { min: 0, max: 100_000 }) ?? '', 600))
       .filter(Boolean)
     const channelId =
       safe.channelId === undefined || safe.channelId === null || safe.channelId === ''
@@ -905,10 +929,8 @@ export function registerSlackIpc() {
       unfurl_links: false,
       unfurl_media: false
     })
-    return {
-      posted: true,
-      channelId: result.channel ?? targetChannelId,
-      ts: result.ts ?? null
-    }
+    if (result.channel !== targetChannelId || !result.ts)
+      throw Error('Slack did not confirm the message and channel. Verify delivery before retrying.')
+    return { posted: true, channelId: result.channel, ts: result.ts }
   })
 }

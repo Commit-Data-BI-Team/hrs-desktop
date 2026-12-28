@@ -1,4 +1,6 @@
 import Store from 'electron-store'
+import { readSecret, writeSecret, isTemporary } from '../utils/secretVault'
+import { settingsStore } from '../utils/settingsFile'
 import { validPendingScope } from '../../src/reportSyncScope'
 
 type IntegrationFavoritePerson = {
@@ -58,7 +60,6 @@ type AppPreferences = {
   >
   meetingsBrowser: 'safari' | 'chrome'
   meetingsUsername: string
-  meetingsPassword: string
   meetingsHeadless: boolean
   trayMeetingsSettingsOpen: boolean
   meetingsCollapsed: boolean
@@ -83,22 +84,12 @@ type AppPreferences = {
   integrationTextDirection: 'auto' | 'ltr' | 'rtl'
   favoriteProjects: string[]
   hiddenProjects: string[]
-  reportWorkLogsCache: Record<
-    string,
-    Array<{
-      taskId: number
-      from: string | null
-      to: string | null
-      hours_HHMM: string
-      comment: string
-      reporting_from: string
-      projectInstance?: string
-    }>
-  >
   smartDefaults: {
     lastTaskByWeekday: Record<string, number>
     lastTaskId: number | null
   }
+  /** What Smart Log has learned here, for the phone version. */
+  smartNicknames: Array<{ alias: string; customer: string }>
 }
 
 type JiraLoggedEntries = Record<
@@ -107,15 +98,13 @@ type JiraLoggedEntries = Record<
 >
 
 type Schema = {
-  preferences?: AppPreferences
+  preferences?: Omit<AppPreferences, 'meetingsCache'> & { meetingsPassword?: string; meetingsCache?: AppPreferences['meetingsCache']; reportWorkLogsCache?: unknown }
   jiraLoggedEntries?: JiraLoggedEntries
   pendingReportSyncMonths?: string[]
   hrsCredentialFlowMigrationVersion?: number
 }
 
-const store = new Store<Schema>({
-  name: 'hrs-preferences'
-})
+const store = settingsStore<Schema>('hrs-preferences', 'automatic sign-in, reminder, calendar, favourite projects, links to Jira worklogs, days not in team data yet')
 
 const HRS_CREDENTIAL_FLOW_MIGRATION_VERSION = 1
 
@@ -123,7 +112,7 @@ const defaultPreferences: AppPreferences = {
   jiraActiveOnly: true,
   jiraReportedOnly: true,
   jiraSectionOpen: false,
-  reminderEnabled: true,
+  reminderEnabled: false,
   reminderLastDate: null,
   reminderLastMidday: null,
   reminderLastEnd: null,
@@ -152,7 +141,6 @@ const defaultPreferences: AppPreferences = {
   jiraProjectPositionSnapshots: {},
   meetingsBrowser: 'chrome',
   meetingsUsername: '',
-  meetingsPassword: '',
   meetingsHeadless: true,
   trayMeetingsSettingsOpen: true,
   meetingsCollapsed: false,
@@ -163,11 +151,11 @@ const defaultPreferences: AppPreferences = {
   integrationTextDirection: 'auto',
   favoriteProjects: [],
   hiddenProjects: [],
-  reportWorkLogsCache: {},
   smartDefaults: {
     lastTaskByWeekday: {},
     lastTaskId: null
-  }
+  },
+  smartNicknames: []
 }
 
 export function getPreferences(): AppPreferences {
@@ -210,12 +198,11 @@ export function getPreferences(): AppPreferences {
       defaultPreferences.jiraProjectPositionSnapshots,
     meetingsBrowser: stored?.meetingsBrowser ?? defaultPreferences.meetingsBrowser,
     meetingsUsername: stored?.meetingsUsername ?? defaultPreferences.meetingsUsername,
-    meetingsPassword: stored?.meetingsPassword ?? defaultPreferences.meetingsPassword,
     meetingsHeadless: stored?.meetingsHeadless ?? defaultPreferences.meetingsHeadless,
     trayMeetingsSettingsOpen:
       stored?.trayMeetingsSettingsOpen ?? defaultPreferences.trayMeetingsSettingsOpen,
     meetingsCollapsed: stored?.meetingsCollapsed ?? defaultPreferences.meetingsCollapsed,
-    meetingsCache: stored?.meetingsCache ?? defaultPreferences.meetingsCache,
+    meetingsCache: calendar.get('months') ?? stored?.meetingsCache ?? defaultPreferences.meetingsCache,
     meetingClientMappings:
       stored?.meetingClientMappings ?? defaultPreferences.meetingClientMappings,
     meetingExcludedSubjects:
@@ -226,16 +213,80 @@ export function getPreferences(): AppPreferences {
       stored?.integrationTextDirection ?? defaultPreferences.integrationTextDirection,
     favoriteProjects: stored?.favoriteProjects ?? defaultPreferences.favoriteProjects,
     hiddenProjects: stored?.hiddenProjects ?? defaultPreferences.hiddenProjects,
-    reportWorkLogsCache: stored?.reportWorkLogsCache ?? defaultPreferences.reportWorkLogsCache,
-    smartDefaults: stored?.smartDefaults ?? defaultPreferences.smartDefaults
+    smartDefaults: stored?.smartDefaults ?? defaultPreferences.smartDefaults,
+    smartNicknames: stored?.smartNicknames ?? defaultPreferences.smartNicknames
   }
 }
 
+const calendar = new Store<{ months?: AppPreferences['meetingsCache'] }>({ name: 'meetings-cache', clearInvalidConfig: true })
+const SERVICE = 'hrs-desktop-meetings'
+let loaded: Promise<void> | undefined
+let meetingsHasPassword = false
+
+function forgetLegacyPreference(name: 'meetingsPassword' | 'meetingsCache' | 'reportWorkLogsCache') {
+  const stored = store.get('preferences')
+  if (!stored || !(name in stored)) return
+  delete stored[name]
+  store.set('preferences', stored)
+}
+
+async function migrateCalendar() {
+  const stored = store.get('preferences')
+  const username = stored?.meetingsUsername || ''
+  const password = username ? await readSecret(SERVICE, username, stored?.meetingsPassword) : null
+  meetingsHasPassword = Boolean(password)
+  if (stored?.meetingsCache && !calendar.has('months')) calendar.set('months', stored.meetingsCache)
+  for (const key of ['meetingsPassword', 'meetingsCache', 'reportWorkLogsCache'] as const) {
+    if (key === 'meetingsPassword' && stored?.meetingsPassword && (!password || isTemporary(SERVICE, username))) continue
+    forgetLegacyPreference(key)
+  }
+}
+
+async function ensureCalendar() {
+  loaded ??= migrateCalendar().catch(error => { loaded = undefined; throw error })
+  await loaded
+}
+
+export async function calendarPassword(username: string | null | undefined) {
+  await ensureCalendar()
+  if (!username || username !== store.get('preferences')?.meetingsUsername) return null
+  return readSecret(SERVICE, username)
+}
+
 export function setPreferences(next: Partial<AppPreferences>): AppPreferences {
-  const current = getPreferences()
-  const updated = { ...current, ...next }
-  store.set('preferences', updated)
-  return updated
+  const { meetingsCache, ...patch } = next
+  if (meetingsCache !== undefined) calendar.set('months', meetingsCache)
+  if (Object.keys(patch).length) {
+    const { meetingsCache: _cache, ...defaults } = defaultPreferences
+    store.set('preferences', { ...defaults, ...store.get('preferences'), ...patch })
+  }
+  return getPreferences()
+}
+
+export async function readPreferences() {
+  await ensureCalendar()
+  const prefs = getPreferences()
+  return { ...prefs, meetingsHasPassword, meetingsPasswordTemporary: isTemporary(SERVICE, prefs.meetingsUsername) }
+}
+
+export async function updatePreferences(next: Partial<AppPreferences> & { meetingsPassword?: string; meetingsCacheOwner?: string }) {
+  await ensureCalendar()
+  const { meetingsPassword, meetingsCacheOwner, ...patch } = next
+  const previous = store.get('preferences')?.meetingsUsername ?? ''
+  const username = patch.meetingsUsername ?? previous
+  if (patch.meetingsCache && (meetingsCacheOwner !== previous || username !== previous)) {
+    throw Error('The Microsoft account changed. Refresh the calendar.')
+  }
+  if (meetingsPassword !== undefined || username !== previous) {
+    if (!username && meetingsPassword) throw Error('Enter a Microsoft username.')
+    if (username) await writeSecret(SERVICE, username, meetingsPassword || null)
+    if (previous && previous !== username) await writeSecret(SERVICE, previous, null)
+    forgetLegacyPreference('meetingsPassword')
+    meetingsHasPassword = Boolean(meetingsPassword)
+    if (username !== previous) patch.meetingsCache = {}
+  }
+  setPreferences(patch)
+  return readPreferences()
 }
 
 export function migrateHrsCredentialFlowPreferences(): boolean {

@@ -22,6 +22,8 @@ type StoredIntegrationAttachment = SelectedIntegrationAttachment & {
 }
 
 const selectedAttachments = new Map<string, StoredIntegrationAttachment>()
+/** Since Electron 43 the file window opens in Downloads each time, unless it is told which folder was used last. */
+let lastFolder: string | undefined
 
 function inferMimeType(filePath: string) {
   const extension = path.extname(filePath).toLocaleLowerCase()
@@ -92,8 +94,9 @@ export async function resolveIntegrationAttachments(value: unknown) {
     if (!attachment) {
       throw new Error(`Attachment selection expired. Choose the file again.`)
     }
-    const fileStats = await stat(attachment.path)
-    if (!fileStats.isFile()) throw new Error(`${attachment.name} is no longer available.`)
+    // Renamed, moved or deleted since it was chosen.
+    const fileStats = await stat(attachment.path).catch(() => null)
+    if (!fileStats?.isFile()) throw new Error(`${attachment.name} is no longer available.`)
     if (fileStats.size > MAX_FILE_BYTES) {
       throw new Error(`${attachment.name} exceeds the 25 MB attachment limit.`)
     }
@@ -160,6 +163,7 @@ export function registerIntegrationAttachmentsIpc() {
     const owner = BrowserWindow.fromWebContents(event.sender) ?? undefined
     const dialogOptions = {
       title: 'Attach files to Jira and Slack',
+      defaultPath: lastFolder,
       buttonLabel: imagesOnly ? 'Insert image' : 'Attach',
       ...(imagesOnly
         ? {
@@ -177,15 +181,17 @@ export function registerIntegrationAttachmentsIpc() {
       ? await dialog.showOpenDialog(owner, dialogOptions)
       : await dialog.showOpenDialog(dialogOptions)
     if (result.canceled) return []
+    if (result.filePaths[0]) lastFolder = path.dirname(result.filePaths[0])
     if (result.filePaths.length > MAX_FILES) {
-      throw new Error(`Choose no more than ${MAX_FILES} attachments.`)
+      throw new Error(`None of the ${result.filePaths.length} files was added. An update can have ${MAX_FILES} files at most.`)
     }
     const attachments: SelectedIntegrationAttachment[] = []
     let totalBytes = 0
     for (const filePath of result.filePaths) {
       const fileStats = await stat(filePath)
-      if (!fileStats.isFile()) continue
       const name = path.basename(filePath)
+      // Some documents of a Mac are folders that look like one file.
+      if (!fileStats.isFile()) throw new Error(`${name} is not a file.`)
       const mimeType = inferMimeType(filePath)
       if (imagesOnly && !mimeType.startsWith('image/')) continue
       if (fileStats.size > MAX_FILE_BYTES) {

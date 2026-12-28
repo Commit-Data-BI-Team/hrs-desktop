@@ -1,5 +1,5 @@
 # Node.js
-node_modules/
+node_modules
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
@@ -9,7 +9,11 @@ pnpm-debug.log*
 dist/
 dist-electron/
 dist-renderer/
+dist-web/
 out/
+
+# The web version on this computer: what it keeps for the people who try it
+web/data/
 
 # Environment variables
 .env
@@ -71,3 +75,12 @@ scripts/__pycache__/
 __pycache__/
 /release/
 /work/
+# What a test run leaves behind.
+/playwright-report/
+/test-results/
+
+# What the Supabase program keeps about the linked project.
+supabase/.temp/
+
+# Internal notes. The repository is public.
+docs/private/

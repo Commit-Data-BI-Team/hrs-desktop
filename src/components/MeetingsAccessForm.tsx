@@ -60,7 +60,6 @@ export function MeetingsAccessForm({ username, hasPassword, ready, onCommit }: P
                 disabled={!ready || busy} value={value.password}
                 onChange={event => setDraft({ ...value, password: event.currentTarget.value })} />
             </SimpleGrid>
-            <Text size="xs" c="dimmed">Microsoft checks these credentials when you sync meetings.</Text>
             <Group justify="flex-end">
               {draft && <Button type="button" size="xs" variant="subtle" disabled={busy}
                 onClick={() => { setError(''); setDraft(null) }}>Cancel</Button>}

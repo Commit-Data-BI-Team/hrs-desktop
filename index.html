@@ -23,9 +23,7 @@
     <script>
       (function() {
         try {
-          const savedColorScheme = localStorage.getItem('hrs-color-scheme');
-          const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-          const colorScheme = savedColorScheme || (prefersDark ? 'dark' : 'light');
+          const colorScheme = 'dark';
           
           document.documentElement.setAttribute('data-mantine-color-scheme', colorScheme);
           document.documentElement.style.colorScheme = colorScheme;

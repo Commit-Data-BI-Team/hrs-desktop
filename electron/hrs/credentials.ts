@@ -1,66 +1,35 @@
-import Store from 'electron-store'
-
-type KeytarModule = typeof import('keytar')
+import { readSecret, writeSecret, isTemporary } from '../utils/secretVault'
+import { settingsStore } from '../utils/settingsFile'
 
 type Schema = {
   username?: string
   password?: string
 }
 
-const store = new Store<Schema>({
-  name: 'hrs-credentials'
-})
+const store = settingsStore<Schema>('hrs-credentials', 'HRS sign-in')
 
 const KEYTAR_SERVICE = 'hrs-desktop-hrs'
-let keytarPromise: Promise<KeytarModule | null> | null = null
-
-async function getKeytar(): Promise<KeytarModule | null> {
-  if (!keytarPromise) {
-    keytarPromise = import('keytar')
-      .then(mod => mod)
-      .catch(() => null)
-  }
-  return keytarPromise
-}
-
-export async function getHrsCredentials(): Promise<{
-  username: string | null
-  password: string | null
-}> {
+export async function getHrsCredentials() {
   const username = store.get('username') ?? null
-  if (!username) return { username: null, password: null }
-  const keytar = await getKeytar()
-  if (keytar) {
-    try {
-      const password = await keytar.getPassword(KEYTAR_SERVICE, username)
-      if (password) return { username, password }
-    } catch {}
-  }
-  return { username, password: store.get('password') ?? null }
+  if (!username) return { username: null, password: null, temporary: false }
+  const legacy = store.get('password')
+  const password = await readSecret(KEYTAR_SERVICE, username, legacy)
+  if (legacy && password && !isTemporary(KEYTAR_SERVICE, username)) store.delete('password')
+  return { username, password, temporary: isTemporary(KEYTAR_SERVICE, username) }
 }
 
 export async function setHrsCredentials(username: string, password: string): Promise<void> {
   const trimmedUser = username.trim()
+  await writeSecret(KEYTAR_SERVICE, trimmedUser, password)
+  store.delete('password')
   store.set('username', trimmedUser)
-  const keytar = await getKeytar()
-  if (keytar) {
-    try {
-      await keytar.setPassword(KEYTAR_SERVICE, trimmedUser, password)
-      store.delete('password')
-      return
-    } catch {}
-  }
-  store.set('password', password)
 }
 
-export async function clearHrsCredentials(): Promise<void> {
-  const username = store.get('username') ?? null
-  const keytar = await getKeytar()
-  if (keytar && username) {
-    try {
-      await keytar.deletePassword(KEYTAR_SERVICE, username)
-    } catch {}
-  }
+/** false: the system keychain did not delete the password. The app does not use it any more. */
+export async function clearHrsCredentials(): Promise<boolean> {
+  const username = store.get('username')
+  const deleted = !username || await writeSecret(KEYTAR_SERVICE, username, null)
   store.delete('username')
   store.delete('password')
+  return deleted
 }

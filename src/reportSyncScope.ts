@@ -15,3 +15,11 @@ export function retryDate(key:string, owner:Owner|null|undefined) {
   const [id,num,date]=key.split('|')
   return id===owner.id && (num==='unassigned' || num===String(owner.employee_id)) ? date || null : null
 }
+
+/** A day that was reported while nobody was signed in to the team data. It is kept under the HRS sign-in, and under the
+    mark of the HRS user as far as that is known: the next sign-in of the same person has another key. */
+export const unownedNote = (session:string, user:string, date:string) => 'session-' + session + (user && '-' + user) + '|unassigned|' + date
+export function unownedDay(key:string) {
+  const [,session,user='',date] = /^session-(.+?)(?:-([0-9a-f]{16}))?\|unassigned\|(.+)$/.exec(key) ?? []
+  return session && validPendingScope(key) ? { session, user, date } : null
+}

@@ -1,15 +1,48 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { CommitmentChange, CommitmentScope } from '../src/commitments'
 
 console.log('[preload] loaded')
 
 contextBridge.exposeInMainWorld('hrs', {
+  smartLog: {
+    status: () => ipcRenderer.invoke('smart-log:status'),
+    change: (action: string) => ipcRenderer.invoke('smart-log:change', action),
+    extract: (text: string, mode?: unknown) => mode === undefined
+      ? ipcRenderer.invoke('smart-log:extract', text)
+      : mode === 'plan' || mode === 'revise'
+        ? ipcRenderer.invoke('smart-log:extract', text, mode)
+        : Promise.reject(new Error('Invalid smart log mode')),
+    cancelExtraction: () => ipcRenderer.invoke('smart-log:cancel'),
+    onChange: (handler: (state: unknown) => void) => {
+      const listener = (_event: unknown, state: unknown) => handler(state)
+      ipcRenderer.on('smart-log:changed', listener)
+      return () => { ipcRenderer.removeListener('smart-log:changed', listener) }
+    }
+  },
+  ai: {
+    state: () => ipcRenderer.invoke('ai:state'),
+    onChange: (handler: (state: unknown) => void) => {
+      const listener = (_event: unknown, state: unknown) => handler(state)
+      ipcRenderer.on('ai:changed', listener)
+      return () => { ipcRenderer.removeListener('ai:changed', listener) }
+    },
+    connect: (engine: string, key: string, address?: string) => ipcRenderer.invoke('ai:connect', engine, key, address),
+    use: (engine: string | null) => ipcRenderer.invoke('ai:use', engine),
+    models: () => ipcRenderer.invoke('ai:models'),
+    model: (id: string) => ipcRenderer.invoke('ai:model', id),
+    forget: (engine: string) => ipcRenderer.invoke('ai:forget', engine),
+    signIn: (other?: boolean) => ipcRenderer.invoke('ai:signIn', other),
+    signedIn: (pasted: string) => ipcRenderer.invoke('ai:signedIn', pasted),
+    turn: (call: unknown) => ipcRenderer.invoke('ai:turn', call),
+    stop: () => ipcRenderer.invoke('ai:stop')
+  },
   login: () => ipcRenderer.invoke('hrs:connectViaAdminLogin'),
   connectViaAdminLogin: () => ipcRenderer.invoke('hrs:connectViaAdminLogin'),
   getCredentials: () => ipcRenderer.invoke('hrs:getCredentials'),
   setCredentials: (username: string, password: string) =>
     ipcRenderer.invoke('hrs:setCredentials', username, password),
   clearCredentials: () => ipcRenderer.invoke('hrs:clearCredentials'),
-  autoLogin: () => ipcRenderer.invoke('hrs:autoLogin'),
+  autoLogin: (byHand?: boolean, opened?: boolean) => ipcRenderer.invoke('hrs:autoLogin', byHand, opened),
   checkSession: () => ipcRenderer.invoke('hrs:checkSession'),
   getWorkLogs: (date?: string, fresh = false) => ipcRenderer.invoke('hrs:getWorkLogs', date, fresh),
   getReports: (startDate: string, endDate: string, fresh = false) =>
@@ -18,13 +51,16 @@ contextBridge.exposeInMainWorld('hrs', {
   getHrsIdentity: (fresh = false) => ipcRenderer.invoke('hrs:getIdentity', fresh),
   getEmployeeHoursReport: (payload: unknown) =>
     ipcRenderer.invoke('hrs:getEmployeeHoursReport', payload),
-  logWork: (payload: unknown) => ipcRenderer.invoke('hrs:logWork', payload),
-  deleteLog: (date: string) => ipcRenderer.invoke('hrs:deleteLog', date),
-  getJiraStatus: () => ipcRenderer.invoke('jira:getStatus'),
+  getSessionKey: () => ipcRenderer.invoke('hrs:getSessionKey'),
+  getSessionUser: (session: string) => ipcRenderer.invoke('hrs:getSessionUser', session),
+  trayDraft: (session:string, value?:string|null) => ipcRenderer.invoke('hrs:trayDraft',session,value),
+  logWork: (payload: unknown, guard: unknown) => ipcRenderer.invoke('hrs:logWork', payload, guard),
+  deleteLog: (date: string, guard: unknown) => ipcRenderer.invoke('hrs:deleteLog', date, guard),
+  getJiraStatus: (options?: { ask?: boolean }) => ipcRenderer.invoke('jira:getStatus', options),
   setJiraCredentials: (email: string, token: string) =>
     ipcRenderer.invoke('jira:setCredentials', email, token),
   clearJiraCredentials: () => ipcRenderer.invoke('jira:clearCredentials'),
-  getJiraEpics: () => ipcRenderer.invoke('jira:getEpics'),
+  getJiraEpics: (all?: boolean) => ipcRenderer.invoke('jira:getEpics', all),
   getJiraBoards: (projectKey: string) => ipcRenderer.invoke('jira:getBoards', projectKey),
   getJiraSprints: (boardId: number) => ipcRenderer.invoke('jira:getSprints', boardId),
   getJiraBacklogIssues: (boardId: number) =>
@@ -68,8 +104,8 @@ contextBridge.exposeInMainWorld('hrs', {
   getJiraMappings: () => ipcRenderer.invoke('jira:getMappings'),
   setJiraMapping: (customer: string, epicKey: string | null) =>
     ipcRenderer.invoke('jira:setMapping', customer, epicKey),
-  getJiraWorkItems: (epicKey: string) =>
-    ipcRenderer.invoke('jira:getWorkItems', epicKey),
+  getJiraWorkItems: (epicKey: string, all?: boolean) =>
+    ipcRenderer.invoke('jira:getWorkItems', epicKey, all),
   getJiraWorkItemsSummary: (epicKey: string) =>
     ipcRenderer.invoke('jira:getWorkItemsSummary', epicKey),
   getJiraTimeTrackingConfig: () => ipcRenderer.invoke('jira:getTimeTrackingConfig'),
@@ -86,6 +122,8 @@ contextBridge.exposeInMainWorld('hrs', {
     summary: string
     description?: string
     estimateSeconds?: number | null
+    issueKey?: string
+    again?: boolean
   }) => ipcRenderer.invoke('jira:createIssue', payload),
   addJiraWorklog: (payload: {
     issueKey: string
@@ -95,9 +133,10 @@ contextBridge.exposeInMainWorld('hrs', {
   }) => ipcRenderer.invoke('jira:addWorklog', payload),
   getJiraWorklogHistory: (issueKey: string) =>
     ipcRenderer.invoke('jira:getWorklogHistory', issueKey),
-  deleteJiraWorklog: (payload: { issueKey: string; worklogId: string }) =>
+  updateJiraWorklog: (payload: unknown) => ipcRenderer.invoke('jira:updateWorklog', payload),
+  deleteJiraWorklog: (payload: unknown) =>
     ipcRenderer.invoke('jira:deleteWorklog', payload),
-  getSupabaseStatus: () => ipcRenderer.invoke('supabase:getStatus'),
+  getSupabaseStatus: (again?: boolean) => ipcRenderer.invoke('supabase:getStatus', again),
   setSupabaseConfig: (url: string, publishableKey: string) =>
     ipcRenderer.invoke('supabase:setConfig', url, publishableKey),
   signUpSupabase: (email: string, password: string) =>
@@ -117,6 +156,8 @@ contextBridge.exposeInMainWorld('hrs', {
   getSharedFictiveTasks: () => ipcRenderer.invoke('supabase:getSharedFictiveTasks'),
   upsertSharedFictiveTask: (payload: unknown) =>
     ipcRenderer.invoke('supabase:upsertSharedFictiveTask', payload),
+  renameSharedFictiveTask: (id: string, name: string) =>
+    ipcRenderer.invoke('supabase:renameSharedFictiveTask', { id, name }),
   archiveSharedFictiveTask: (taskId: string) =>
     ipcRenderer.invoke('supabase:archiveSharedFictiveTask', taskId),
   getSharedFictiveTaskUsage: (taskIds: string[], startDate: string, endDate: string) =>
@@ -125,7 +166,18 @@ contextBridge.exposeInMainWorld('hrs', {
     ipcRenderer.invoke('supabase:getSprintTaskUsage', { issueKeys, startDate, endDate }),
   setSupabaseSprintTaskCompletion: (taskId: string, completed: boolean) =>
     ipcRenderer.invoke('supabase:setSprintTaskCompletion', { taskId, completed }),
+  prepareReportSync: (payload: unknown) => ipcRenderer.invoke('supabase:prepareReportSync', payload),
+  reserveReportCapacity: (payload: unknown) => ipcRenderer.invoke('supabase:reserveReportCapacity', payload),
+  releaseReportCapacity: (id: string) => ipcRenderer.invoke('supabase:releaseReportCapacity', id),
+  getCommitments: (scope: CommitmentScope, manage: boolean) =>
+    ipcRenderer.invoke('supabase:getCommitments', scope, manage === true),
+  getCommitmentProjects: (scope: CommitmentScope, profileId: string) =>
+    ipcRenderer.invoke('supabase:getCommitmentProjects', scope, profileId),
+  changeCommitment: (scope: CommitmentScope, change: CommitmentChange) =>
+    ipcRenderer.invoke('supabase:changeCommitment', scope, change),
+  summarizeInsights: (facts: string[]) => ipcRenderer.invoke('smart-log:insights', facts),
   syncSupabaseWorkReports: (payload: {
+    snapshotTicket: string
     startDate: string
     endDate: string
     employeeId?: string | number | null
@@ -237,6 +289,7 @@ contextBridge.exposeInMainWorld('hrs', {
     >
     meetingsBrowser?: 'safari' | 'chrome'
     meetingsUsername?: string
+    meetingsCacheOwner?: string
     meetingsPassword?: string
     meetingsHeadless?: boolean
     meetingsCollapsed?: boolean
@@ -284,6 +337,7 @@ contextBridge.exposeInMainWorld('hrs', {
       lastTaskByWeekday: Record<string, number>
       lastTaskId: number | null
     }
+    smartNicknames?: Array<{ alias: string; customer: string }>
   }) => ipcRenderer.invoke('app:setPreferences', next),
   saveExport: (payload: {
     defaultPath: string
@@ -294,7 +348,8 @@ contextBridge.exposeInMainWorld('hrs', {
     ipcRenderer.invoke('app:saveExport', payload),
   exportPdf: (payload: { defaultPath: string; html: string }) =>
     ipcRenderer.invoke('app:exportPdf', payload),
-  notify: (payload: { title: string; body: string }) => ipcRenderer.invoke('app:notify', payload),
+  notify: (payload: { title: string; body: string; open?: 'log' }) => ipcRenderer.invoke('app:notify', payload),
+  damagedSettings: (seen?: boolean) => ipcRenderer.invoke('app:damagedSettings', seen),
   getJiraLoggedEntries: () => ipcRenderer.invoke('app:getJiraLoggedEntries'),
   setJiraLoggedEntries: (
     entries: Record<string, { issueKey: string; loggedAt: string; worklogId?: string }>
@@ -303,6 +358,7 @@ contextBridge.exposeInMainWorld('hrs', {
   getPendingReportSyncMonths: () => ipcRenderer.invoke('app:getPendingReportSyncMonths'),
   setPendingReportSyncMonths: (months: string[]) =>
     ipcRenderer.invoke('app:setPendingReportSyncMonths', months),
+  cancelMeetings: () => ipcRenderer.invoke('meetings:cancel'),
   getMeetings: (options: {
     browser: 'safari' | 'chrome'
     headless?: boolean
@@ -413,6 +469,13 @@ contextBridge.exposeInMainWorld('hrs', {
     ipcRenderer.on('app:trayOpened', listener)
     return () => {
       ipcRenderer.removeListener('app:trayOpened', listener)
+    }
+  },
+  onShowLog: (handler: () => void) => {
+    const listener = () => handler()
+    ipcRenderer.on('app:showLog', listener)
+    return () => {
+      ipcRenderer.removeListener('app:showLog', listener)
     }
   },
   onMainViewRequested: (handler: (view: 'default' | 'sprints') => void) => {

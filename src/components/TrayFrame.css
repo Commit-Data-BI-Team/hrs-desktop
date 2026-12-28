@@ -1,0 +1,21 @@
+/* The window around the screens: close, pin, and what it shows while there is no screen yet. The title line and the line
+   below it are as high as the month and the tabs, so nothing moves when these appear. */
+.tray-content > .tray-window-controls { position: absolute; top: 1px; right: 2px; z-index: 8; display: grid; gap: 6px; width: auto; }
+.tray-window-control-btn.is-close { order: -1; }
+.tray-window-control-btn > span { display: grid; }
+.tray-content > .tray-window-controls > .tray-window-control-btn:focus-visible { outline-offset: -2px; }
+.tray-window-control-btn.is-active, .tray-window-control-btn.is-active:hover { background: var(--tu-soft); color: var(--tu-accent) !important; }
+
+.tray-state { display: grid; }
+.tray-state-say { display: grid; align-content: center; gap: 2px; min-height: 42px; padding-inline: 11px 43px; overflow-wrap: anywhere; }
+.tray-state > .tu-go { margin-top: 10px; }
+.tray-state-saved { display: grid; gap: 1px; margin-top: 10px; padding-inline: 11px; }
+
+/* Waiting: one thin line on which a part moves. With Reduce Motion the line rests, the words say it all. */
+.tray-state-wait { height: 2px; margin: 10px 11px 0; overflow: hidden; border-radius: 999px; background: var(--tu-line); }
+.tray-state-wait > i { display: block; width: 28%; height: 100%; border-radius: inherit; background: var(--tu-done); opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes tray-wait { from { transform: translateX(-100%); } to { transform: translateX(357%); } }
+  .tray-state-wait > i { opacity: 1; animation: tray-wait 1.7s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite; }
+  .tray-state-say > div { animation: tu-fade 240ms ease; }
+}

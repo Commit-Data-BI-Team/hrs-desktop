@@ -95,6 +95,7 @@ type EmployeeHoursDay = {
 }
 
 type EmployeeHoursReport = {
+  fetchedAt?: string
   employeeId: string
   employeeName: string
   fromDate: string
@@ -116,6 +117,8 @@ type JiraStatus = {
   projectKeys?: string[]
   projectName?: string
   hasCredentials: boolean
+  /** Why Jira did not answer who is signed in. That disconnects nobody: only a refused token does. */
+  problem?: string | null
 }
 
 type JiraEpic = {
@@ -180,6 +183,7 @@ export type SupabaseSprintTaskUsage = {
 }
 
 type JiraWorkItem = {
+  subtasks?: JiraSubtaskItem[]
   key: string
   summary: string
   timespent: number
@@ -221,6 +225,8 @@ type JiraCreatedIssue = {
   summary: string
   parentIssueKey: string
   estimateSeconds: number
+  /** Why the hours are not in the issue. The issue is there all the same. */
+  estimateProblem?: string | null
 }
 
 type JiraDirectoryUser = {
@@ -250,6 +256,10 @@ type SupabaseStatus = {
   hasPublishableKey: boolean
   email: string | null
   profile: SupabaseProfile | null
+  /** Supabase is connected, but to the account of somebody else than the person signed in to HRS. */
+  otherAccount?: boolean
+  /** The team server gave no answer. Everything else here is what it said last; the role is never known from that. */
+  away?: { /** An attempt to use the stored sign-in is still running. */ trying: boolean; tasks: ProjectMission[]; /** Deleted ones, for the reports that belong to them. */ past?: ProjectMission[] }
 }
 
 type IsraeliHoliday = {
@@ -318,6 +328,8 @@ type MeetingItem = {
 type MeetingsResult = {
   month: string
   count: number
+  /** When they were read, if that was earlier than now. */
+  readAt?: string
   meetings: MeetingItem[]
 }
 type AgendaItem = {
@@ -396,9 +408,9 @@ type MeetingsCacheEntry = {
 
 type JiraMappings = Record<string, string>
 
-type ReportingSource = 'hrs' | 'jira'
-type ProjectSyncMode = 'manual' | 'automatic'
-type MissionStatus = 'todo' | 'in_progress' | 'blocked' | 'done' | 'archived'
+export type ReportingSource = 'hrs' | 'jira'
+export type ProjectSyncMode = 'manual' | 'automatic'
+export type MissionStatus = 'todo' | 'in_progress' | 'blocked' | 'done' | 'archived'
 
 type CustomerProjectMapping = {
   id: string
@@ -411,7 +423,16 @@ type CustomerProjectMapping = {
   updatedAt: string
 }
 
-type ProjectMission = {
+/** The hours that somebody has set for a whole project. Who set them: a name only for a manager. */
+export type SharedProjectHours = {
+  customerName: string
+  projectName: string
+  hours: number
+  mine: boolean
+  setBy: string | null
+}
+
+export type ProjectMission = {
   id: string
   customerName: string
   projectName?: string | null
@@ -442,7 +463,7 @@ type SyncAuditStatus = 'pending' | 'applied' | 'skipped' | 'failed' | 'dry_run'
 type SyncAuditAction = 'create' | 'update' | 'delete' | 'skip' | 'error'
 type SyncAuditEntity = 'worklog' | 'mapping' | 'mission' | 'cap_validation'
 
-type SyncAuditEntry = {
+export type SyncAuditEntry = {
   id: string
   action: SyncAuditAction
   entity: SyncAuditEntity
@@ -460,7 +481,7 @@ type SyncAuditEntry = {
   createdAt: string
 }
 
-type ProjectManagementConfig = {
+export type ProjectManagementConfig = {
   reportingSource: ReportingSource
   syncMode: ProjectSyncMode
   utilizationThresholds: number[]
@@ -476,13 +497,14 @@ type SlackChannelMapping = {
   updatedAt: string
 }
 
-type SlackStatus = {
+export type SlackStatus = {
+  accountScope?: string | null
   configured: boolean
   hasToken: boolean
   mappings: Record<string, SlackChannelMapping>
 }
 
-type SlackChannelOption = {
+export type SlackChannelOption = {
   id: string
   name: string
   label: string
@@ -496,7 +518,7 @@ type SlackDirectoryUser = {
   avatarUrl: string | null
 }
 
-type IntegrationAttachment = {
+export type IntegrationAttachment = {
   id: string
   name: string
   size: number
@@ -504,7 +526,7 @@ type IntegrationAttachment = {
   previewDataUrl?: string
 }
 
-type IntegrationRecentMessage = {
+export type IntegrationRecentMessage = {
   id: string
   source: 'jira' | 'slack'
   authorId: string | null
@@ -521,14 +543,14 @@ type IntegrationRecentMessage = {
   replyCount?: number
 }
 
-type SlackPostResult = {
+export type SlackPostResult = {
   posted: boolean
   reason?: string
   channelId?: string
   ts?: string | null
 }
 
-type SlackUpdateMetrics = {
+export type SlackUpdateMetrics = {
   capLabel?: string
   usedLabel?: string
   remainingLabel?: string
@@ -595,6 +617,7 @@ type AppPreferences = {
   reportsOpen: boolean
   logWorkOpen: boolean
   trayPinned: boolean
+  autoLoginEnabled: boolean
   autoSuggestEnabled: boolean
   heatmapEnabled: boolean
   exportFiltered: boolean
@@ -620,7 +643,8 @@ type AppPreferences = {
   >
   meetingsBrowser: 'safari' | 'chrome'
   meetingsUsername: string
-  meetingsPassword: string
+  meetingsHasPassword: boolean
+  meetingsPasswordTemporary: boolean
   meetingsHeadless: boolean
   trayMeetingsSettingsOpen: boolean
   meetingsCollapsed: boolean
@@ -633,6 +657,7 @@ type AppPreferences = {
   hiddenProjects: string[]
   reportWorkLogsCache?: Record<string, StoredReportLogEntry[]>
   smartDefaults: SmartDefaults
+  smartNicknames: Array<{ alias: string; customer: string }>
 }
 
 type AppUpdateState = {
@@ -648,12 +673,19 @@ type AppUpdateState = {
 }
 
 type HrsApi = {
+  smartLog?: import('../smartLogContract').SmartLogApi
+  ai?: import('../ai/contract').AiApi
   login: () => Promise<boolean>
   connectViaAdminLogin: () => Promise<boolean>
-  getCredentials: () => Promise<{ username: string | null; hasPassword: boolean }>
+  getCredentials: () => Promise<{ username: string | null; hasPassword: boolean; passwordTemporary?: boolean }>
   setCredentials: (username: string, password: string) => Promise<boolean>
+  /** false: the app forgot them, but the system keychain did not delete the password. */
   clearCredentials: () => Promise<boolean>
-  autoLogin: () => Promise<boolean>
+  /**
+   * 'other' = somebody else than the saved user signed in by hand. false = there is no saved password.
+   * The other words say why nobody is signed in, see LoginEnd in electron/ipc/hrs.ts.
+   */
+  autoLogin: (byHand?: boolean, opened?: boolean) => Promise<boolean | 'other' | 'refused' | 'closed' | 'late' | 'away' | 'cut' | 'absent'>
   checkSession: () => Promise<boolean>
   getWorkLogs: (date?: string, fresh?: boolean) => Promise<unknown[]>
   getReports: (startDate: string, endDate: string, fresh?: boolean) => Promise<MonthlyReport>
@@ -665,7 +697,11 @@ type HrsApi = {
     toDate: string
     customerId?: string
   }) => Promise<EmployeeHoursReport>
-  logWork: (payload: LogWorkPayload) => Promise<boolean>
+  getSessionKey: () => Promise<string>
+  /** The same mark for every sign-in of one person, or '' when it is not known or `session` is not the present one. */
+  getSessionUser: (session: string) => Promise<string>
+  trayDraft: (session:string, value?:string|null) => Promise<string|null>
+  logWork: (payload: LogWorkPayload, guard: import('../dayIntegrity').DayGuard) => Promise<boolean>
   submitIntegratedWork?: (payload: {
     date: string
     taskId: number
@@ -682,11 +718,13 @@ type HrsApi = {
     supabase: string
     jira: string
   }>
-  deleteLog: (date: string) => Promise<boolean>
-  getJiraStatus: () => Promise<JiraStatus>
+  deleteLog: (date: string, guard: import('../dayIntegrity').DayGuard) => Promise<boolean>
+  /** With `ask: false` it tells who is connected, without a question to Jira. */
+  getJiraStatus: (options?: { ask?: boolean }) => Promise<JiraStatus>
   setJiraCredentials: (email: string, token: string) => Promise<boolean>
   clearJiraCredentials: () => Promise<boolean>
-  getJiraEpics: () => Promise<JiraEpic[]>
+  /** The first 200 of each project, or all of them. */
+  getJiraEpics: (all?: boolean) => Promise<JiraEpic[]>
   getJiraBoards: (projectKey: string) => Promise<JiraAgileBoard[]>
   getJiraSprints: (boardId: number) => Promise<JiraSprint[]>
   getJiraBacklogIssues: (boardId: number) => Promise<JiraSprintIssue[]>
@@ -734,7 +772,8 @@ type HrsApi = {
   }) => Promise<boolean>
   getJiraMappings: () => Promise<JiraMappings>
   setJiraMapping: (customer: string, epicKey: string | null) => Promise<JiraMappings>
-  getJiraWorkItems: (epicKey: string) => Promise<JiraWorkItem[]>
+  /** The first 200, or all of them. */
+  getJiraWorkItems: (epicKey: string, all?: boolean) => Promise<JiraWorkItem[]>
   getJiraWorkItemsSummary: (
     epicKey: string
   ) => Promise<{ spentSeconds: number; estimateSeconds: number; partial: boolean }>
@@ -756,6 +795,10 @@ type HrsApi = {
     summary: string
     description?: string
     estimateSeconds?: number | null
+    /** The issue that an earlier try made. */
+    issueKey?: string
+    /** An earlier try may have made one. It is looked for first. */
+    again?: boolean
   }) => Promise<JiraCreatedIssue>
   addJiraWorklog: (payload: {
     issueKey: string
@@ -764,8 +807,10 @@ type HrsApi = {
     comment?: string
   }) => Promise<JiraWorklogEntry | null>
   getJiraWorklogHistory: (issueKey: string) => Promise<JiraWorklogEntry[]>
-  deleteJiraWorklog: (payload: { issueKey: string; worklogId: string }) => Promise<boolean>
-  getSupabaseStatus: () => Promise<SupabaseStatus>
+  updateJiraWorklog: (payload: {issueKey:string;worklogId:string;expectedAccount:string;authorId?:string;seconds:number;comment:string;started?:string;previousStarted?:string}) => Promise<boolean>
+  deleteJiraWorklog: (payload: { issueKey: string; worklogId: string; expectedAccount?:string; authorId?:string; retryUncertain?:boolean }) => Promise<boolean>
+  /** `again`: do not wait for the pause after a failed attempt. */
+  getSupabaseStatus: (again?: boolean) => Promise<SupabaseStatus>
   setSupabaseConfig: (
     url: string,
     publishableKey: string
@@ -800,6 +845,9 @@ type HrsApi = {
     available: boolean
     globalHoursAvailable: boolean
     tasks: ProjectMission[]
+    /** Deleted ones, for the reports that belong to them. Missing when they could not be read. */
+    past?: ProjectMission[]
+    projectHours?: SharedProjectHours[]
   }>
   upsertSharedFictiveTask: (payload: {
     id?: string
@@ -815,7 +863,10 @@ type HrsApi = {
     status?: MissionStatus
     notes?: string
     assignedEmployeeIds?: Array<string | number>
+    /** A copy of this computer goes out again: what the team has or had is only told, never written. */
+    repeat?: boolean
   }) => Promise<ProjectMission>
+  renameSharedFictiveTask: (id: string, name: string) => Promise<{ name: string; updatedAt: string }>
   archiveSharedFictiveTask: (taskId: string) => Promise<boolean>
   getSharedFictiveTaskUsage: (
     taskIds: string[],
@@ -831,7 +882,24 @@ type HrsApi = {
     taskId: string,
     completed: boolean
   ) => Promise<{ completedAt: string | null }>
+  prepareReportSync: (payload: {expectedProfileId:string; employeeId:number; startDate:string; endDate:string; hrsSessionKey:string; confirmAccount?:boolean}) => Promise<string>
+  reserveReportCapacity: (payload: {expectedProfileId:string; employeeId:number; customer:string; project:string; sharedTaskId?:string|null; seconds:number; reportDate:string}) => Promise<string>
+  releaseReportCapacity: (id:string) => Promise<void>
+  getCommitments: (
+    scope: import('../commitments').CommitmentScope,
+    manage: boolean
+  ) => Promise<import('../commitments').CommitmentCatalog>
+  getCommitmentProjects: (
+    scope: import('../commitments').CommitmentScope,
+    profileId: string
+  ) => Promise<{ customer: string; project: string }[]>
+  changeCommitment: (
+    scope: import('../commitments').CommitmentScope,
+    change: import('../commitments').CommitmentChange
+  ) => Promise<void>
+  summarizeInsights: (facts: string[]) => Promise<number[]>
   syncSupabaseWorkReports: (payload: {
+    snapshotTicket: string
     expectedProfileId: string
     coveredDates: string[]
     startDate: string
@@ -946,6 +1014,7 @@ type HrsApi = {
     reportsOpen?: boolean
     logWorkOpen?: boolean
     trayPinned?: boolean
+    autoLoginEnabled?: boolean
     autoSuggestEnabled?: boolean
     heatmapEnabled?: boolean
     exportFiltered?: boolean
@@ -971,7 +1040,8 @@ type HrsApi = {
 	    >
 	    meetingsBrowser?: 'safari' | 'chrome'
 	    meetingsUsername?: string
-	    meetingsPassword?: string
+	    meetingsCacheOwner?: string
+    meetingsPassword?: string
 	    meetingsHeadless?: boolean
 	    trayMeetingsSettingsOpen?: boolean
 	    meetingsCollapsed?: boolean
@@ -984,6 +1054,7 @@ type HrsApi = {
 	    hiddenProjects?: string[]
 	    reportWorkLogsCache?: Record<string, StoredReportLogEntry[]>
     smartDefaults?: SmartDefaults
+    smartNicknames?: Array<{ alias: string; customer: string }>
   }) => Promise<AppPreferences>
   saveExport: (payload: {
     defaultPath: string
@@ -992,7 +1063,10 @@ type HrsApi = {
     encoding?: 'utf8' | 'base64'
   }) => Promise<string | null>
   exportPdf: (payload: { defaultPath: string; html: string }) => Promise<string | null>
-  notify: (payload: { title: string; body: string }) => Promise<boolean>
+  /** `open`: a press on it shows this screen. */
+  notify: (payload: { title: string; body: string; open?: 'log' }) => Promise<boolean>
+  /** What the settings files held that could not be read at this start. `seen`: do not say it again. */
+  damagedSettings: (seen?: boolean) => Promise<string[]>
   getJiraLoggedEntries: () => Promise<
     Record<string, { issueKey: string; loggedAt: string; worklogId?: string }>
   >
@@ -1001,6 +1075,7 @@ type HrsApi = {
   ) => Promise<Record<string, { issueKey: string; loggedAt: string; worklogId?: string }>>
   getPendingReportSyncMonths: () => Promise<string[]>
   setPendingReportSyncMonths: (months: string[]) => Promise<string[]>
+  cancelMeetings: () => Promise<boolean>
   getMeetings: (options: {
     browser: 'safari' | 'chrome'
     headless?: boolean
@@ -1056,6 +1131,8 @@ type HrsApi = {
   openManualUpdateInstaller: () => Promise<boolean>
   onUpdateState: (handler: (state: AppUpdateState) => void) => () => void
   onTrayOpened: (handler: () => void) => () => void
+  /** A notification asks for the Log screen. */
+  onShowLog: (handler: () => void) => () => void
   onMainViewRequested: (handler: (view: 'default' | 'sprints') => void) => () => void
   onTrayClosing: (
     handler: (reason: 'blur' | 'toggle' | 'open-main' | 'dismiss') => void
@@ -1065,5 +1142,8 @@ type HrsApi = {
 declare global {
   interface Window {
     hrs: HrsApi
+    /** Only in the web version. `calendar`: on the computer that serves the page is HRS Desktop with its calendar program ('sync'), or only the meetings
+        that it read ('desktop'), or neither (''). `syncing`: the month of a sync whose end this person has not heard yet; `synced` waits for it. */
+    hrsWeb?: { signOut: (everywhere: boolean) => Promise<void>; calendar: 'sync' | 'desktop' | ''; syncing?: string; synced: () => ReturnType<HrsApi['getMeetings']> }
   }
 }

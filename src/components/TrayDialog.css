@@ -1,0 +1,56 @@
+/* Dialogs over the tray. The fields come from the component library, so that lists can be searched and every error belongs
+   to its field; here they get the look of .tu-field: the name inside the field, above its value. */
+.td { display: grid; gap: var(--tu-gap-field); }
+.td > * { min-width: 0; }
+.td > :is(p, .tu-muted) { overflow-wrap: anywhere; }
+
+.td .mantine-InputWrapper-root { position: relative; min-width: 0; }
+.td .mantine-InputWrapper-label { position: absolute; top: 6px; inset-inline-start: 10px; z-index: 1; max-width: calc(100% - 20px); margin: 0; overflow: hidden; color: var(--tu-muted); font-size: 11px; font-weight: 400; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.td .mantine-Input-input {
+  height: auto; min-height: 49px; padding: 22px 9px 7px; border: 1px solid transparent; border-radius: 8px; background: var(--tu-field); color: var(--ink);
+  font-size: 12.5px; line-height: 18px; text-align: left; text-overflow: ellipsis; unicode-bidi: plaintext;
+}
+/* What is written here in Hebrew starts at the right, like everywhere in the app. Chosen names stay at the edge of their field. */
+.td .mantine-Input-input[dir='auto'] { text-align: start; }
+.td .mantine-Input-input::placeholder { color: var(--tu-muted); opacity: 1; }
+.td .mantine-Input-input:focus { border-color: var(--tu-accent); outline: none; }
+.td .mantine-Input-input:disabled { opacity: 0.6; }
+.td .mantine-Input-input[aria-invalid='true'] { border-color: var(--tu-bad); color: var(--ink); }
+/* The arrow of a list, and before it a quiet way to empty the field, both on the line of the value. */
+.td .mantine-Input-wrapper:has(.tu-chevron) .mantine-Input-input { padding-inline-end: 30px; }
+.td .mantine-Input-wrapper:has(.mantine-InputClearButton-root) .mantine-Input-input { padding-inline-end: 54px; }
+.td .mantine-Input-section { top: auto; bottom: 4px; width: auto; height: 24px; padding-inline-end: 12px; color: var(--ink); }
+.td [data-combined-clear-section] { gap: 6px !important; padding: 0 !important; }
+.td .mantine-Input-section .tu-chevron { margin: 0; opacity: 0.45; transform: translateY(-1.5px) rotate(45deg); }
+.td .mantine-Input-wrapper:has(:disabled) .tu-chevron { display: none; }
+.td .mantine-InputClearButton-root { width: 24px; min-width: 24px; height: 24px; min-height: 24px; border: 0; border-radius: 6px; background: none !important; color: var(--ink); opacity: 0.45; --cb-icon-size: 13px; }
+.td .mantine-InputClearButton-root:hover { background: var(--tu-hover) !important; opacity: 1; }
+.td textarea.mantine-Input-input { display: block; min-height: 67px; max-height: 121px; resize: none; field-sizing: content; }
+.td :is(.mantine-InputWrapper-error, .mantine-InputWrapper-description) { margin: 4px 10px 0; font-size: 11px; line-height: 1.45; }
+.td .mantine-InputWrapper-error { color: var(--tu-bad); }
+.td .mantine-InputWrapper-description { color: var(--tu-muted); }
+
+/* What will happen, and below it what else has to be known. */
+.td-facts { display: grid; gap: 5px; padding: 3px 0 1px; }
+.td-facts > p:first-child { font-size: 12.5px; }
+
+/* The last line stays in view when the window is too low for the whole dialog. */
+.td-foot { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin: -1px -14px -14px; padding: 8px 14px 14px; background: var(--tu-float); }
+.td-foot > .tu-link:first-child { margin-inline-end: auto; }
+.td-foot > :is(.tu-btn, .tu-go) { width: auto; min-width: 78px; min-height: 32px; padding: 5px 14px; }
+.td-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--tu-gap-field); }
+/* Help that belongs to the fields right above it. */
+.td > .tu-note { padding-inline: 10px; }
+.td-hint { margin-top: -5px; padding-inline: 10px; color: var(--tu-muted); font-size: 11px; line-height: 1.45; }
+.td-meeting { display: grid; gap: 3px; padding-bottom: 3px; overflow-wrap: anywhere; }
+/* A long Hebrew title starts all its lines at the right, a short one stands at the left like every name. */
+.td-subject { justify-self: start; max-width: 100%; }
+.td-jira { display: grid; gap: 4px; padding-inline: 10px; }
+.td-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.td-jira > .mantine-InputWrapper-root { margin: 5px -10px 0; }
+.td-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; cursor: pointer; }
+.td-switch:has(:disabled) { cursor: default; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .td > .tu-note, .td .mantine-InputWrapper-error, .td .mantine-InputWrapper-description { animation: tu-fade 240ms var(--tu-ease); }
+}

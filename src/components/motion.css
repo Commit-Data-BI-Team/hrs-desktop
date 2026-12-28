@@ -1,0 +1,86 @@
+/* Small movements that say what just happened: a screen arrived, something opened, a day was filled.
+   Only opacity, colour and transform change, so nothing is laid out again while it moves, and nothing starts
+   below its own place, because the window takes its height from the content.
+   All of it lives inside "no-preference": with Reduce Motion on in the system, nothing moves. */
+:root { --tu-ease: cubic-bezier(0.22, 0.61, 0.36, 1); }
+
+@keyframes tu-fade { from { opacity: 0; } }
+@keyframes tu-drop { from { opacity: 0; transform: translateY(-6px); } }
+@keyframes tu-grow { from { transform: scaleX(0); } }
+@keyframes tu-rise { from { transform: scaleY(0); } }
+@keyframes tu-pop { from { opacity: 0; transform: scale(0.6); } 60% { opacity: 1; transform: scale(1.08); } }
+@keyframes tu-draw { from { stroke-dashoffset: 1; } }
+@keyframes tu-tick { from { opacity: 0; transform: translateY(-3px); } }
+@keyframes tu-next-0 { from { opacity: 0; transform: translateX(16px); } }
+@keyframes tu-next-1 { from { opacity: 0; transform: translateX(16px); } }
+@keyframes tu-back-0 { from { opacity: 0; transform: translateX(-16px); } }
+@keyframes tu-back-1 { from { opacity: 0; transform: translateX(-16px); } }
+
+/* While blocks slide, one that is still below the end of the screen is not part of its height. */
+[data-gliding] { overflow: clip; }
+
+/* One highlight for all the screens; it slides to the chosen one. */
+.tray-top-tabs { position: relative; }
+.tray-top-tabs::before {
+  content: ''; position: absolute; inset-block: 0; left: 0; width: calc((100% - (var(--tabs) - 1) * 2px) / var(--tabs)); border-radius: 9px;
+  background: var(--tu-soft); transform: translateX(calc(var(--at) * (100% + 2px)));
+}
+.tray-top-tabs.is-none::before { display: none; }
+
+/* Saved: a check in a soft circle. */
+.tu-done-mark { flex: none; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.tu-done-mark > circle { fill: currentColor; fill-opacity: 0.2; stroke: none; transform-origin: center; }
+.tu-done-mark > path { stroke-dasharray: 1; }
+.tu-tick { display: inline-block; }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* A screen arrives, a form or the lines of a row open. */
+  #tray-panel > * { animation: tu-drop 200ms var(--tu-ease); }
+  .manual-report, .sl-panel, .quick-project-details, .mm-body, .lo-list, .lo-filter, .lo-note,
+  .team-filter, .team-open, .team-reports, .team-what, .commitments-panel, .commitments-editor, .commitments-add, .re-form, .re-note { animation: tu-fade 240ms var(--tu-ease); }
+  /* What Smart Log understood appears field after field; so do a question and the fields of one report. */
+  .sl-panel > :is(.tu-field, .sl-times, .sl-ask, .sbp), .sbp-edit { animation: tu-fade 240ms var(--tu-ease) backwards; }
+  .sl-panel > .sl-times { animation-delay: 40ms; }
+  .sl-panel > .sl-times + .tu-field { animation-delay: 80ms; }
+  .sbp-tag.tu-ok { animation: tu-fade 320ms ease; }
+
+  .tray-top-tabs::before { transition: transform 240ms var(--tu-ease); }
+  .tray-top-tabs [role='tab'], .tray-top-title > button { transition: color 160ms ease, background-color 160ms ease; }
+  .tray-top-tabs [role='tab'] > svg { transition: transform 160ms var(--tu-ease); }
+  .tray-top-tabs [role='tab']:active > svg { transform: scale(0.88); }
+  /* Pinned stands upright, like a pin that went in. */
+  .tray-window-control-btn > * > svg { transition: transform 200ms var(--tu-ease); }
+  .tray-window-control-btn[aria-pressed='true'] > * > svg { transform: rotate(-45deg); }
+
+  /* Another month comes in from its own side. */
+  [data-turn='next-0'] { animation: tu-next-0 220ms var(--tu-ease); }
+  [data-turn='next-1'] { animation: tu-next-1 220ms var(--tu-ease); }
+  [data-turn='back-0'] { animation: tu-back-0 220ms var(--tu-ease); }
+  [data-turn='back-1'] { animation: tu-back-1 220ms var(--tu-ease); }
+
+  /* A day changes colour softly: red becomes blue when it was filled. */
+  .tray-calendar-shell .tray-day-button { transition: background-color 420ms ease, color 200ms ease, box-shadow 140ms ease, opacity 200ms ease, transform 110ms ease !important; }
+  .tray-calendar-shell .tray-day-button:active:not(:disabled) { transform: scale(0.93) !important; }
+  .tray-calendar-row { animation: tu-fade 220ms ease; }
+
+  /* Saved: the circle appears, then the check is drawn. A total that changed arrives softly. */
+  .tu-done-mark > circle { animation: tu-pop 280ms var(--tu-ease); }
+  .tu-done-mark > path { animation: tu-draw 260ms var(--tu-ease) 140ms backwards; }
+  .tu-tick { animation: tu-tick 260ms var(--tu-ease); }
+
+  /* A report that is being deleted fades back; it is gone only when HRS confirmed it. */
+  .tu-item.re-report { transition: opacity 240ms ease, background-color 140ms ease; }
+
+  .tu-chevron, .sl-toggle > svg:last-child { transition: transform 200ms var(--tu-ease); }
+  .tu-bar > i { animation: tu-grow 420ms var(--tu-ease); transform-origin: left; transition: width 300ms var(--tu-ease); }
+  /* The months stand up one after the other. */
+  .mm-bar > i { animation: tu-rise 380ms var(--tu-ease) backwards; transform-origin: bottom; transition: height 300ms var(--tu-ease); }
+  .mm-bar:nth-child(2) > i { animation-delay: 30ms; }
+  .mm-bar:nth-child(3) > i { animation-delay: 60ms; }
+  .mm-bar:nth-child(4) > i { animation-delay: 90ms; }
+  .mm-bar:nth-child(5) > i { animation-delay: 120ms; }
+  .mm-bar:nth-child(6) > i { animation-delay: 150ms; }
+  .tu-go { transition: transform 110ms ease, background-color 200ms ease, color 200ms ease, box-shadow 200ms ease, filter 140ms ease; }
+  .tu-go:active:not(:disabled) { transform: scale(0.985); }
+  .tu-item, .tu-link, .tu-seg > button, .sl-toggle, .tu-field { transition: background-color 140ms ease, border-color 160ms ease, color 140ms ease; }
+}

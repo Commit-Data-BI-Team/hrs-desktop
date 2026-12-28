@@ -1,5 +1,7 @@
 import { ipcMain } from 'electron'
+import { validateMeetingsResultPayload } from '../app/meetingContract'
 import { validPendingScope } from '../../src/reportSyncScope'
+import { damagedSettings, damageSeen } from '../utils/settingsFile'
 import {
   validateCalendarPassword,
   validateDate,
@@ -14,10 +16,12 @@ import {
   getJiraLoggedEntries,
   getPendingReportSyncMonths,
   getPreferences,
+  readPreferences,
   setJiraLoggedEntries,
   setPendingReportSyncMonths,
-  setPreferences
+  updatePreferences
 } from '../app/preferences'
+import { calendarUserChanged } from './meetings'
 
 const PREF_PATCH_KEYS = [
   'jiraActiveOnly',
@@ -57,14 +61,15 @@ const PREF_PATCH_KEYS = [
   'trayMeetingsSettingsOpen',
   'meetingsCollapsed',
   'meetingsCache',
+  'meetingsCacheOwner',
   'meetingClientMappings',
   'meetingExcludedSubjects',
   'integrationFavoritePeople',
   'integrationTextDirection',
   'favoriteProjects',
   'hiddenProjects',
-  'reportWorkLogsCache',
-  'smartDefaults'
+  'smartDefaults',
+  'smartNicknames'
 ] as const
 
 function validateStringRecord(value: unknown, label: string, maxEntries = 1000) {
@@ -144,6 +149,7 @@ function validatePreferencesPatch(payload: unknown) {
       case 'jiraBudgetTitle':
         out[key] = validateStringLength(value, 0, 500)
         break
+      case 'meetingsCacheOwner':
       case 'meetingsUsername':
         out[key] = validateStringLength(value, 0, 200)
         break
@@ -310,91 +316,13 @@ function validatePreferencesPatch(payload: unknown) {
             ['updatedAt', 'meetings'],
             'meetings cache entry'
           )
-          const meetingsRaw = Array.isArray(entry.meetings) ? entry.meetings : []
-          result[validateStringLength(month, 1, 20)] = {
+          if (!Array.isArray(entry.meetings)) throw Error('Invalid meetings cache')
+          result[month] = {
             updatedAt: validateStringLength(entry.updatedAt, 1, 64),
-            meetings: meetingsRaw.slice(0, 400).map(item => {
-              const safeMeeting = validateExactObject<{
-                subject?: unknown
-                startTime?: unknown
-                endTime?: unknown
-                participants?: unknown
-                attendanceCount?: unknown
-                attendanceEmails?: unknown
-                attendeeEmails?: unknown
-              }>(
-                item,
-                [
-                  'subject',
-                  'startTime',
-                  'endTime',
-                  'participants',
-                  'attendanceCount',
-                  'attendanceEmails',
-                  'attendeeEmails'
-                ],
-                'meeting item'
-              )
-              const attendanceEmails = Array.isArray(safeMeeting.attendanceEmails)
-                ? safeMeeting.attendanceEmails.slice(0, 100).map(email =>
-                    validateStringLength(email, 0, 200)
-                  )
-                : []
-              const attendeeEmails = Array.isArray(safeMeeting.attendeeEmails)
-                ? safeMeeting.attendeeEmails.slice(0, 100).map(email =>
-                    validateStringLength(email, 0, 200)
-                  )
-                : []
-              return {
-                subject: validateStringLength(safeMeeting.subject, 0, 500),
-                startTime: validateStringLength(safeMeeting.startTime, 0, 64),
-                endTime: validateStringLength(safeMeeting.endTime, 0, 64),
-                participants: validateStringLength(safeMeeting.participants, 0, 4000),
-                attendanceCount:
-                  safeMeeting.attendanceCount === null || safeMeeting.attendanceCount === undefined
-                    ? null
-                    : validateNumberRange(safeMeeting.attendanceCount, 0, 1000, {
-                        integer: true
-                      }),
-                attendanceEmails,
-                attendeeEmails
-              }
-            })
+            meetings: validateMeetingsResultPayload({
+              month, meetings: entry.meetings, count: entry.meetings.length
+            }).meetings
           }
-        }
-        out[key] = result
-        break
-      }
-      case 'reportWorkLogsCache': {
-        const root = validateNoPrototypeObject(value, key)
-        const result: Record<string, unknown> = {}
-        for (const [dateKey, logsRaw] of Object.entries(root)) {
-          if (!Array.isArray(logsRaw)) throw new Error('Invalid reportWorkLogsCache entry')
-          result[validateDate(dateKey)] = logsRaw.slice(0, 200).map(item => {
-            const safe = validateExactObject<{
-              taskId?: unknown
-              from?: unknown
-              to?: unknown
-              hours_HHMM?: unknown
-              comment?: unknown
-              reporting_from?: unknown
-              projectInstance?: unknown
-            }>(
-              item,
-              ['taskId', 'from', 'to', 'hours_HHMM', 'comment', 'reporting_from', 'projectInstance'],
-              'report log item'
-            )
-            return {
-              taskId: validateNumberRange(safe.taskId, 1, 10_000_000, { integer: true }),
-              from: validateOptionalString(safe.from, { min: 0, max: 8, allowNull: true }) ?? null,
-              to: validateOptionalString(safe.to, { min: 0, max: 8, allowNull: true }) ?? null,
-              hours_HHMM: validateStringLength(safe.hours_HHMM, 0, 8),
-              comment: validateStringLength(safe.comment, 0, 2000),
-              reporting_from: validateStringLength(safe.reporting_from, 0, 100),
-              projectInstance:
-                validateOptionalString(safe.projectInstance, { min: 0, max: 200 }) ?? undefined
-            }
-          })
         }
         out[key] = result
         break
@@ -419,6 +347,14 @@ function validatePreferencesPatch(payload: unknown) {
               ? null
               : validateNumberRange(safe.lastTaskId, 1, 10_000_000, { integer: true })
         }
+        break
+      }
+      case 'smartNicknames': {
+        if (!Array.isArray(value)) throw new Error('Invalid smartNicknames: expected array')
+        out[key] = value.slice(0, 200).map(item => {
+          const safe = validateExactObject<{ alias?: unknown; customer?: unknown }>(item, ['alias', 'customer'], 'nickname')
+          return { alias: validateStringLength(safe.alias, 1, 40), customer: validateStringLength(safe.customer, 1, 200) }
+        })
         break
       }
       default:
@@ -449,111 +385,21 @@ function validateJiraEntriesPayload(payload: unknown) {
 
 export function registerPreferencesIpc() {
   ipcMain.handle('app:getPreferences', async () => {
-    return getPreferences()
+    return readPreferences()
   })
 
-  ipcMain.handle(
-    'app:setPreferences',
-    async (
-      _event,
-      next: Partial<{
-        jiraActiveOnly: boolean
-        jiraReportedOnly: boolean
-        jiraSectionOpen: boolean
-        reminderEnabled: boolean
-        reminderLastDate: string | null
-        reminderLastMidday: string | null
-        reminderLastEnd: string | null
-        reminderStartHour: number
-        reminderMiddayHour: number
-        reminderEndHour: number
-        reminderIdleMinutes: number
-        reviewMode: boolean
-        filtersOpen: boolean
-        reportsOpen: boolean
-        logWorkOpen: boolean
-        autoLoginEnabled: boolean
-        autoSuggestEnabled: boolean
-        heatmapEnabled: boolean
-        exportFiltered: boolean
-        commentRules: Array<{
-          id: string
-          scope: 'project' | 'customer'
-          match: string
-          tags: string[]
-        }>
-        jiraManualBudgets: Record<string, string>
-        jiraBudgetInHours: boolean
-        jiraBudgetSortByProgress: boolean
-        jiraBudgetTitle: string
-        jiraEpicAliases: Record<string, string>
-        jiraCustomerAliases: Record<string, string>
-        jiraProjectStartDates: Record<string, string>
-        jiraProjectPeoplePercent: Record<string, Record<string, number>>
-        jiraProjectPositionSnapshots: Record<
-          string,
-          {
-            monthKey: string
-            frozen: boolean
-            computedAt: string
-            totalSeconds: number
-            secondsByPerson: Record<string, number>
-            percents: Record<string, number>
-          }
-        >
-        meetingsBrowser: 'safari' | 'chrome'
-        meetingsUsername: string
-        meetingsPassword: string
-        meetingsHeadless: boolean
-        trayMeetingsSettingsOpen: boolean
-        meetingsCollapsed: boolean
-        meetingsCache: Record<
-          string,
-          {
-            updatedAt: string
-            meetings: Array<{
-              subject: string
-              startTime: string
-              endTime: string
-              participants: string
-              attendanceCount: number | null
-              attendanceEmails: string[]
-              attendeeEmails: string[]
-            }>
-          }
-        >
-        meetingClientMappings: Record<string, string>
-        meetingExcludedSubjects: Record<string, string[]>
-        integrationFavoritePeople: Array<{
-          key: string
-          label: string
-          email: string | null
-          avatarUrl: string | null
-          jiraAccountId?: string
-          slackUserId?: string
-        }>
-        integrationTextDirection: 'auto' | 'ltr' | 'rtl'
-        favoriteProjects: string[]
-        hiddenProjects: string[]
-        reportWorkLogsCache: Record<
-          string,
-          Array<{
-            taskId: number
-            from: string | null
-            to: string | null
-            hours_HHMM: string
-            comment: string
-            reporting_from: string
-            projectInstance?: string
-          }>
-        >
-        smartDefaults: {
-          lastTaskByWeekday: Record<string, number>
-          lastTaskId: number | null
-        }
-      }>
-    ) => setPreferences(validatePreferencesPatch(next))
-  )
+  ipcMain.handle('app:setPreferences', async (_event, next: unknown) => {
+    const before = getPreferences().meetingsUsername
+    const saved = await updatePreferences(validatePreferencesPatch(next))
+    if (saved.meetingsUsername !== before) await calendarUserChanged(saved.meetingsUsername)
+    return saved
+  })
+
+  // What could not be read at this start, until somebody has seen it.
+  ipcMain.handle('app:damagedSettings', async (_event, seen: unknown) => {
+    if (seen === true) damageSeen()
+    return damagedSettings()
+  })
 
   ipcMain.handle('app:getJiraLoggedEntries', async () => {
     return getJiraLoggedEntries()

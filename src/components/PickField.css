@@ -1,0 +1,42 @@
+/* A list to choose from, drawn as a field: its name stands above the value, and the whole box opens the list. */
+.tu .pick-field { position: relative; padding: 0; }
+.tu .pick-field > .pick-label { position: absolute; z-index: 1; top: 5px; left: 9px; margin: 0; font-size: 11px; line-height: 1.45; pointer-events: none; }
+/* A chosen name stays at the edge of its field, also a Hebrew one. */
+.tu .pick-field .pick-input {
+  width: calc(100% + 2px); height: 49px; min-height: 0; margin: -1px; padding: 22px 29px 7px 10px; border: 0; border-radius: 7px; background: none; color: var(--ink);
+  font-size: 12.5px; line-height: 20px; text-align: left; text-overflow: ellipsis; unicode-bidi: plaintext;
+}
+.tu .pick-field:has([data-combined-clear-section]) .pick-input { padding-right: 53px; }
+.tu .pick-field .pick-input::placeholder { color: var(--tu-muted); opacity: 1; }
+.tu .pick-field .pick-input:disabled { opacity: 0.6; cursor: default; }
+.tu .pick-field .pick-end { top: auto; right: 0; bottom: 4px; width: auto; height: 24px; padding-right: 12px; color: inherit; }
+.pick-end > [data-combined-clear-section] { gap: 6px !important; padding: 0 !important; }
+.pick-end .tu-chevron { margin: 0; opacity: 0.45; transform: translateY(-1.5px) rotate(45deg); }
+.pick-field:has(> div > :disabled) .tu-chevron { display: none; }
+/* Clear is a quiet icon beside the chevron. */
+.tu .pick-field .mantine-InputClearButton-root { --cb-size: 24px; --cb-icon-size: 13px; min-width: 0; border-radius: 6px; background: none !important; color: var(--ink); opacity: 0.45; }
+.tu .pick-field .mantine-InputClearButton-root:hover { background: var(--tu-hover) !important; opacity: 1; }
+
+/* The rows of the list: a long name ends with an ellipsis instead of making the list wider than its box. */
+.pick-list .mantine-ScrollArea-content { display: block !important; min-width: 0; }
+.pick-list .mantine-Select-groupLabel::after { display: none; }
+.pick-option { min-height: 30px; gap: 10px; }
+/* All names of a list stand on one edge, also a Hebrew one among English ones. */
+.pick-name { display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.pick-note { flex: none; max-width: 52%; overflow: hidden; color: var(--tu-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+/* The last row of a list that goes on in Jira. It is not a choice. */
+.pick-option:has(> .pick-more) { opacity: 1; background: none; cursor: default; }
+.pick-more { color: var(--tu-muted); font-size: 11px; line-height: 1.45; }
+.pick-option[data-checked] :is(.pick-name, .project-select-option-text, .task-select-option-text) { color: var(--tu-accent) !important; font-weight: 600 !important; }
+
+/* Projects and tasks: what can be done with a row shows on the row that is pointed at. */
+.pick-list :is(.project-select-option, .task-select-option, .task-add-option) { flex: 1 1 auto; min-width: 0; min-height: 18px; }
+.pick-list :is(.project-select-option-text, .task-select-option-text) { font-size: 12.5px !important; font-weight: 400 !important; line-height: 18px !important; }
+.pick-list .task-add-option .task-select-option-text { color: var(--tu-accent); }
+.pick-list .project-select-option-actions { opacity: 1; }
+.pick-list .mantine-ActionIcon-root { width: 22px; min-width: 22px; height: 22px; min-height: 22px; margin-block: -2px; border: 0; background: none; color: var(--tu-muted); opacity: 0; }
+.pick-list .mantine-ActionIcon-root.is-favorite { color: var(--tu-accent); }
+.pick-list :is(.pick-option:hover, .pick-option[data-combobox-selected]) .mantine-ActionIcon-root, .pick-list .mantine-ActionIcon-root.is-favorite { opacity: 1; }
+.pick-list .mantine-ActionIcon-root:hover { background: var(--tu-hover); color: var(--ink); }
+.pick-list .task-option-delete:hover { color: var(--tu-bad); }
+.pick-list .mantine-ThemeIcon-root { width: 14px; min-width: 14px; height: 14px; min-height: 14px; background: none; color: var(--tu-muted); }

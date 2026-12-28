@@ -4,7 +4,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-test('renders the current employee-project report without relying on an existing app profile', async () => {
+test('renders the projects of the month without relying on an existing app profile', async () => {
   const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hrs-project-report-'))
   const app = await electron.launch({
     args: ['.', `--user-data-dir=${userDataDir}`],
@@ -32,10 +32,12 @@ test('renders the current employee-project report without relying on an existing
       await loginButton.click()
     }
 
-    await window.getByRole('button', { name: 'Reports' }).click()
-    await expect(window.getByText('Employee projects', { exact: true })).toBeVisible()
-    await expect(window.locator('.tray-employee-workload-employee').first()).toBeVisible()
-    await expect(window.locator('.tray-employee-workload-task').first()).toBeVisible()
+    await window.getByRole('tab', { name: 'My month', exact: true }).click()
+    await window.getByRole('button', { name: /^Projects\s*\d/ }).click()
+    const project = window.locator('.mm-line').first()
+    await expect(project.locator('> button')).toHaveText(/\d+:\d\d\d+%$/)
+    await project.locator('> button').click()
+    await expect(project.locator('li').first()).toHaveText(/\d+:\d\d$/)
   } finally {
     await app.close().catch(() => undefined)
     await fs.rm(userDataDir, { recursive: true, force: true })

@@ -1,15 +1,4 @@
-import { BrowserView, BrowserWindow, ipcMain, session } from 'electron'
-import Store from 'electron-store'
-
-type AuthStore = {
-  customAuth: string | null
-  cookies: {
-    csrftoken?: string
-    sessionid?: string
-  }
-}
-
-const store = new Store<AuthStore>({ name: 'hrs-auth' })
+import { BrowserView, BrowserWindow, ipcMain } from 'electron'
 
 let registered = false
 let activeView: BrowserView | null = null
@@ -38,13 +27,6 @@ function detachView(win: BrowserWindow) {
     } catch {}
     activeView = null
   }
-}
-
-async function readAuthCookies() {
-  const cookies = await session.defaultSession.cookies.get({ domain: 'hrs.comm-it.co.il' })
-  const csrftoken = cookies.find(c => c.name === 'csrftoken')?.value
-  const sessionid = cookies.find(c => c.name === 'sessionid')?.value
-  return { csrftoken, sessionid }
 }
 
 function extractKey(urlStr: string): string | null {
@@ -94,12 +76,8 @@ async function startEmbeddedLogin(): Promise<string> {
           return
         }
 
-        const authCookies = await readAuthCookies()
-        store.set('customAuth', key)
-        store.set('cookies', authCookies)
-
         cleanup()
-        resolve(key)
+        resolve("connected")
       }
     }
 
@@ -132,19 +110,4 @@ export function registerHrsAuthIpc() {
     return inflight
   })
 
-  ipcMain.handle('hrs:getToken', async () => {
-    return store.get('customAuth') ?? null
-  })
-
-  ipcMain.handle('hrs:clearToken', async () => {
-    store.set('customAuth', null)
-    store.set('cookies', {})
-    return true
-  })
-}
-
-export function getSavedAuth() {
-  const customAuth = store.get('customAuth') ?? null
-  const cookies = store.get('cookies') ?? {}
-  return { customAuth, cookies }
 }

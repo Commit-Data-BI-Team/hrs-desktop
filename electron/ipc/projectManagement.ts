@@ -65,7 +65,7 @@ function validateOptionalDate(value: unknown) {
   return validateDate(value)
 }
 
-function validateNullableHours(value: unknown, label: string) {
+function validateNullableHours(value: unknown) {
   if (value === null || value === undefined || value === '') return null
   return validateNumberRange(value, 0, 100_000)
 }
@@ -154,12 +154,9 @@ function validateMissionPayload(payload: unknown) {
     parentMissionId:
       validateOptionalString(safe.parentMissionId, { min: 1, max: 120 }) ?? undefined,
     assignedEmployees: validateStringList(safe.assignedEmployees ?? [], 'assignedEmployees', 100),
-    plannedHours: validateNullableHours(safe.plannedHours, 'plannedHours'),
-    cappedHours: validateNullableHours(safe.cappedHours, 'cappedHours'),
-    projectCappedHours: validateNullableHours(
-      safe.projectCappedHours,
-      'projectCappedHours'
-    ),
+    plannedHours: validateNullableHours(safe.plannedHours),
+    cappedHours: validateNullableHours(safe.cappedHours),
+    projectCappedHours: validateNullableHours(safe.projectCappedHours),
     status: validateEnum(
       safe.status ?? 'todo',
       ['todo', 'in_progress', 'blocked', 'done', 'archived'] as const

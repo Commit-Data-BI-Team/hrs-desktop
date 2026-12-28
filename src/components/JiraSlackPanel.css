@@ -1,0 +1,94 @@
+/* These rules hold wherever this file is loaded: where a common piece says something else, they are more exact than it.
+   Update Jira & Slack: it opens over Log and fills the window under the head, on the same ground.
+   While it is open only the sheet scrolls; the screen behind it keeps its place and everything that was typed there. */
+body.tray-mode .tray-content:has(.tray-integration-sheet) { height: 100%; padding-bottom: 0; overflow: hidden; }
+.tray-content:has(.tray-integration-sheet) > .mantine-Stack-root:has(> #tray-panel) { flex: 1 1 0; min-height: 0; }
+/* The corners are cut here and not on the sheet, or the screen behind it would show in them. */
+#tray-panel:has(> .tray-integration-sheet) { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden; border-radius: 0 0 8px 8px; }
+#tray-panel > .tray-integration-sheet {
+  position: absolute; inset: 0; z-index: 10; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin;
+  background: var(--tu-ground); animation: none;
+}
+.up { padding-bottom: 10px; }
+.up-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; padding: 0 4px 5px 11px; background: var(--tu-ground); }
+.up-compose { display: grid; gap: var(--tu-gap-field); }
+.up-compose > * { min-width: 0; }
+
+/* A name with a small line under it. A Hebrew one starts on the same edge as the others. */
+.up-two { display: grid; justify-items: start; min-width: 0; }
+.up-two > * { max-width: 100%; }
+
+/* For whom and where: name, value, and at the end on or off. */
+.up-rows { margin-block: -5px -3px; }
+.tu-item.up-row { padding: 3px 0; }
+.up-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.up-line > .tu-open { flex: 1 1 auto; width: auto; margin-inline-end: 0; }
+.up-line > .tu-open > .tu-chevron.is-end { margin-inline-start: auto; }
+/* All chevrons stand in one column, also where there is nothing to switch. */
+.up-rows:has(.tu-switch) .up-line > .tu-open:last-child { margin-inline-end: 40px; }
+.up-rows:not(:has(.tu-switch)) .up-line > .tu-open:last-child { margin-inline-end: -6px; }
+/* The name stands level with the value, also when the value has a second line. */
+.up-pair { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.up-key { flex: none; width: 38px; color: var(--tu-muted); }
+.tu-open[aria-expanded='true'] .up-key { width: auto; color: var(--ink); font-weight: 600; }
+/* The switch is small, its target is the height of the row. */
+.up-line > .tu-switch::before { content: ''; position: absolute; inset: -8px -11px -8px -8px; }
+.tu-item.up-quote { display: grid; gap: 2px; padding: 8px 0 9px; }
+
+/* The text with its tools and files: one field. */
+.tu-field.up-text { padding-bottom: 3px; }
+.up-text > small.tu-row { display: flex; }
+.tu-field.up-text > textarea { display: block; field-sizing: content; min-height: 98px; max-height: 246px; padding: 3px 0 5px; line-height: 1.5; resize: none; }
+/* Each line of a Hebrew text decides for itself, so a line in English stands right too. */
+.up-text > textarea[data-text-direction='rtl'] { unicode-bidi: plaintext; }
+/* The field shows the focus of the text; its buttons have their own ring. */
+.up-text:focus-within:not(:has(> textarea:focus)) { border-color: transparent; }
+.up-tools { display: flex; align-items: center; gap: 1px; margin-inline-start: -7px; }
+.up-tools > i { flex: none; width: 1px; height: 14px; margin-inline: 5px; background: var(--tu-line); }
+.up-tools > .tu-link { flex: none; margin-block: 0; }
+.up-tools > .tu-link + .tu-link { margin-inline-start: 11px; }
+/* What is on stays in colour under the pointer, so that a press can be seen at once. */
+.up .up-tools > .tu-icon[aria-pressed='true'] { background: var(--tu-soft); color: var(--tu-accent) !important; }
+.up-files > li { gap: 10px; padding: 7px 0; border-top: 1px solid var(--tu-line); }
+.up-files > li > .tu-icon { margin-inline-end: -7px; }
+.up-files img { flex: none; width: 76px; height: 54px; border-radius: 6px; background: var(--tu-fill); object-fit: cover; }
+
+/* Whom to mention */
+.up-people.mantine-Popover-dropdown { max-height: 236px; overflow: hidden auto; scrollbar-width: thin; font-size: 12px; }
+.up .up-people p { padding: 7px 8px; line-height: 1.5; }
+.up .up-people .tu-note { margin: 4px; }
+.up-person { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 3px 2px 3px 8px; border-radius: 6px; cursor: pointer; }
+.up-person:is(:hover, :focus-visible) { background: var(--tu-fill); }
+.up-person > .up-two { flex: 1 1 auto; }
+.up .up-person > .tu-icon.is-on { color: var(--tu-accent) !important; }
+
+/* What is missing stands close under the grey button, like on Log. */
+.tu .up-needs { margin-top: calc(3px - var(--tu-gap-field) / 2); text-align: center; }
+.up-sent:empty { display: none; }
+.up-sent > p { align-items: flex-start; }
+.up-sent .tu-done-mark { margin-top: 1px; }
+.up .tu-note { white-space: pre-line; }
+
+/* What was written there lately */
+.up-messages-head { min-height: 28px; margin-top: -4px; }
+.up-messages-head > .tu-icon { margin-inline-end: -7px; }
+.up-messages > :is(p, .tu-note) { margin-top: 6px; }
+.tu-item.up-message { padding: 8px 0 9px; }
+:is(.up-messages-head, .tu-note) + .up-message { border-top: 0; }
+.up-from { font-weight: 600; }
+/* The ring around Reply stays clear of the words below it. */
+.up .up-message .is-quiet:focus-visible { outline-offset: -1px; }
+/* Reply is quiet until the message is under the pointer. */
+.up .up-message:is(:hover, :focus-within) .tu-link.is-quiet { color: var(--tu-accent) !important; }
+.up .up-words { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 3; -webkit-box-orient: vertical; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; }
+.up .up-quote > .up-words { -webkit-line-clamp: 2; }
+.up-attached { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; }
+.up-attached > .tu-link { gap: 7px; max-width: calc(100% + 4px); margin-block: 0; }
+.up-attached img { flex: none; width: 40px; height: 30px; border-radius: 5px; background: var(--tu-fill); object-fit: cover; }
+
+@keyframes up-turn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: no-preference) {
+  .up, .up-inside, .up-quote, .up-problem, .up-sent > p, .up-files > li { animation: tu-fade 240ms var(--tu-ease); }
+  .tray-integration-sheet { scroll-behavior: smooth; }
+  .up-messages-head [aria-busy='true'] > svg { animation: up-turn 900ms linear infinite; }
+}

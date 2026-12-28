@@ -3,6 +3,7 @@ import { _electron as electron } from 'playwright'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { openManualReport } from './manual-form'
 
 test('shared Jira task can be logged without a customer Epic mapping', async () => {
   const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hrs-shared-no-epic-'))
@@ -14,6 +15,7 @@ test('shared Jira task can be logged without a customer Epic mapping', async () 
   try {
     const tray = await app.firstWindow()
     await tray.waitForLoadState('domcontentloaded')
+    await tray.evaluate(() => window.hrs.setTrayPinned(true))
     await tray.evaluate(async () => {
       await window.hrs.upsertProjectMission({
         customerName: 'Acme Labs',
@@ -30,22 +32,37 @@ test('shared Jira task can be logged without a customer Epic mapping', async () 
       })
     })
     await tray.reload()
+    await tray.evaluate(() => window.hrs.setTrayPinned(true))
+    const browserWindow = await app.browserWindow(tray)
+    await browserWindow.evaluate(current => {
+      current.show()
+      current.focus()
+    })
+    await openManualReport(tray)
     await tray
       .locator('.quicklog-recent-shortcut')
-      .filter({ hasText: 'Acme Labs -> Design sync' })
+      .filter({ hasText: 'Acme Labs · Design sync' })
       .click()
     await expect(tray.getByRole('textbox', { name: 'Customer', exact: true })).toHaveValue('Acme Labs')
     await expect(tray.getByRole('textbox', { name: 'Task' })).toHaveValue(/Discovery shared task/)
-    await expect(tray.locator('.quick-fictive-usage.is-project.is-uncapped')).toContainText('No cap set')
-    await expect(tray.locator('.quick-fictive-usage.is-task.is-uncapped')).toContainText('No cap set')
-    await expect(tray.locator('.quick-fictive-usage-track')).toHaveCount(0)
-    await tray.getByLabel('HRS Comment').fill('Investigated the shared task')
+    // Without a cap there is nothing to say about it.
+    await expect(tray.locator('.manual-report')).not.toContainText(/cap/i)
+    // My projects is folded while a report is written; a click opens it anyway.
+    await tray.getByRole('button', { name: /^My projects/ }).click()
+    const acmeCap = tray.locator('.quick-project-cap').filter({ hasText: 'Acme Labs' })
+    await expect(acmeCap.locator('.quick-project-hours').first()).toHaveText(/\d{1,3}:\d{2}/)
+    await expect(acmeCap).not.toContainText('%')
+    await expect(tray.locator('.manual-report').getByRole('meter')).toHaveCount(0)
+    // Fixture days may already include 09:00–10:30 and 11:00–13:00.
+    await tray.getByLabel('Start',{exact:true}).fill('14:00')
+    await tray.getByLabel('End',{exact:true}).fill('15:00')
+    await tray.getByLabel('Comment', { exact: true }).fill('Investigated the shared task')
 
     expect(await tray.evaluate(async () => (await window.hrs.getJiraMappings())['Acme Labs'])).toBeUndefined()
-    await expect(tray.getByRole('textbox', { name: 'Jira work item' })).toHaveValue(/^VDA-147/)
+    await expect(tray.locator('.manual-jira')).toContainText('Also logged to Jira VDA-147')
     await expect(tray.getByRole('button', { name: 'Log work' })).toBeEnabled()
     await tray.getByRole('button', { name: 'Log work' }).click()
-    await expect(tray.getByLabel('HRS Comment')).toHaveValue('')
+    await expect(tray.getByLabel('Comment', { exact: true })).toHaveValue('')
   } finally {
     await app.close()
     await fs.rm(userDataDir, { recursive: true, force: true })

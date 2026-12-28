@@ -1,0 +1,50 @@
+/* My month. The look comes from tray-ui.css; here is only what no other screen has. */
+.mm-top { min-height: 27px; }
+.mm-top:not(:last-child) { margin-bottom: 4px; }
+.mm-beside { min-width: 0; text-align: end; }
+.mm .mm-top ~ p + p { margin-top: 6px; }
+
+/* Six months side by side: hours above, month below. The whole column is the target. */
+.mm-bars { display: flex; height: 92px; margin-top: 10px; }
+.mm .mm-bar {
+  display: flex; flex: 1 1 0; flex-direction: column; align-items: center; justify-content: flex-end; min-width: 0; margin: 0; padding: 0;
+  border: 0; border-radius: 6px; background: none; color: var(--tu-muted); font-size: 11px; white-space: nowrap; cursor: default; appearance: none;
+}
+.mm .mm-bar:hover { background: var(--tu-hover); }
+.mm-bar > i { width: 14px; margin: 2px 0; border-radius: 4px 4px 0 0; background: var(--tu-done); }
+.mm .mm-bar.is-current { color: var(--ink); }
+.mm-bar.is-current > i { background: var(--tu-accent); }
+.mm-bar:is(.is-loading, .is-error, .is-missing) > i { background: var(--tu-faint); }
+.mm-bar.is-error > span:first-child { color: var(--tu-warn); }
+.mm .mm-basis { margin-top: 7px; }
+
+/* The rows of the second card. A row that is opened inside one of them has no line of its own, so it follows without a gap. */
+.mm-rows { padding-block: 4px; }
+/* Export at the start of the row, Ask at its end. */
+.mm-last { display: flex; }
+.mm-last > .tu-open { width: auto; }
+.mm-export { flex: 1; }
+.mm-export + .tu-open { padding-inline-start: 24px; }
+.mm-body { grid-template-columns: minmax(0, 1fr); }
+.mm-body > :not(.mm-line, .mm-rename, .tu-link, :has(> .tu-item)) { padding-inline-end: var(--tu-end-room); }
+.mm-body > .mm-line + .mm-line { margin-top: calc(-1 * var(--tu-gap-line)); }
+.mm-line > .mm-body { padding-bottom: 8px; }
+.mm-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--tu-gap-line); }
+.mm-share { display: inline-block; min-width: 4.5ch; margin-inline-start: 6px; text-align: end; }
+
+.mm-split { display: flex; gap: 2px; height: 6px; margin-block: 3px 2px; }
+.mm-split > i { flex: 0 1 0; min-width: 0; border-radius: 2px; }
+.mm-split > i:first-child { border-start-start-radius: 999px; border-end-start-radius: 999px; }
+.mm-split > i:last-child { border-start-end-radius: 999px; border-end-end-radius: 999px; }
+.mm .mm-client { background: var(--tu-accent); }
+.mm .mm-internal { background: var(--tu-done); }
+.mm .mm-unknown { background: var(--tu-muted); }
+.mm .mm-facts { padding-top: var(--tu-gap-block); border-top: 1px solid var(--tu-line); }
+.mm-facts > .mm-under { margin-top: -5px; }
+
+.mm-reports .mm-comment { display: -webkit-box; width: fit-content; max-width: 100%; margin-top: 3px; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.mm-reports > .tu-item:first-child { padding-top: 0; }
+.mm-reports > .tu-item:last-child { padding-bottom: 0; }
+.mm-tips { display: grid; gap: var(--tu-gap-line); }
+.mm-tips > li { position: relative; padding-inline-start: 11px; overflow-wrap: anywhere; }
+.mm-tips > li::before { content: ''; position: absolute; inset-inline-start: 0; top: 0.6em; width: 4px; height: 4px; border-radius: 50%; background: var(--tu-muted); }

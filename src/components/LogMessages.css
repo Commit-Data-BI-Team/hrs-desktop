@@ -1,0 +1,8 @@
+.log-messages { display: grid; gap: var(--tu-gap-block); }
+.log-messages > .tu-note { display: grid; gap: 4px; }
+.log-messages > .tu-note.tu-row { display: flex; align-items: flex-start; gap: 8px; }
+.log-messages > .tu-note.is-warn.tu-row { align-items: baseline; }
+.log-messages .tu-done-mark { flex: none; margin-top: 2px; color: var(--tu-ok); }
+.log-messages .tu-link { flex: none; margin-top: 0; }
+.log-messages .tu-row { gap: 14px; }
+@media (prefers-reduced-motion: no-preference) { .log-messages > .tu-note { animation: tu-fade 240ms var(--tu-ease); } }

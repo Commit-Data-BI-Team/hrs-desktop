@@ -1,0 +1,9 @@
+.smart-notice { display: grid; gap: var(--tu-gap-line); }
+.smart-notice > .tu-row { gap: 12px; }
+.smart-notice p { line-height: 1.5; overflow-wrap: anywhere; }
+.smart-notice .tu-icon { margin: -5px -6px -5px auto; }
+/* The bar of the screens, drawn by the browser's own element, which tells screen readers how far it is. */
+.smart-notice progress { display: block; width: 100%; height: 3px; overflow: hidden; border: 0; border-radius: 999px; background: var(--tu-faint); appearance: none; }
+.smart-notice progress::-webkit-progress-bar { background: none; }
+.smart-notice progress::-webkit-progress-value { border-radius: inherit; background: var(--tu-accent); }
+@media (prefers-reduced-motion: no-preference) { .smart-notice { animation: tu-fade 240ms var(--tu-ease); } }

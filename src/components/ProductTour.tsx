@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react'
-import { IconSparkles, IconX, IconArrowLeft, IconArrowRight, IconCheck, IconRocket, IconClock, IconChartBar, IconUsers } from '@tabler/icons-react'
+import { IconSparkles, IconArrowLeft, IconArrowRight, IconCheck, IconRocket, IconClock, IconChartBar, IconUsers } from '@tabler/icons-react'
 
 export interface TourStep {
   target: string // CSS selector for element to highlight

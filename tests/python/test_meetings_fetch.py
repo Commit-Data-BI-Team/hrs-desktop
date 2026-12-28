@@ -14,7 +14,7 @@ SCRIPTS = os.path.join(ROOT, "scripts")
 if SCRIPTS not in sys.path:
     sys.path.insert(0, SCRIPTS)
 
-from selenium.common.exceptions import NoSuchElementException
+from selenium.common.exceptions import NoSuchElementException, NoSuchWindowException
 
 from meetings_fetch import (
     DUO_MICROSOFT_REDIRECT_TIMEOUT_SECONDS,
@@ -26,6 +26,7 @@ from meetings_fetch import (
     duo_request_state,
     looks_like_graph_access_token,
     microsoft_sign_in_error_message,
+    missing_duo_redirect_message,
     request_duo_action,
     wait_for_microsoft_oauth_redirect,
 )
@@ -134,7 +135,46 @@ class FakeClosingWindowDriver:
         return None
 
 
+class FakeWindows:
+    """Browser windows: the address of each page, and of the frames in it."""
+
+    def __init__(self, *windows):
+        self.window_handles = list(range(len(windows)))
+        self.windows = windows
+        self.shown = 0
+        self.switch_to = self
+
+    def window(self, handle):
+        if self.windows[handle] is None:
+            raise NoSuchWindowException()
+        self.shown = handle
+
+    @property
+    def current_url(self):
+        return self.windows[self.shown][0]
+
+    def find_elements(self, _by, _selector):
+        return [FakeSource(address) for address in self.windows[self.shown][1:]]
+
+
+class FakeSource:
+    def __init__(self, address):
+        self.address = address
+
+    def get_attribute(self, _name):
+        return self.address
+
+
 class MeetingsTokenCaptureTests(unittest.TestCase):
+    def test_says_approved_only_when_the_page_of_duo_was_left(self):
+        explorer = ("https://developer.microsoft.com/en-us/graph/graph-explorer",)
+        microsoft = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?next=duosecurity.com"
+        duo = "https://api-demo.duosecurity.com/frame/v4/auth/prompt"
+        for windows in ([explorer, (duo,)], [(microsoft, duo)], [None, (microsoft, None, duo), explorer]):
+            self.assertRegex(missing_duo_redirect_message(FakeWindows(*windows)), "^DUO verification timed out")
+        for windows in ([explorer], [explorer, (microsoft,)], [explorer, None], [("https://duosecurity.com.example.invalid/",)]):
+            self.assertRegex(missing_duo_redirect_message(FakeWindows(*windows)), "^DUO was approved, but .* within 75 seconds")
+
     def test_tolerates_transient_blank_page_while_microsoft_popup_closes(self):
         self.assertIsNone(microsoft_sign_in_error_message(FakeClosingWindowDriver()))
 
@@ -143,7 +183,7 @@ class MeetingsTokenCaptureTests(unittest.TestCase):
             wait_for_microsoft_oauth_redirect
         ).parameters["timeout_seconds"].default
 
-        self.assertEqual(DUO_MICROSOFT_REDIRECT_TIMEOUT_SECONDS, 30)
+        self.assertEqual(DUO_MICROSOFT_REDIRECT_TIMEOUT_SECONDS, 75)
         self.assertEqual(timeout, DUO_MICROSOFT_REDIRECT_TIMEOUT_SECONDS)
 
     @patch(

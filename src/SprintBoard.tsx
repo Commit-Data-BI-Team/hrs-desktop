@@ -1,37 +1,8 @@
-import {
-  ActionIcon,
-  Alert,
-  Badge,
-  Button,
-  Card,
-  Collapse,
-  Group,
-  Loader,
-  SegmentedControl,
-  Select,
-  Stack,
-  Text,
-  Tooltip
-} from '@mantine/core'
-import {
-  IconArrowBackUp,
-  IconArrowsMaximize,
-  IconCalendarEvent,
-  IconChevronDown,
-  IconChevronRight,
-  IconCircleCheck,
-  IconClock,
-  IconGripVertical,
-  IconMessageCircle,
-  IconPaperclip,
-  IconPlayerPlay,
-  IconRefresh,
-  IconRoute,
-  IconUsers,
-  IconX
-} from '@tabler/icons-react'
+import { Select } from '@mantine/core'
+import { IconX } from '@tabler/icons-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { DragEvent as ReactDragEvent } from 'react'
+import type { DragEvent as ReactDragEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
+import { clock } from './clock'
 import type {
   JiraAgileBoard,
   JiraSprint,
@@ -39,9 +10,19 @@ import type {
   JiraSprintIssueDetails,
   SupabaseSprintTaskUsage
 } from './types/hrs'
+import { keepFocus } from './components/focus'
+import { DoneMark, Slide, Tick } from './components/motion'
+import { nameRows, pickField } from './components/PickField'
+import { SprintIssue } from './components/SprintIssue'
+import { loadTaskUsage } from './projectUsage'
+import { dateInIsrael, missingSprints, momentLabel, sprintLeft, sprintProblem, sprintSpan, taskBudget, usedOf, type SprintProblem, type SprintTaskHours } from './sprintView'
+import { dayLabel, distinctPeople } from './teamView'
+import './SprintBoard.css'
 
 type SprintProjectStatus = {
   configured: boolean
+  baseUrl?: string
+  email?: string | null
   projectKey: string
   projectKeys?: string[]
 }
@@ -63,10 +44,14 @@ type SprintCatalogItem = {
   sprint: JiraSprint
 }
 
+/** By Jira issue. Null until the hours of the sprint were read once. */
+type SprintUsage = Record<string, SprintTaskHours> | null
+
 type SprintCachedView = {
   backlogIssues: JiraSprintIssue[]
   sprintIssues: JiraSprintIssue[]
-  supabaseUsage: Record<string, SupabaseSprintTaskUsage>
+  supabaseUsage: SprintUsage
+  /** When the issues were read from Jira. */
   savedAt: string
 }
 
@@ -76,58 +61,48 @@ type SprintBoardCache = {
   views: Record<string, SprintCachedView>
 }
 
+/** What went wrong, and where: a read can be tried again, a press on an issue is answered in its row. */
+type SprintError = SprintProblem & {
+  from: 'catalog' | 'issues' | 'press'
+  issueKey?: string
+  /** Where its issue stood at the press. Once it has moved on, the answer is out of date. */
+  status?: JiraSprintIssue['statusCategoryKey']
+  /** Jira answered, but it has no sprint. Nothing is wrong then. */
+  isEmpty?: boolean
+}
+
 type Props = {
+  /** Null until it is known whether Jira is connected. */
   jiraStatus: SprintProjectStatus | null
+  /** Asks once more whether Jira is connected. */
+  onAskJira?: () => Promise<unknown>
+  accountScope?: string
   linkedIssueKeys: string[]
   supabaseConnected: boolean
   canEdit: boolean
   currentEmployeeId: number | null
-  currentEmployeeName: string | null
+  /** The tab is on screen. Its hours are read again when it comes back. */
+  shown?: boolean
   compact?: boolean
-  onExpand?: () => void
+  /** Leads to the place where Jira and the team data are connected. */
+  /** Opens the row of this service in Settings. */
+  onSettings?: (service: 'jira' | 'team') => void
   onClose: () => void
 }
 
 const COLUMN_LABELS: Record<SprintColumn, string> = {
   backlog: 'Backlog',
-  todo: 'To Do',
-  indeterminate: 'In Progress',
+  todo: 'To do',
+  indeterminate: 'In progress',
   done: 'Done'
 }
-
-const SPRINT_BOARD_CACHE_KEY = 'hrs-sprint-board-cache-v1'
-
-function readSprintBoardCache(): SprintBoardCache {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(SPRINT_BOARD_CACHE_KEY) || '{}') as Partial<
-      SprintBoardCache
-    >
-    return {
-      catalog: Array.isArray(parsed.catalog) ? parsed.catalog : [],
-      sprintSelection:
-        typeof parsed.sprintSelection === 'string' ? parsed.sprintSelection : null,
-      views: parsed.views && typeof parsed.views === 'object' ? parsed.views : {}
-    }
-  } catch {
-    return { catalog: [], sprintSelection: null, views: {} }
-  }
-}
-
-function writeSprintBoardCache(cache: SprintBoardCache) {
-  try {
-    localStorage.setItem(SPRINT_BOARD_CACHE_KEY, JSON.stringify(cache))
-  } catch {
-    // Cache is best-effort; live Jira and Supabase remain authoritative.
-  }
-}
-
-function formatSeconds(seconds: number) {
-  const minutes = Math.max(0, Math.round(seconds / 60))
-  const hours = Math.floor(minutes / 60)
-  const remainder = minutes % 60
-  if (hours && remainder) return `${hours}h ${remainder}m`
-  if (hours) return `${hours}h`
-  return `${remainder}m`
+/** The choice of the person field that hides nothing. */
+const EVERYBODY = 'everybody'
+const EMPTY_COLUMNS: Record<SprintColumn, string> = {
+  backlog: 'The backlog is empty.',
+  todo: 'Nothing left to start.',
+  indeterminate: 'Nothing in progress.',
+  done: 'Nothing done yet.'
 }
 
 function categoryForStatusName(value: string): Exclude<SprintColumn, 'backlog'> {
@@ -152,47 +127,6 @@ function sprintTimestamp(sprint: JiraSprint) {
   return Number.isFinite(value) ? value : 0
 }
 
-function formatSprintDate(value: string | null) {
-  if (!value) return 'Not set'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return 'Not set'
-  return new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Jerusalem',
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric'
-  }).format(date)
-}
-
-function formatCompletionDate(value: string | null) {
-  if (!value) return null
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return null
-  return new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Jerusalem',
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit'
-  }).format(date)
-}
-
-function dateInIsrael(value: string | null | undefined) {
-  if (!value) return null
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return null
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Jerusalem',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit'
-  }).formatToParts(date)
-  const part = (type: Intl.DateTimeFormatPartTypes) =>
-    parts.find(item => item.type === type)?.value ?? ''
-  return `${part('year')}-${part('month')}-${part('day')}`
-}
-
 function sprintUsageRange(sprint: JiraSprint) {
   const today = dateInIsrael(new Date().toISOString())!
   const start = dateInIsrael(sprint.startDate) ?? `${today.slice(0, 7)}-01`
@@ -201,27 +135,42 @@ function sprintUsageRange(sprint: JiraSprint) {
   return { start, end: end < start ? start : end }
 }
 
-function getRemainingSprintDays(sprint: JiraSprint) {
-  const today = dateInIsrael(new Date().toISOString())
-  const end = dateInIsrael(sprint.endDate)
-  if (!today || !end) return null
-  const todayMs = Date.parse(`${today}T00:00:00.000Z`)
-  const endMs = Date.parse(`${end}T00:00:00.000Z`)
-  return Math.max(0, Math.ceil((endMs - todayMs) / (24 * 60 * 60 * 1000)))
+/** The two lists are wider than their fields, so that a name and what stands beside it fit on one line. */
+const LIST_WIDTH = 276
+
+export function SprintBoard(props: Props) {
+  const { jiraStatus, currentEmployeeId, supabaseConnected, canEdit } = props
+  const identified = jiraStatus?.configured && jiraStatus.baseUrl && jiraStatus.email
+  const scope = JSON.stringify([props.accountScope, identified ? jiraStatus.baseUrl : null, identified ? jiraStatus.email : null,
+    jiraStatus?.projectKeys ?? jiraStatus?.projectKey, currentEmployeeId, supabaseConnected, canEdit])
+  useEffect(() => {
+    try {
+      localStorage.removeItem('hrs-sprint-board-cache-v1')
+      localStorage.removeItem('hrs-sprint-selection')
+    } catch { /* The board does not use persistent storage. */ }
+  }, [])
+  return <ScopedSprintBoard key={scope} {...props} jiraStatus={identified ? jiraStatus : null} jiraKnown={Boolean(jiraStatus)} />
 }
 
-export function SprintBoard({
+function ScopedSprintBoard({
   jiraStatus,
+  jiraKnown,
+  onAskJira,
   linkedIssueKeys,
   supabaseConnected,
   canEdit,
   currentEmployeeId,
-  currentEmployeeName,
   compact = false,
-  onExpand,
+  shown,
+  onSettings,
   onClose
-}: Props) {
-  const initialCache = useMemo(readSprintBoardCache, [])
+}: Props & { jiraKnown: boolean }) {
+  // Session-only snapshots. Remounting on an identity change also isolates
+  // late responses from the previous tenant and any prior open details.
+  const cacheRef = useRef<SprintBoardCache>({ catalog: [], sprintSelection: null, views: {} })
+  const readSprintBoardCache = () => cacheRef.current
+  const writeSprintBoardCache = (value: SprintBoardCache) => { cacheRef.current = value }
+  const initialCache = cacheRef.current
   const initialView = initialCache.sprintSelection
     ? initialCache.views[initialCache.sprintSelection]
     : undefined
@@ -232,7 +181,8 @@ export function SprintBoard({
         ? [jiraStatus.projectKey]
         : ['VDA', 'LSM']
     return Array.from(new Set(values.map(value => value.trim().toUpperCase()).filter(Boolean)))
-  }, [jiraStatus])
+    // The status is read again and again. Only other projects are a reason to read the sprints again.
+  }, [jiraStatus?.projectKeys?.join(), jiraStatus?.projectKey])
   const [catalog, setCatalog] = useState<SprintCatalogItem[]>(initialCache.catalog)
   const [sprintSelection, setSprintSelection] = useState<string | null>(
     initialCache.sprintSelection
@@ -245,28 +195,38 @@ export function SprintBoard({
   const [sprintIssues, setSprintIssues] = useState<JiraSprintIssue[]>(
     initialView?.sprintIssues ?? []
   )
-  const [supabaseUsage, setSupabaseUsage] = useState<
-    Record<string, SupabaseSprintTaskUsage>
-  >(initialView?.supabaseUsage ?? {})
+  /** The sprint these issues belong to. Until then an empty column says nothing about it. */
+  const [issuesOf, setIssuesOf] = useState<string | null>(null)
+  const [supabaseUsage, setSupabaseUsage] = useState<SprintUsage>(initialView?.supabaseUsage ?? null)
   const [loadingCatalog, setLoadingCatalog] = useState(!initialCache.catalog.length)
   const [loadingIssues, setLoadingIssues] = useState(false)
   const [loadingSupabaseUsage, setLoadingSupabaseUsage] = useState(false)
   const [catalogRefreshTick, setCatalogRefreshTick] = useState(0)
+  const [askingJira, setAskingJira] = useState(false)
   const [mutationLoading, setMutationLoading] = useState(false)
   const [startLoadingKey, setStartLoadingKey] = useState<string | null>(null)
   const [completionLoadingKey, setCompletionLoadingKey] = useState<string | null>(null)
   const [expandedIssueKey, setExpandedIssueKey] = useState<string | null>(null)
   const [detailsLoadingKey, setDetailsLoadingKey] = useState<string | null>(null)
+  const [detailsUpdated, setDetailsUpdated] = useState<Record<string, string>>({})
+  const openDetails = useRef<string | null>(null)
+  const detailsRequest = useRef(0)
   const [detailsByIssue, setDetailsByIssue] = useState<Record<string, JiraSprintIssueDetails>>({})
   const [detailsErrorByIssue, setDetailsErrorByIssue] = useState<Record<string, string>>({})
   const [dragState, setDragState] = useState<SprintDragState | null>(null)
   const [dragOverColumn, setDragOverColumn] = useState<SprintColumn | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [supabaseUsageError, setSupabaseUsageError] = useState<string | null>(null)
+  const [error, setError] = useState<SprintError | null>(null)
+  /** What a refresh that nobody asked for could not read. The last board stays, and one quiet line says so. */
+  const [notRefreshed, setNotRefreshed] = useState<{ sprints?: SprintProblem; issues?: SprintProblem }>({})
+  const [supabaseUsageError, setSupabaseUsageError] = useState<SprintProblem | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
   const [undoAction, setUndoAction] = useState<SprintUndo | null>(null)
+  /** The line that says what was done. It holds the place of the keyboard when the pressed row is gone. */
+  const said = useRef<HTMLParagraphElement>(null)
   const catalogRequestRef = useRef(0)
   const issueRequestRef = useRef(0)
+  /** Somebody waits for the answer of Jira, also when a refresh by itself has taken over meanwhile. */
+  const awaited = useRef(false)
   const supabaseUsageRequestRef = useRef(0)
   const linkedKeys = useMemo(
     () => new Set(linkedIssueKeys.map(key => key.trim().toUpperCase())),
@@ -286,11 +246,15 @@ export function SprintBoard({
     if (!jiraStatus?.configured || !projectKeys.length) return
     const requestId = ++catalogRequestRef.current
     setLoadingCatalog(true)
-    setError(null)
+    setError(current => (current?.from === 'catalog' ? null : current))
+    setSuccess(null)
+    setUndoAction(null)
     void (async () => {
+      const before = readSprintBoardCache().catalog
       const boardResults = await Promise.allSettled(
         projectKeys.map(projectKey => window.hrs.getJiraBoards(projectKey))
       )
+      const refused = boardResults.find(result => result.status === 'rejected')
       const boards = Array.from(
         new Map(
           boardResults
@@ -299,25 +263,26 @@ export function SprintBoard({
                 result.status === 'fulfilled'
             )
             .flatMap(result => result.value)
+            // A project that did not answer has not lost its boards.
+            .concat(refused ? before.map(item => item.board) : [])
             .map(board => [board.id, board])
         ).values()
       )
-      if (!boards.length) throw new Error('No Jira Scrum boards are available.')
+      if (!boards.length) {
+        const problem = sprintProblem(refused?.reason ?? new Error('No Jira Scrum boards are available.'))
+        if (requestId === catalogRequestRef.current) setError({ ...problem, from: 'catalog', isEmpty: !refused })
+        return
+      }
       const sprintResults = await Promise.allSettled(
         boards.map(async board => ({ board, sprints: await window.hrs.getJiraSprints(board.id) }))
       )
-      const items = sprintResults
-        .filter(
-          (
-            result
-          ): result is PromiseFulfilledResult<{ board: JiraAgileBoard; sprints: JiraSprint[] }> =>
-            result.status === 'fulfilled'
-        )
-        .flatMap(result =>
-          result.value.sprints
+      const items = sprintResults.flatMap((result, index) =>
+        result.status === 'fulfilled'
+          ? result.value.sprints
             .filter(sprint => sprint.state === 'active' || sprint.state === 'closed')
             .map(sprint => ({ board: result.value.board, sprint }))
-        )
+          : before.filter(item => item.board.id === boards[index].id)
+      )
       const uniqueItems = Array.from(
         new Map(items.map(item => [item.sprint.id, item])).values()
       ).sort((left, right) => {
@@ -327,8 +292,9 @@ export function SprintBoard({
         return sprintTimestamp(right.sprint) - sprintTimestamp(left.sprint)
       })
       if (requestId !== catalogRequestRef.current) return
-      setCatalog(uniqueItems)
-      const saved = localStorage.getItem('hrs-sprint-selection')
+      setCatalog(current => (JSON.stringify(current) === JSON.stringify(uniqueItems) ? current : uniqueItems))
+      setNotRefreshed(current => ({ ...current, sprints: uniqueItems.length ? missingSprints(boardResults, sprintResults) : undefined }))
+      const saved = cacheRef.current.sprintSelection
       setSprintSelection(current => {
         const preferred =
           uniqueItems.find(item => sprintSelectionValue(item) === current) ??
@@ -344,11 +310,14 @@ export function SprintBoard({
         })
         return nextSelection
       })
-      if (!uniqueItems.length) setError('No active or past Jira sprints were found.')
+      if (!uniqueItems.length) {
+        const failed = sprintResults.find(result => result.status === 'rejected') ?? refused
+        setError({ ...sprintProblem(failed?.reason ?? new Error('No active or past Jira sprints were found.')), from: 'catalog', isEmpty: !failed })
+      }
     })()
       .catch(reason => {
         if (requestId === catalogRequestRef.current) {
-          setError(reason instanceof Error ? reason.message : String(reason))
+          setError({ ...sprintProblem(reason), from: 'catalog' })
         }
       })
       .finally(() => {
@@ -374,7 +343,8 @@ export function SprintBoard({
   ) {
     const requestId = ++supabaseUsageRequestRef.current
     setSupabaseUsageError(null)
-    if (!issues.length) {
+    if (!issues.length || !supabaseConnected || !currentEmployeeId) {
+      setSupabaseUsage(issues.length ? null : {})
       setLoadingSupabaseUsage(false)
       return null
     }
@@ -397,11 +367,20 @@ export function SprintBoard({
         requestId !== supabaseUsageRequestRef.current ||
         issueRequestId !== issueRequestRef.current
       ) {
-        return
+        // A newer reading shows the hours. Whoever pressed still has to know who has confirmed.
+        return Object.fromEntries(results.map(usage => [usage.issueKey, usage]))
       }
-      const nextUsage = Object.fromEntries(results.map(usage => [usage.issueKey, usage]))
-      setSupabaseUsage(nextUsage)
       const cache = readSprintBoardCache()
+      const known = cache.views[selectionKey]?.supabaseUsage
+      const nextUsage: Record<string, SprintTaskHours> = Object.fromEntries(
+        results.map(usage => {
+          // Until the new totals arrive the last ones stay, unless somebody reported in between.
+          const before = known?.[usage.issueKey]
+          const unchanged = before?.taskId === usage.taskId && before.usedSeconds === usage.usedSeconds
+          return [usage.issueKey, { ...usage, totalMinutes: unchanged ? before.totalMinutes : undefined }]
+        })
+      )
+      setSupabaseUsage(nextUsage)
       writeSprintBoardCache({
         ...cache,
         sprintSelection: selectionKey,
@@ -411,21 +390,18 @@ export function SprintBoard({
             backlogIssues: cachedBacklogIssues,
             sprintIssues: cachedSprintIssues,
             supabaseUsage: nextUsage,
-            savedAt: new Date().toISOString()
+            savedAt: cache.views[selectionKey]?.savedAt ?? new Date().toISOString()
           }
         }
       })
+      void loadWholeTasks(nextUsage, selectionKey)
       return nextUsage
     } catch (reason) {
       if (
         requestId === supabaseUsageRequestRef.current &&
         issueRequestId === issueRequestRef.current
       ) {
-        setSupabaseUsageError(
-          `Supabase task hours could not be loaded: ${
-            reason instanceof Error ? reason.message : String(reason)
-          }`
-        )
+        setSupabaseUsageError(sprintProblem(reason, 'The team data'))
       }
     } finally {
       if (requestId === supabaseUsageRequestRef.current) setLoadingSupabaseUsage(false)
@@ -433,11 +409,34 @@ export function SprintBoard({
     return null
   }
 
+  // A budget covers the whole task, so it is compared with everything ever reported on it. Only the very
+  // answer these totals belong to is completed: a newer one, or another sprint, asks for its own.
+  async function loadWholeTasks(usage: Record<string, SprintTaskHours>, selectionKey: string) {
+    const totals = await loadTaskUsage(Object.values(usage).map(task => task.taskId))
+    const complete = Object.fromEntries(
+      Object.entries(usage).map(([issueKey, task]) => [
+        issueKey,
+        { ...task, totalMinutes: totals[task.taskId] ?? null }
+      ])
+    )
+    setSupabaseUsage(current => (current === usage ? complete : current))
+    const cache = readSprintBoardCache()
+    const view = cache.views[selectionKey]
+    if (view?.supabaseUsage !== usage) return
+    writeSprintBoardCache({
+      ...cache,
+      views: { ...cache.views, [selectionKey]: { ...view, supabaseUsage: complete } }
+    })
+  }
+
   async function refreshIssues(options: { quiet?: boolean } = {}) {
     if (!selectedBoard || !selectedSprint || !sprintSelection) return
     const requestId = ++issueRequestRef.current
-    if (!options.quiet) setLoadingIssues(true)
-    setError(null)
+    if (!options.quiet) {
+      awaited.current = true
+      setLoadingIssues(true)
+      setError(null)
+    }
     try {
       const [backlog, sprint] = await Promise.all([
         selectedSprint.state === 'active'
@@ -448,8 +447,15 @@ export function SprintBoard({
       if (requestId !== issueRequestRef.current) return
       setBacklogIssues(backlog)
       setSprintIssues(sprint)
+      setIssuesOf(sprintSelection)
+      setNotRefreshed(current => ({ ...current, issues: undefined }))
+      // The answer to a press stays, unless its issue has moved on since.
+      const status = (key?: string) => [...backlog, ...sprint].find(issue => issue.key === key)?.statusCategoryKey
+      setError(current => (current?.from === 'issues' || (current?.status && current.status !== status(current.issueKey)) ? null : current))
+      const opened = openDetails.current
+      if (opened && [...backlog, ...sprint].some(issue => issue.key === opened)) void loadDetails(opened)
       const cache = readSprintBoardCache()
-      const previousUsage = cache.views[sprintSelection]?.supabaseUsage ?? supabaseUsage
+      const previousUsage = cache.views[sprintSelection]?.supabaseUsage ?? null
       writeSprintBoardCache({
         ...cache,
         sprintSelection,
@@ -473,27 +479,43 @@ export function SprintBoard({
       )
     } catch (reason) {
       if (requestId === issueRequestRef.current) {
-        setError(reason instanceof Error ? reason.message : String(reason))
+        const problem = sprintProblem(reason)
+        const readAt = readSprintBoardCache().views[sprintSelection]?.savedAt
+        if (awaited.current || !readAt) setError({ ...problem, from: 'issues' })
+        else {
+          const now = dateInIsrael(new Date().toISOString())!
+          const since = momentLabel(readAt, now).replace(`${dayLabel(now)}, `, '')
+          setNotRefreshed(current => ({ ...current, issues: { ...problem, text: `Not refreshed since ${since}. ${problem.text}` } }))
+        }
       }
     } finally {
-      if (requestId === issueRequestRef.current && !options.quiet) setLoadingIssues(false)
+      if (requestId === issueRequestRef.current) {
+        awaited.current = false
+        setLoadingIssues(false)
+      }
     }
   }
 
   useEffect(() => {
-    if (!sprintSelection || !selectedCatalogItem) return
-    localStorage.setItem('hrs-sprint-selection', sprintSelection)
+    if (!sprintSelection) return
+    setError(null)
+    setNotRefreshed(current => ({ ...current, issues: undefined }))
     setSuccess(null)
     setUndoAction(null)
+  }, [sprintSelection])
+
+  useEffect(() => {
+    if (!sprintSelection || !selectedCatalogItem) return
     const cachedView = readSprintBoardCache().views[sprintSelection]
     if (cachedView) {
       setBacklogIssues(cachedView.backlogIssues)
       setSprintIssues(cachedView.sprintIssues)
       setSupabaseUsage(cachedView.supabaseUsage)
+      setIssuesOf(sprintSelection)
     } else {
       setBacklogIssues([])
       setSprintIssues([])
-      setSupabaseUsage({})
+      setSupabaseUsage(null)
     }
     void refreshIssues({ quiet: Boolean(cachedView) })
   }, [sprintSelection, selectedCatalogItem, supabaseConnected])
@@ -505,6 +527,10 @@ export function SprintBoard({
     }, 60 * 1000)
     return () => window.clearInterval(intervalId)
   }, [selectedCatalogItem, supabaseConnected])
+
+  useEffect(() => {
+    if (shown) void refreshIssues({ quiet: true })
+  }, [shown])
 
   const issuesByColumn = useMemo<Record<SprintColumn, JiraSprintIssue[]>>(
     () => ({
@@ -518,7 +544,7 @@ export function SprintBoard({
   const reporterOptions = useMemo(() => {
     const reporters = new Map<number, { employeeName: string; seconds: number }>()
     const visibleIssueKeys = new Set([...backlogIssues, ...sprintIssues].map(issue => issue.key))
-    for (const [issueKey, usage] of Object.entries(supabaseUsage)) {
+    for (const [issueKey, usage] of Object.entries(supabaseUsage ?? {})) {
       if (!visibleIssueKeys.has(issueKey)) continue
       for (const employee of usage.employees) {
         const existing = reporters.get(employee.employeeId)
@@ -528,19 +554,19 @@ export function SprintBoard({
         })
       }
     }
-    return Array.from(reporters.entries())
-      .map(([employeeId, reporter]) => ({
-        value: String(employeeId),
-        label: `${reporter.employeeName} · ${formatSeconds(reporter.seconds)}`,
-        employeeName: reporter.employeeName
+    return distinctPeople(Array.from(reporters, ([employeeId, reporter]) => ({ id: String(employeeId), name: reporter.employeeName })))
+      .map(person => ({
+        value: person.id,
+        label: person.name,
+        note: clock((reporters.get(Number(person.id))?.seconds ?? 0) / 60)
       }))
-      .sort((left, right) => left.employeeName.localeCompare(right.employeeName))
+      .sort((left, right) => left.label.localeCompare(right.label))
   }, [backlogIssues, sprintIssues, supabaseUsage])
   const filteredIssuesByColumn = useMemo<Record<SprintColumn, JiraSprintIssue[]>>(() => {
     if (!reporterFilter) return issuesByColumn
     const employeeId = Number(reporterFilter)
     const matchesReporter = (issue: JiraSprintIssue) =>
-      supabaseUsage[issue.key]?.employees.some(employee => employee.employeeId === employeeId) ??
+      supabaseUsage?.[issue.key]?.employees.some(employee => employee.employeeId === employeeId) ??
       false
     return {
       backlog: issuesByColumn.backlog.filter(matchesReporter),
@@ -570,18 +596,29 @@ export function SprintBoard({
     if (value) localStorage.setItem(`hrs-sprint-reporter:${sprintSelection}`, value)
     else localStorage.removeItem(`hrs-sprint-reporter:${sprintSelection}`)
   }
+  // The hours of the sprint, and apart from them the whole tasks against their budgets. A task without a
+  // budget is left out of both sides, and one unknown total makes the sum unknown instead of too low.
   const sprintHourTotals = useMemo(() => {
-    return sprintIssues.reduce(
-      (totals, issue) => {
-        const usage = supabaseUsage[issue.key]
-        totals.usedSeconds += usage?.usedSeconds ?? 0
-        totals.budgetSeconds += usage?.budgetSeconds ?? issue.estimateSeconds ?? 0
-        return totals
-      },
-      { usedSeconds: 0, budgetSeconds: 0 }
-    )
+    let sprintSeconds = 0
+    let budgetMinutes = 0
+    let usedMinutes: number | null | undefined = 0
+    for (const issue of sprintIssues) {
+      const usage = supabaseUsage?.[issue.key]
+      if (!usage) continue
+      sprintSeconds += usage.usedSeconds
+      const budget = taskBudget(issue, usage).minutes
+      if (!budget) continue
+      budgetMinutes += budget
+      if (usage.totalMinutes === null) usedMinutes = null
+      else if (usage.totalMinutes === undefined) usedMinutes = usedMinutes === null ? null : undefined
+      else if (typeof usedMinutes === 'number') usedMinutes += usage.totalMinutes
+    }
+    return {
+      sprint: clock(sprintSeconds / 60),
+      budget: budgetMinutes ? usedOf(usedMinutes, budgetMinutes) : '',
+      tone: usedMinutes === null ? ' tu-muted' : (usedMinutes ?? 0) > budgetMinutes ? ' tu-bad' : ''
+    }
   }, [sprintIssues, supabaseUsage])
-  const remainingSprintDays = selectedSprint ? getRemainingSprintDays(selectedSprint) : null
   const visibleColumns: SprintColumn[] = isPastSprint
     ? ['todo', 'indeterminate', 'done']
     : ['backlog', 'todo', 'indeterminate', 'done']
@@ -643,9 +680,9 @@ export function SprintBoard({
         }
         if (issue.statusCategoryKey !== target) await transitionToColumn(issue.key, target)
       }
-      setSuccess(`${issue.key} moved from ${COLUMN_LABELS[source]} to ${COLUMN_LABELS[target]}.`)
+      setSuccess(`${issue.key} moved from ${COLUMN_LABELS[source]} to ${COLUMN_LABELS[target]}`)
       setUndoAction({
-        label: `Undo ${issue.key} move`,
+        label: `Undo the move of ${issue.key}`,
         run: async () => {
           if (source === 'backlog') {
             if (target !== 'backlog' && issue.statusCategoryKey !== target) {
@@ -667,7 +704,7 @@ export function SprintBoard({
     } catch (reason) {
       setBacklogIssues(previousBacklog)
       setSprintIssues(previousSprint)
-      setError(reason instanceof Error ? reason.message : String(reason))
+      setError(pressProblem(`${issue.key} was not moved.`, reason))
     } finally {
       setMutationLoading(false)
       setDragState(null)
@@ -703,9 +740,9 @@ export function SprintBoard({
     setError(null)
     try {
       await window.hrs.rankJiraIssues({ issueKeys: [issueKey], rankBeforeIssue: targetIssueKey })
-      setSuccess(`${issueKey} reordered in ${COLUMN_LABELS[column]}.`)
+      setSuccess(`${issueKey} has a new place in ${COLUMN_LABELS[column]}`)
       setUndoAction({
-        label: `Undo ${issueKey} reorder`,
+        label: `Undo the new place of ${issueKey}`,
         run: async () => {
           await window.hrs.rankJiraIssues({
             issueKeys: [issueKey],
@@ -720,7 +757,7 @@ export function SprintBoard({
       await refreshIssues({ quiet: true })
     } catch (reason) {
       await refreshIssues({ quiet: true })
-      setError(reason instanceof Error ? reason.message : String(reason))
+      setError(pressProblem(`${issueKey} was not moved.`, reason))
     } finally {
       setMutationLoading(false)
       setDragState(null)
@@ -734,11 +771,11 @@ export function SprintBoard({
     setError(null)
     try {
       await undoAction.run()
-      setSuccess(`${undoAction.label} completed.`)
+      setSuccess('Undone')
       setUndoAction(null)
       await refreshIssues({ quiet: true })
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason))
+      setError(pressProblem('Not undone.', reason))
     } finally {
       setMutationLoading(false)
     }
@@ -763,26 +800,29 @@ export function SprintBoard({
             : item
         )
       )
-      setSuccess(`${issue.key} moved to In Progress.`)
+      setSuccess(`${issue.key} is in progress now`)
       await refreshIssues({ quiet: true })
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason))
+      setError(pressProblem('Not started.', reason, issue))
     } finally {
       setStartLoadingKey(null)
     }
   }
 
-  async function toggleEmployeeCompletion(issue: JiraSprintIssue, usage: SupabaseSprintTaskUsage) {
+  /** `again`: everybody has confirmed, and only the step in Jira is missing. */
+  async function toggleEmployeeCompletion(issue: JiraSprintIssue, usage: SupabaseSprintTaskUsage, again = false) {
     if (!selectedSprint || !sprintSelection || isPastSprint || issue.statusCategoryKey === 'done') {
       return
     }
     const reporter = usage.employees.find(employee => employee.employeeId === currentEmployeeId)
     if (!reporter) return
-    const nextCompleted = !reporter.completedAt
+    const nextCompleted = again || !reporter.completedAt
     setCompletionLoadingKey(issue.key)
     setError(null)
+    let failed = 'Not saved.'
+    let service = 'The team data'
     try {
-      await window.hrs.setSupabaseSprintTaskCompletion(usage.taskId, nextCompleted)
+      if (!again) await window.hrs.setSupabaseSprintTaskCompletion(usage.taskId, nextCompleted)
       const updatedUsage = await loadSupabaseUsage(
         [...backlogIssues, ...sprintIssues],
         selectedSprint,
@@ -792,40 +832,49 @@ export function SprintBoard({
         sprintIssues
       )
       const nextTaskUsage = updatedUsage?.[issue.key]
+      if (nextCompleted && !nextTaskUsage) {
+        setError({ text: 'Your confirmation is saved, but it is not known who else has confirmed. Press the button again.', from: 'press', issueKey: issue.key, status: issue.statusCategoryKey })
+        return
+      }
       const consensusReached = Boolean(
         nextCompleted &&
           nextTaskUsage &&
           nextTaskUsage.completionRequiredCount > 0 &&
           nextTaskUsage.completionCount >= nextTaskUsage.completionRequiredCount
       )
+      // Without that last step the row itself says what was saved: Done confirmed, or Mark done again.
       if (consensusReached) {
+        failed = 'Everybody has confirmed, but the work item did not move to Done.'
+        service = 'Jira'
         await window.hrs.completeJiraSprintIssueByConsensus({
           issueKey: issue.key,
           taskId: usage.taskId
         })
-        setSuccess(`${issue.key} moved to Done after every reporter confirmed completion.`)
+        setSuccess(`${issue.key} is done: everybody who reported hours confirmed it`)
         await refreshIssues({ quiet: true })
-      } else {
-        setSuccess(
-          nextCompleted
-            ? `${currentEmployeeName || 'You'} marked ${issue.key} done.`
-            : `${currentEmployeeName || 'Your'} completion confirmation was removed.`
-        )
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason))
+      setError(pressProblem(failed, reason, issue, service))
     } finally {
       setCompletionLoadingKey(null)
     }
   }
 
   async function toggleIssueDetails(issueKey: string) {
+    // The answer to a press goes with its row.
+    if (error?.issueKey) setError(null)
     if (expandedIssueKey === issueKey) {
+      openDetails.current = null
       setExpandedIssueKey(null)
       return
     }
+    openDetails.current = issueKey
     setExpandedIssueKey(issueKey)
-    if (detailsByIssue[issueKey] || detailsLoadingKey === issueKey) return
+    await loadDetails(issueKey)
+  }
+
+  async function loadDetails(issueKey: string) {
+    const requestId = ++detailsRequest.current
     setDetailsLoadingKey(issueKey)
     setDetailsErrorByIssue(previous => {
       const next = { ...previous }
@@ -834,570 +883,351 @@ export function SprintBoard({
     })
     try {
       const details = await window.hrs.getJiraSprintIssueDetails(issueKey)
+      if (requestId !== detailsRequest.current) return
       setDetailsByIssue(previous => ({ ...previous, [issueKey]: details }))
+      setDetailsUpdated(previous => ({ ...previous, [issueKey]: new Date().toISOString() }))
     } catch (reason) {
+      if (requestId !== detailsRequest.current) return
       setDetailsErrorByIssue(previous => ({
         ...previous,
-        [issueKey]: reason instanceof Error ? reason.message : String(reason)
+        [issueKey]: sprintProblem(reason).text
       }))
     } finally {
-      setDetailsLoadingKey(current => (current === issueKey ? null : current))
+      if (requestId === detailsRequest.current) setDetailsLoadingKey(null)
     }
   }
 
-  function renderIssueCard(issue: JiraSprintIssue, column: SprintColumn) {
-    const linked = linkedKeys.has(issue.key.toUpperCase())
-    const usage = supabaseUsage[issue.key]
-    const loggedSeconds = usage?.usedSeconds ?? 0
-    const budgetSeconds = usage?.budgetSeconds ?? issue.estimateSeconds
-    const remainingSeconds = Math.max(0, budgetSeconds - loggedSeconds)
-    const currentReporter = usage?.employees.find(
-      employee => employee.employeeId === currentEmployeeId
-    )
-    const details = detailsByIssue[issue.key]
-    const detailsExpanded = expandedIssueKey === issue.key
-    return (
-      <Card
-        key={issue.key}
-        data-issue-key={issue.key}
-        data-column={column}
-        withBorder
-        radius="md"
-        className={`sprint-issue-card${dragState?.issueKey === issue.key ? ' is-dragging' : ''}`}
-        draggable={!mutationLoading && !isReadOnly}
-        onDragStart={event => {
-          if (isReadOnly) return
-          event.dataTransfer.effectAllowed = 'move'
-          event.dataTransfer.setData('text/plain', issue.key)
-          setDragState({ issueKey: issue.key, source: column })
-        }}
-        onDragEnd={() => {
-          setDragState(null)
-          setDragOverColumn(null)
-        }}
-        onDragOver={event => {
-          if (isReadOnly) return
-          event.preventDefault()
-          event.stopPropagation()
-        }}
-        onDrop={event => {
-          event.preventDefault()
-          event.stopPropagation()
-          if (!dragState || isReadOnly) return
-          if (dragState.source === column) void rankIssue(dragState.issueKey, issue.key, column)
-          else void moveIssue(dragState.issueKey, dragState.source, column)
-        }}
-      >
-        <Stack gap={8}>
-          <Group justify="space-between" align="center" wrap="nowrap">
-            <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
-              {!isReadOnly ? <IconGripVertical size={15} className="sprint-card-grip" /> : null}
-              <Text size="xs" fw={800} className="sprint-issue-key">
-                {issue.key}
-              </Text>
-            </Group>
-            {linked ? <Badge size="xs" variant="light" color="cyan">HRS linked</Badge> : null}
-          </Group>
-          <Text size="sm" fw={700} lineClamp={2} className="sprint-issue-summary">
-            {issue.summary}
-          </Text>
-          <Text size="xs" c="dimmed" truncate>
-            Assigned to {issue.assigneeName || 'Unassigned'}
-          </Text>
-
-          <div className="sprint-worklog-section">
-            <Group justify="space-between" align="center" mb={5} wrap="nowrap">
-              <Group gap={5} wrap="nowrap">
-                <IconUsers size={13} />
-                <Text size="xs" fw={800}>Supabase reported hours</Text>
-                {loadingSupabaseUsage && !usage ? <Loader size={11} /> : null}
-              </Group>
-              {usage?.completionAvailable && usage.completionRequiredCount > 0 ? (
-                <Badge size="xs" variant="light" color="teal">
-                  {usage.completionCount}/{usage.completionRequiredCount} done
-                </Badge>
-              ) : null}
-            </Group>
-            {usage?.employees.length ? (
-              <Stack gap={4}>
-                {usage.employees.map(employee => (
-                  <Group
-                    key={`${issue.key}:${employee.employeeId}`}
-                    justify="space-between"
-                    align="center"
-                    wrap="nowrap"
-                    className="sprint-contributor-row"
-                    aria-label={`${employee.employeeName} reported ${formatSeconds(employee.seconds)} from Supabase`}
-                  >
-                    <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
-                      <span className="sprint-contributor-avatar" aria-hidden="true">
-                        {employee.employeeName.trim().charAt(0).toUpperCase() || '?'}
-                      </span>
-                      <Text size="xs" truncate>{employee.employeeName}</Text>
-                    </Group>
-                    <Stack gap={1} align="flex-end" className="sprint-contributor-completion">
-                      <Text size="xs" fw={800} className="sprint-contributor-hours">
-                        {formatSeconds(employee.seconds)}
-                      </Text>
-                      {employee.completedAt ? (
-                        <Text size="xs" c="teal">
-                          Done {formatCompletionDate(employee.completedAt)}
-                        </Text>
-                      ) : (
-                        <Text size="xs" c="dimmed">Not confirmed</Text>
-                      )}
-                    </Stack>
-                  </Group>
-                ))}
-              </Stack>
-            ) : loadingSupabaseUsage && !usage ? (
-              <Text size="xs" c="dimmed">Loading Supabase contributors…</Text>
-            ) : !supabaseConnected ? (
-              <Text size="xs" c="dimmed">Connect Supabase to see reported hours</Text>
-            ) : !usage ? (
-              <Text size="xs" c="dimmed">Not linked to a Supabase shared task</Text>
-            ) : (
-              <Text size="xs" c="dimmed">No reported hours</Text>
-            )}
-          </div>
-
-          {usage ? (
-            <Group justify="space-between" align="center" wrap="nowrap" gap="xs">
-              <Tooltip
-                label={`${formatSeconds(budgetSeconds)} ${usage.budgetSeconds !== null ? 'Supabase task budget' : 'Jira original estimate'}`}
-                withArrow
-              >
-                <Group gap={4} wrap="nowrap" className="sprint-card-time">
-                  <IconClock size={12} />
-                  <Text size="xs">Logged {formatSeconds(loggedSeconds)}</Text>
-                </Group>
-              </Tooltip>
-              <Badge size="sm" variant="light" color={remainingSeconds > 0 ? 'yellow' : 'teal'}>
-                {formatSeconds(remainingSeconds)} remaining
-              </Badge>
-            </Group>
-          ) : (
-            <Text size="xs" c="dimmed">
-              Supabase totals unavailable
-            </Text>
-          )}
-
-          <Group justify="space-between" align="center" gap={6} wrap="wrap" className="sprint-card-actions">
-            <Group gap={5} wrap="wrap">
-              {!isPastSprint && issue.statusCategoryKey === 'todo' ? (
-                <Button
-                  size="compact-xs"
-                  variant="light"
-                  leftSection={<IconPlayerPlay size={13} />}
-                  loading={startLoadingKey === issue.key}
-                  onClick={() => void startEmployeeWork(issue)}
-                >
-                  Start work
-                </Button>
-              ) : null}
-              {!isPastSprint &&
-              issue.statusCategoryKey !== 'done' &&
-              usage?.completionAvailable &&
-              currentReporter ? (
-                <Button
-                  size="compact-xs"
-                  variant={currentReporter.completedAt ? 'filled' : 'light'}
-                  color="teal"
-                  leftSection={<IconCircleCheck size={13} />}
-                  loading={completionLoadingKey === issue.key}
-                  onClick={() => void toggleEmployeeCompletion(issue, usage)}
-                >
-                  {currentReporter.completedAt ? 'Done confirmed' : 'Mark done'}
-                </Button>
-              ) : null}
-            </Group>
-            <Button
-              size="compact-xs"
-              variant="subtle"
-              leftSection={<IconMessageCircle size={13} />}
-              rightSection={
-                detailsExpanded ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />
-              }
-              aria-expanded={detailsExpanded}
-              onClick={() => void toggleIssueDetails(issue.key)}
-            >
-              Details
-            </Button>
-          </Group>
-
-          {!isPastSprint &&
-          usage?.completionAvailable &&
-          usage.employees.length > 0 &&
-          !currentReporter &&
-          issue.statusCategoryKey !== 'done' ? (
-            <Text size="xs" c="dimmed">
-              Report hours on this task before confirming completion.
-            </Text>
-          ) : null}
-
-          {!usage?.completionAvailable && usage ? (
-            <Text size="xs" c="yellow">
-              Apply Supabase migration 005 to enable shared completion confirmations.
-            </Text>
-          ) : null}
-
-          <Collapse in={detailsExpanded} transitionDuration={180}>
-            <div className="sprint-issue-details">
-              {detailsLoadingKey === issue.key ? (
-                <Group gap="xs">
-                  <Loader size="xs" />
-                  <Text size="xs" c="dimmed">Loading Jira details…</Text>
-                </Group>
-              ) : detailsErrorByIssue[issue.key] ? (
-                <Text size="xs" c="red">{detailsErrorByIssue[issue.key]}</Text>
-              ) : details ? (
-                <Stack gap="sm">
-                  <div>
-                    <Text size="xs" fw={800}>Description</Text>
-                    <Text size="xs" c="dimmed" className="sprint-detail-description">
-                      {details.description || 'No Jira description.'}
-                    </Text>
-                  </div>
-                  <div>
-                    <Group gap={5} mb={5}>
-                      <IconPaperclip size={13} />
-                      <Text size="xs" fw={800}>Attachments · {details.attachments.length}</Text>
-                    </Group>
-                    {details.attachments.length ? (
-                      <div className="sprint-detail-attachments">
-                        {details.attachments.map(attachment => (
-                          <button
-                            key={attachment.id}
-                            type="button"
-                            className="sprint-detail-attachment"
-                            aria-label={`Open Jira attachment ${attachment.name}`}
-                            onClick={() =>
-                              void window.hrs.openJiraAttachment({
-                                id: attachment.id,
-                                filename: attachment.name
-                              })
-                            }
-                          >
-                            {attachment.previewDataUrl ? (
-                              <img src={attachment.previewDataUrl} alt="" />
-                            ) : (
-                              <IconPaperclip size={18} />
-                            )}
-                            <span>{attachment.name}</span>
-                          </button>
-                        ))}
-                      </div>
-                    ) : (
-                      <Text size="xs" c="dimmed">No attachments.</Text>
-                    )}
-                  </div>
-                  <div>
-                    <Group gap={5} mb={5}>
-                      <IconMessageCircle size={13} />
-                      <Text size="xs" fw={800}>Comments · {details.comments.length}</Text>
-                    </Group>
-                    {details.comments.length ? (
-                      <Stack gap={5}>
-                        {details.comments.map(comment => (
-                          <div key={comment.id} className="sprint-detail-comment">
-                            <Group justify="space-between" gap={6} wrap="nowrap">
-                              <Text size="xs" fw={800} truncate>{comment.authorName}</Text>
-                              <Text size="xs" c="dimmed">
-                                {formatCompletionDate(comment.createdAt)}
-                              </Text>
-                            </Group>
-                            <Text size="xs" className="sprint-detail-comment-text">
-                              {comment.text || 'Attachment'}
-                            </Text>
-                          </div>
-                        ))}
-                      </Stack>
-                    ) : (
-                      <Text size="xs" c="dimmed">No comments.</Text>
-                    )}
-                  </div>
-                </Stack>
-              ) : null}
-            </div>
-          </Collapse>
-        </Stack>
-      </Card>
-    )
+  /** An answer to a press: what did not happen, then why. */
+  function pressProblem(what: string, reason: unknown, issue?: JiraSprintIssue, service?: string): SprintError {
+    const problem = sprintProblem(reason, service)
+    return { ...problem, text: `${what} ${problem.text}`, from: 'press', issueKey: issue?.key, status: issue?.statusCategoryKey }
   }
 
+  // A press can move its issue to another column. The keyboard then goes on from the line that says so.
+  const pressedKey = startLoadingKey ?? completionLoadingKey
+  useEffect(() => {
+    if (!pressedKey) keepFocus(said.current)
+  }, [pressedKey])
+
+  function chooseColumn(column: SprintColumn) {
+    setCompactColumn(column)
+    if (column === compactColumn) return
+    // What was done is told once, where it was done. So is what did not work.
+    setSuccess(null)
+    setError(current => (current?.issueKey ? null : current))
+  }
+
+  function moveOnTrack(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const at = visibleColumns.indexOf(compactColumn)
+    const last = visibleColumns.length - 1
+    const next = { ArrowRight: at === last ? 0 : at + 1, ArrowDown: at === last ? 0 : at + 1, ArrowLeft: at ? at - 1 : last, ArrowUp: at ? at - 1 : last, Home: 0, End: last }[event.key]
+    if (next === undefined) return
+    event.preventDefault()
+    chooseColumn(visibleColumns[next])
+    event.currentTarget.querySelectorAll('button')[next]?.focus()
+  }
+
+  const today = dateInIsrael(new Date().toISOString())!
+  const settings = (service: 'jira' | 'team') => onSettings ? <button type="button" className="tu-link" onClick={() => onSettings(service)}>Open Settings</button> : null
   const closeButton = compact ? null : (
-    <Tooltip label="Close" withArrow>
-      <ActionIcon
-        className="sprint-close-button"
-        size="lg"
-        radius="xl"
-        variant="subtle"
-        aria-label="Close Sprint Board"
-        title="Close Sprint Board"
-        onClick={onClose}
-      >
-        <IconX size={22} />
-      </ActionIcon>
-    </Tooltip>
+    <button type="button" className="tu-icon sprint-close-button" aria-label="Close Sprint Board" title="Close Sprint Board" onClick={onClose}>
+      <IconX size={18} />
+    </button>
   )
+  const root = `tu sprint-board-root${compact ? ' is-compact' : ''}`
 
   if (!jiraStatus?.configured) {
     return (
-      <>
+      <div className={root}>
         {closeButton}
-        <Card
-          withBorder
-          radius="lg"
-          className={`sprint-empty-state${compact ? ' is-compact' : ''}`}
-        >
-          <Stack align="center" gap="sm">
-            <IconRoute size={36} />
-            <Text fw={800}>Connect Jira to manage sprints</Text>
-            <Text size="sm" c="dimmed" ta="center">
-              Connect Jira from HRS Desktop settings, then reopen the Sprint Board.
-            </Text>
-          </Stack>
-        </Card>
+        {jiraKnown ? <div className="tu-note">Sprint needs Jira. {settings('jira')}</div> : (
+          // Nobody is sent to Settings before it is known that Jira is not connected.
+          <div className="tu-note" role="status">
+            Jira has not answered yet.{' '}
+            {onAskJira ? (
+              <button type="button" className="tu-link" aria-disabled={askingJira} onClick={() => {
+                if (askingJira) return
+                setAskingJira(true)
+                void onAskJira().finally(() => setAskingJira(false))
+              }}>
+                {askingJira ? 'Trying…' : 'Try again'}
+              </button>
+            ) : null}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  const hasIssues = issuesOf === sprintSelection && Boolean(selectedSprint)
+  const openIsShown = displayedColumns.some(column => filteredIssuesByColumn[column].some(issue => issue.key === expandedIssueKey))
+  const inRow = error?.issueKey && error.issueKey === expandedIssueKey && openIsShown ? error : null
+  const person = reporterOptions.find(option => option.value === reporterFilter)
+  /** A note about the same is on the screen already when somebody asked for the refresh. */
+  const old = error && error.from !== 'press' ? undefined : notRefreshed.issues ?? notRefreshed.sprints
+
+  function renderIssue(issue: JiraSprintIssue, column: SprintColumn) {
+    const usage = supabaseUsage?.[issue.key]
+    const isOpen = expandedIssueKey === issue.key
+    const linked = linkedKeys.has(issue.key.toUpperCase())
+    return (
+      <SprintIssue
+        key={issue.key}
+        issue={issue}
+        usage={usage}
+        noHours={!supabaseUsage ? '' : linked ? 'The hours of its shared task are not available to you' : 'Not linked to a shared task, so its hours are not known here'}
+        currentEmployeeId={currentEmployeeId}
+        isPastSprint={isPastSprint}
+        today={today}
+        open={isOpen}
+        onToggle={() => void toggleIssueDetails(issue.key)}
+        starting={startLoadingKey === issue.key}
+        onStart={() => void startEmployeeWork(issue)}
+        confirming={completionLoadingKey === issue.key}
+        onConfirm={(task, again) => toggleEmployeeCompletion(issue, task, again)}
+        problem={isOpen ? inRow : null}
+        onSettings={onSettings}
+        details={{
+          details: detailsByIssue[issue.key],
+          loading: detailsLoadingKey === issue.key,
+          problem: detailsErrorByIssue[issue.key],
+          readAt: detailsUpdated[issue.key],
+          retry: () => void loadDetails(issue.key)
+        }}
+        row={{
+          'data-issue-key': issue.key,
+          'data-column': column,
+          className: dragState?.issueKey === issue.key ? 'is-dragging' : isReadOnly ? '' : 'is-movable',
+          draggable: !mutationLoading && !isReadOnly,
+          onDragStart: event => {
+            if (isReadOnly) return
+            event.dataTransfer.effectAllowed = 'move'
+            event.dataTransfer.setData('text/plain', issue.key)
+            setDragState({ issueKey: issue.key, source: column })
+          },
+          onDragEnd: () => {
+            setDragState(null)
+            setDragOverColumn(null)
+          },
+          onDragOver: event => {
+            if (isReadOnly) return
+            event.preventDefault()
+            event.stopPropagation()
+          },
+          onDrop: event => {
+            event.preventDefault()
+            event.stopPropagation()
+            if (!dragState || isReadOnly) return
+            if (dragState.source === column) void rankIssue(dragState.issueKey, issue.key, column)
+            else void moveIssue(dragState.issueKey, dragState.source, column)
+          }
+        }}
+      />
+    )
+  }
+
+  /** What stands in a column without issues: why, and the way out when there is one. */
+  function renderEmpty(column: SprintColumn): ReactNode {
+    if (!hasIssues) return null
+    if (person && issuesByColumn[column].length) {
+      return (
+        <p className="sprint-empty tu-muted">
+          No work item here has hours of <bdi>{person.label}</bdi>.{' '}
+          <button type="button" className="tu-link" onClick={() => changeReporterFilter(null)}>Show everybody</button>
+        </p>
+      )
+    }
+    const text = !isReadOnly
+      ? 'Drop work items here'
+      : !sprintIssues.length && !backlogIssues.length
+        ? 'This sprint has no work items yet.'
+        : isPastSprint && column === 'done' ? 'Nothing was done.' : EMPTY_COLUMNS[column]
+    return <p className="sprint-empty tu-muted">{text}</p>
+  }
+
+  function renderHours() {
+    if (!supabaseConnected) return <p className="tu-muted">Hours need the team data. {settings('team')}</p>
+    if (!currentEmployeeId) return <p className="tu-muted">Hours need your employee number. Ask an administrator.</p>
+    const waiting = loadingIssues || loadingSupabaseUsage || (!hasIssues && !error)
+    return (
+      <>
+        {supabaseUsage || !supabaseUsageError ? (
+          <div className="tu-row" title="Work items without a shared task are not counted">
+            <span>Hours this sprint{person ? ', everybody' : ''}</span>
+            <span className={`tu-num tu-end${supabaseUsage ? '' : ' tu-muted'}`}>
+              {supabaseUsage ? <Tick>{sprintHourTotals.sprint}</Tick> : waiting ? '…' : 'Unavailable'}
+            </span>
+          </div>
+        ) : null}
+        {supabaseUsage && sprintHourTotals.budget ? (
+          <div className="tu-row" title="Everything reported on these tasks, by everybody and in all months. A task without a budget counts with its Jira estimate.">
+            <span>Budget used, all months</span>
+            <span className={`tu-num tu-end${sprintHourTotals.tone}`}>{sprintHourTotals.budget}</span>
+          </div>
+        ) : null}
+        {supabaseUsageError ? (
+          <p>
+            <span className="tu-bad">{supabaseUsage ? 'The hours could not be read again. ' : 'The hours did not load. '}{supabaseUsageError.text}</span>{' '}
+            {supabaseUsageError.settings && onSettings
+              ? settings(supabaseUsageError.settings)
+              : <button type="button" className="tu-link" onClick={() => void refreshIssues({ quiet: true })}>Try again</button>}
+          </p>
+        ) : null}
       </>
     )
   }
 
+  const goal = selectedSprint?.goal?.trim()
+  const dates = selectedSprint
+    ? [
+        sprintSpan(dateInIsrael(selectedSprint.startDate), dateInIsrael(selectedSprint.endDate), today),
+        sprintLeft(selectedSprint, today)
+      ].filter(Boolean).join(' · ')
+    : ''
+
   return (
-    <Stack gap={compact ? 'xs' : 'md'} className={`sprint-board-root${compact ? ' is-compact' : ''}`}>
+    <div className={root}>
       {closeButton}
-      <Group justify="space-between" align="flex-start" wrap="wrap" gap="md">
-        <Stack gap={5}>
-          <Group gap="xs">
-            <IconRoute size={22} />
-            <Text fw={900} size={compact ? 'md' : 'xl'}>Jira Sprint Board</Text>
-          </Group>
-          <Text size="sm" c="dimmed">
-            {compact
-              ? canEdit
-                ? 'Review the sprint here, or expand the board to edit Jira cards.'
-                : 'Review the sprint and Supabase hours in this read-only view.'
-              : isPastSprint
-              ? 'Review completed sprint issues and the hours reported by every contributor.'
-              : canEdit
-                ? 'Drag Jira issues between backlog and sprint statuses. Every drop is saved to Jira.'
-                : 'Review the live sprint and Supabase hours. Only managers can edit the board.'}
-          </Text>
-        </Stack>
-        <Group gap="xs" className="sprint-header-actions">
-          {mutationLoading ? <Loader size="sm" /> : null}
-          <Button
-            size="xs"
-            variant="light"
-            leftSection={<IconRefresh size={14} />}
-            loading={!compact && loadingIssues}
-            disabled={!selectedCatalogItem}
-            onClick={() => void refreshIssues()}
-          >
-            Refresh
-          </Button>
-          {compact && onExpand ? (
-            <Button
-              size="xs"
-              variant="light"
-              leftSection={<IconArrowsMaximize size={14} />}
-              onClick={onExpand}
-            >
-              Expand
-            </Button>
-          ) : null}
-        </Group>
-      </Group>
-
-      <Card withBorder radius="lg" className="sprint-board-toolbar">
-        <Group align="flex-end" gap="md" wrap="wrap">
-          <Select
-            label="Sprint"
-            placeholder="Choose a sprint"
-            data={catalog.map(item => ({
-              value: sprintSelectionValue(item),
-              label: `${item.sprint.state === 'active' ? 'Active' : 'Past'} · ${item.sprint.name}`
-            }))}
-            value={sprintSelection}
-            onChange={setSprintSelection}
-            searchable
-            disabled={!catalog.length}
-            rightSection={!compact && loadingCatalog && !catalog.length ? <Loader size={14} /> : undefined}
-            className="sprint-only-select"
-          />
-          <Select
-            label="Reporter"
-            placeholder="All reporters"
-            data={reporterOptions.map(option => ({
-              value: option.value,
-              label: option.label
-            }))}
-            value={reporterFilter}
-            onChange={changeReporterFilter}
-            searchable
-            clearable
-            disabled={!reporterOptions.length}
-            nothingFoundMessage="No Supabase reporters"
-            className="sprint-reporter-select"
-          />
-          {selectedSprint ? (
-            <Stack gap={3} className="sprint-goal-copy">
-              <Badge size="xs" color={isPastSprint ? 'gray' : 'teal'}>
-                {isPastSprint
-                  ? 'Past sprint · Read only'
-                  : canEdit
-                    ? compact
-                      ? 'Manager view · Expand to edit'
-                      : 'Manager editing'
-                    : 'Employee view · Read only'}
-              </Badge>
-              <Text size="xs" c="dimmed" lineClamp={2}>
-                {selectedSprint.goal || 'No sprint goal'}
-              </Text>
-              <Group gap={6} wrap="wrap" className="sprint-date-range">
-                <Badge
-                  size="sm"
-                  variant="light"
-                  color="blue"
-                  leftSection={<IconCalendarEvent size={12} />}
-                >
-                  Start {formatSprintDate(selectedSprint.startDate)}
-                </Badge>
-                <Badge
-                  size="sm"
-                  variant="light"
-                  color={isPastSprint ? 'gray' : 'cyan'}
-                  leftSection={<IconCalendarEvent size={12} />}
-                >
-                  End {formatSprintDate(selectedSprint.endDate)}
-                </Badge>
-                <Badge
-                  size="sm"
-                  variant="light"
-                  color={remainingSprintDays && remainingSprintDays > 0 ? 'yellow' : 'gray'}
-                  leftSection={<IconClock size={12} />}
-                >
-                  {remainingSprintDays === null
-                    ? 'Remaining days not set'
-                    : `${remainingSprintDays} day${remainingSprintDays === 1 ? '' : 's'} remaining`}
-                </Badge>
-                <Badge
-                  size="sm"
-                  variant="light"
-                  color="teal"
-                  leftSection={<IconClock size={12} />}
-                >
-                  Mission hours {formatSeconds(sprintHourTotals.usedSeconds)} used /{' '}
-                  {sprintHourTotals.budgetSeconds > 0
-                    ? formatSeconds(sprintHourTotals.budgetSeconds)
-                    : 'No budget'}
-                </Badge>
-              </Group>
-            </Stack>
-          ) : null}
-        </Group>
-      </Card>
-
-      {error ? <Alert color="red" variant="light" radius="md">{error}</Alert> : null}
-      {supabaseUsageError ? (
-        <Alert color="yellow" variant="light" radius="md">{supabaseUsageError}</Alert>
-      ) : null}
-      {success ? (
-        <Alert color="teal" variant="light" radius="md">
-          <Group justify="space-between" align="center" wrap="wrap">
-            <Text size="sm">{success}</Text>
-            {undoAction ? (
-              <Button
-                size="compact-xs"
-                variant="subtle"
-                aria-label={undoAction.label}
-                title={undoAction.label}
-                leftSection={<IconArrowBackUp size={13} />}
-                onClick={() => void undoLastAction()}
-                loading={mutationLoading}
-              >
-                Undo
-              </Button>
-            ) : null}
-          </Group>
-        </Alert>
-      ) : null}
-
-      {compact ? (
-        <SegmentedControl
-          fullWidth
-          size="xs"
-          value={compactColumn}
-          onChange={value => setCompactColumn(value as SprintColumn)}
-          data={visibleColumns.map(column => ({
-            value: column,
-            label: `${COLUMN_LABELS[column]} ${filteredIssuesByColumn[column].length}`
-          }))}
-          className="sprint-compact-columns-switcher"
-        />
-      ) : null}
-
-      <div
-        className={`sprint-board-columns${isPastSprint ? ' is-past' : ''}${compact ? ' is-compact' : ''}`}
-        aria-busy={loadingIssues || mutationLoading}
-      >
-        {displayedColumns.map(column => {
-          const issues = filteredIssuesByColumn[column]
-          return (
-            <section
-              key={column}
-              data-sprint-column={column}
-              className={[
-                'sprint-column',
-                `is-${column}`,
-                dragOverColumn === column ? 'is-drag-over' : ''
-              ].join(' ').trim()}
-              onDragEnter={event => {
-                if (isReadOnly) return
-                event.preventDefault()
-                setDragOverColumn(column)
-              }}
-              onDragOver={event => {
-                if (isReadOnly) return
-                event.preventDefault()
-                event.dataTransfer.dropEffect = 'move'
-              }}
-              onDragLeave={event => {
-                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-                  setDragOverColumn(current => (current === column ? null : current))
-                }
-              }}
-              onDrop={event => handleColumnDrop(event, column)}
-            >
-              <Group justify="space-between" align="center" className="sprint-column-header">
-                <Text fw={800} size="sm">{COLUMN_LABELS[column]}</Text>
-                <Badge size="xs" variant="light">{issues.length}</Badge>
-              </Group>
-              <Stack gap="xs" className="sprint-column-list">
-                {issues.map(issue => renderIssueCard(issue, column))}
-                {!issues.length ? (
-                  <div className="sprint-column-empty">
-                    <Text size="xs" c="dimmed" ta="center">
-                      {isPastSprint ? 'No issues' : 'Drop issues here'}
-                    </Text>
+      <Slide when={[expandedIssueKey, compactColumn, Boolean(expandedIssueKey && detailsByIssue[expandedIssueKey]), hasIssues, error?.text, old?.text, success].join()}>
+        {catalog.length ? (
+          <section className="tu-card sprint-head">
+            <div className="sprint-fields">
+              <Select
+                {...pickField()}
+                label="Sprint"
+                placeholder="Choose a sprint"
+                nothingFoundMessage="No sprint with this name"
+                comboboxProps={{ ...nameRows.comboboxProps, width: LIST_WIDTH }}
+                data={(['active', 'closed'] as const)
+                  .map(state => ({
+                    group: state === 'active' ? 'Active' : 'Past',
+                    items: catalog.filter(item => item.sprint.state === state).map(item => ({
+                      value: sprintSelectionValue(item),
+                      label: item.sprint.name,
+                      note: sprintSpan(dateInIsrael(item.sprint.startDate), dateInIsrael(item.sprint.endDate), today)
+                    }))
+                  }))
+                  .filter(group => group.items.length)}
+                value={sprintSelection}
+                onChange={setSprintSelection}
+                disabled={!catalog.length}
+              />
+              <Select
+                {...pickField()}
+                label="Hours reported by"
+                nothingFoundMessage="Nobody with this name"
+                comboboxProps={{ ...nameRows.comboboxProps, width: LIST_WIDTH, position: 'bottom-end' }}
+                data={[{ value: EVERYBODY, label: 'Everybody' }, ...reporterOptions]}
+                value={reporterFilter ?? EVERYBODY}
+                onChange={value => changeReporterFilter(value === EVERYBODY ? null : value)}
+                disabled={!reporterOptions.length}
+              />
+            </div>
+            {selectedSprint ? (
+              <>
+                <div className="sprint-about">
+                  {goal ? <p className="sprint-goal" title={goal}>{goal}</p> : null}
+                  <div className="tu-row">
+                    <span className="tu-muted">{dates}</span>
+                    <button type="button" className="tu-link tu-end" onClick={() => {
+                      void refreshIssues()
+                      if (notRefreshed.sprints) setCatalogRefreshTick(value => value + 1)
+                    }}>
+                      {loadingIssues && hasIssues ? 'Refreshing…' : 'Refresh'}
+                    </button>
                   </div>
-                ) : null}
-              </Stack>
-            </section>
-          )
-        })}
-      </div>
+                  {old ? <p className="tu-small tu-muted" role="status">{old.text}{old.settings ? <> {settings(old.settings)}</> : null}</p> : null}
+                </div>
+                <div className="sprint-hours">{renderHours()}</div>
+              </>
+            ) : null}
+          </section>
+        ) : loadingCatalog ? (
+          <p className="sprint-empty tu-muted">Loading the sprints from Jira…</p>
+        ) : null}
 
-      <Text size="xs" c="dimmed" ta="center">
-        {compact
-          ? canEdit
-            ? 'Expand the board to move and rank Jira cards.'
-            : 'Employee access is read-only.'
-          : isPastSprint
-          ? 'Past sprints are read-only. Contributor totals come from Supabase reports.'
-          : canEdit
-            ? 'Manager access enabled. Moving and ranking issues is saved to Jira.'
-            : 'Employee access is read-only. Ask a manager to update sprint status or ranking.'}
-      </Text>
-    </Stack>
+        {error && !inRow ? (
+          <div className={`tu-note${error.isEmpty ? '' : ' is-bad'}`} role="alert">
+            {error.from === 'press' || error.isEmpty ? '' : `The ${error.from === 'issues' ? 'work items' : 'sprints'} ${(error.from === 'issues' ? hasIssues : catalog.length) ? 'could not be read again' : 'did not load'}. `}
+            {error.text}{' '}
+            {error.settings && onSettings ? settings(error.settings) : error.from !== 'press' ? (
+              <button type="button" className="tu-link" onClick={() => (error.from === 'catalog' ? setCatalogRefreshTick(value => value + 1) : void refreshIssues())}>
+                Try again
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
+        {selectedSprint && compact && (hasIssues || !error) ? (
+          <div className="tu-seg sprint-track" role="radiogroup" aria-label="Status" onKeyDown={moveOnTrack}>
+            {visibleColumns.map(column => (
+              <button
+                key={column}
+                type="button"
+                role="radio"
+                aria-checked={column === compactColumn}
+                tabIndex={column === compactColumn ? 0 : -1}
+                onClick={() => chooseColumn(column)}
+              >
+                {COLUMN_LABELS[column]}{hasIssues ? ` ${filteredIssuesByColumn[column].length}` : ''}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        {success ? (
+          <p className="sprint-said" role="status" tabIndex={-1} ref={said}>
+            <span className="tu-row tu-ok"><DoneMark />{success}</span>
+            {undoAction ? (
+              <button type="button" className="tu-link" aria-label={undoAction.label} title={undoAction.label} onClick={() => void undoLastAction()}>
+                {mutationLoading ? 'Undoing…' : 'Undo'}
+              </button>
+            ) : null}
+          </p>
+        ) : null}
+
+        {selectedSprint && !hasIssues && !error ? (
+          <p className="sprint-empty tu-muted">Loading the work items from Jira…</p>
+        ) : catalog.length && !selectedSprint ? (
+          <p className="sprint-empty tu-muted">Choose a sprint to see its work items.</p>
+        ) : null}
+
+        {selectedSprint && hasIssues ? (
+          <div className={`sprint-columns${isPastSprint ? ' is-past' : ''}`} aria-busy={loadingIssues || mutationLoading}>
+            {displayedColumns.map(column => {
+              const issues = filteredIssuesByColumn[column]
+              const isCard = !compact || issues.length > 0
+              return (
+                <section
+                  key={column}
+                  data-sprint-column={column}
+                  aria-label={COLUMN_LABELS[column]}
+                  className={`${isCard ? 'tu-card ' : ''}sprint-column${dragOverColumn === column ? ' is-drag-over' : ''}`}
+                  onDragEnter={event => {
+                    if (isReadOnly) return
+                    event.preventDefault()
+                    setDragOverColumn(column)
+                  }}
+                  onDragOver={event => {
+                    if (isReadOnly) return
+                    event.preventDefault()
+                    event.dataTransfer.dropEffect = 'move'
+                  }}
+                  onDragLeave={event => {
+                    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                      setDragOverColumn(current => (current === column ? null : current))
+                    }
+                  }}
+                  onDrop={event => handleColumnDrop(event, column)}
+                >
+                  {compact ? null : <h3 className="tu-title">{COLUMN_LABELS[column]} {issues.length}</h3>}
+                  {issues.length ? <ul>{issues.map(issue => renderIssue(issue, column))}</ul> : renderEmpty(column)}
+                </section>
+              )
+            })}
+          </div>
+        ) : null}
+      </Slide>
+    </div>
   )
 }

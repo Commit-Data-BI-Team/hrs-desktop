@@ -1,0 +1,33 @@
+/* What the rows and the forms of My month and Team have in common, on top of tray-ui.css. */
+
+/* The lines without a chevron keep its room free, so all the numbers of a card stand on one right edge, while the hairlines and
+   the fields run on to the edge of the text. */
+:is(.mm, .team) .tu-item:not(:has(> .tu-open)) { padding-inline-end: var(--tu-end-room); }
+:is(.mm, .team) :is(.team-what, .commitments-editor, .commitments-new ~ .commitments-add) { margin-inline-end: calc(-1 * var(--tu-end-room)); }
+/* A long name keeps clear of the numbers beside it. */
+:is(.mm, .team) .tu-row > :is(.names, bdi) + .tu-end { padding-inline-start: 8px; }
+
+/* Words of two sizes stand on one base line. */
+:is(.mm, .team) .tu-row:has(> .tu-small) { align-items: baseline; }
+:is(.mm, .team) .tu-row > :is(.tu-dot, .tu-bar) { align-self: center; }
+
+/* A list to choose from is a field like the others: its text starts under its name, and it has the chevron of the app. */
+.field-choice { position: relative; }
+.field-choice > select { padding-inline-end: 18px; appearance: none; text-overflow: ellipsis; cursor: pointer; }
+.field-choice::after {
+  content: ''; position: absolute; inset-inline-end: 12px; bottom: 13px; width: 6px; height: 6px; opacity: 0.65; pointer-events: none;
+  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg);
+}
+/* What is not chosen yet is as quiet as the example in an empty field. */
+.field-choice > .is-empty:not(:focus) { color: var(--tu-muted); }
+
+/* The name of a customer, changed below its line. */
+.mm-rename { display: grid; gap: var(--tu-gap-field); padding-bottom: 6px; }
+.mm-rename > .tu-row { gap: var(--tu-gap-field); }
+.mm-rename .tu-go { flex: 1; }
+.mm-rename .tu-btn { min-height: 36px; border-radius: 9px; }
+
+/* These open inside a row that is open already, so they come in like the row did. */
+@media (prefers-reduced-motion: no-preference) {
+  .mm-rename, .commitments-opened > .commitments-rows { animation: tu-fade 240ms var(--tu-ease); }
+}

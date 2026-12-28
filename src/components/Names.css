@@ -1,0 +1,5 @@
+/* Customer / project in one line of a list. Open rows show both in full. */
+.names { display: flex; flex: 0 1 auto; min-width: 0; }
+.names-slash { flex: none; color: var(--tu-muted); white-space: pre; }
+.names.is-whole { display: block; }
+.names.is-whole > * { display: inline; overflow: visible; overflow-wrap: anywhere; white-space: normal; }

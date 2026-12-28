@@ -4,9 +4,10 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { adminSessionLogin, employeeFromSelfPage, employeeFromSelfPayload, selectSessionEmployee } from '../../electron/hrs/employeeIdentity'
-import { checkPersonalSnapshotScope, confirmedDays, profileForReportSync, type ReportStatus } from '../../src/reportProfile'
+import { checkPersonalSnapshotScope, confirmedDays, profileForReportSync, profileOrAway, type ReportStatus } from '../../src/reportProfile'
 import { planPersonalWrites } from '../../src/personalReportInventory'
-import { pendingDay, retryDate, validPendingScope } from '../../src/reportSyncScope'
+import { pendingDay, retryDate, unownedDay, unownedNote, validPendingScope } from '../../src/reportSyncScope'
+import { openManualReport } from './manual-form'
 
 async function launch() {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'hrs-access-test-'))
@@ -14,6 +15,9 @@ async function launch() {
     ...process.env, HRS_E2E: '1', HRS_SPRINT_E2E: '1', E2E_USE_FILE: '1'
   } })
   const page = await app.firstWindow()
+  // firstWindow can expose the initial navigation before the tray has mounted.
+  // Wait for the real view before pinning it and replacing fixture IPC handlers.
+  await page.getByRole('tab', { name: 'Log', exact: true }).waitFor({state:'visible'})
   await page.evaluate(() => window.hrs.setTrayPinned(true))
   return { app, page, close: async () => {
     await app.close()
@@ -24,32 +28,43 @@ async function launch() {
 test('typing a meeting password keeps focus and never persists a draft', async () => {
   const { page, close } = await launch()
   try {
-    const access = page.getByRole('group', { name: 'Meetings access', exact: true })
-    const open = () => page.getByRole('button', { name: 'Settings', exact: true }).click()
+    const row = page.getByRole('button', { name: /^Calendar/ })
+    const access = page.getByRole('group', { name: 'Calendar', exact: true })
+    const open = async () => {
+      await page.getByRole('tab', { name: 'Settings', exact: true }).click()
+      await row.click()
+    }
     const prefs = () => page.evaluate(async () => {
-      const { meetingsUsername, meetingsPassword } = await window.hrs.getPreferences()
-      return [meetingsUsername, meetingsPassword]
+      const prefs = await window.hrs.getPreferences()
+      if ('meetingsPassword' in prefs) throw Error('Preferences returned a calendar password')
+      return [prefs.meetingsUsername, prefs.meetingsHasPassword, prefs.meetingsPasswordTemporary]
     })
     await open()
-    await access.getByLabel('Username', { exact: true }).fill('calendar-fixture')
+    await access.getByLabel('Microsoft user name', { exact: true }).fill('calendar-fixture')
     const password = access.getByLabel('Password', { exact: true })
     await password.pressSequentially('x')
     await expect(password).toBeFocused()
+    await expect(row).toContainText('Meetings to report')
     await expect(access).not.toContainText(/\bconnected\b/i)
-    expect(await prefs()).toEqual(['', ''])
+    expect(await prefs()).toEqual(['', false, false])
     await password.fill(' full fixture pass! ')
-    await access.getByRole('button', { name: 'Save credentials' }).click()
-    await expect(access.getByText('Credentials saved')).toBeVisible()
-    expect(await prefs()).toEqual(['calendar-fixture', ' full fixture pass! '])
+    await access.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(access.getByText('Saved', { exact: true })).toBeVisible()
+    await expect(row).toContainText('calendar-fixture')
+    expect(await prefs()).toEqual(['calendar-fixture', true, true])
     await page.reload()
     await open()
-    await access.getByRole('button', { name: 'Edit', exact: true }).click()
+    await access.getByLabel('Microsoft user name', { exact: true }).fill('another-fixture')
     await password.fill('unsaved-change')
-    await access.getByRole('button', { name: 'Cancel' }).click()
-    expect(await prefs()).toEqual(['calendar-fixture', ' full fixture pass! '])
-    await access.getByRole('button', { name: 'Disconnect' }).click()
-    await expect(access.getByText('Not configured')).toBeVisible()
-    expect(await prefs()).toEqual(['', ''])
+    await page.getByRole('tab', { name: 'Log', exact: true }).click()
+    expect(await prefs()).toEqual(['calendar-fixture', true, true])
+    await open()
+    // The name that was typed waits for its Save. A password never waits outside of its field.
+    await expect(password).toHaveValue('')
+    await expect(access.getByLabel('Microsoft user name', { exact: true })).toHaveValue('another-fixture')
+    await access.getByRole('button', { name: 'Disconnect: calendar' }).click()
+    await expect(row).toContainText('Meetings to report')
+    expect(await prefs()).toEqual(['', false, false])
   } finally { await close() }
 })
 
@@ -82,7 +97,15 @@ for (const delayed of [false, true]) test(delayed
         return { days, weekend: 'Fri-Sat', totalDays: days.length, totalHours: 0, totalHoursNeeded: 180, closed_date: end }
       })
       replace('hrs:logWork', payload => { mock.writes++; mock.savedDate = payload.date; mock.logs = payload.workLogs; return true })
+      replace('supabase:prepareReportSync', async input => {
+        // A real server needs a moment. Without it the new number and the saved day reach the screen as one change.
+        await new Promise(done => setTimeout(done, 60))
+        if (input.hrsSessionKey !== 'e2e' || input.expectedProfileId !== profile().id ||
+            !mock.employee || input.employeeId !== mock.employee) throw Error('Invalid snapshot request')
+        return 'quick-log-snapshot'
+      })
       replace('supabase:syncWorkReports', input => {
+        if (input.snapshotTicket !== 'quick-log-snapshot') throw Error('Unprepared snapshot')
         if (input.expectedProfileId !== profile().id || !mock.employee || input.employeeId !== mock.employee ||
             input.rows.some((row: any) => row.employee_id !== mock.employee)) throw Error('Invalid fixture sync')
         if (input.startDate!==input.endDate || input.coveredDates.length!==1) throw Error('Logging one day cannot backfill history')
@@ -94,21 +117,22 @@ for (const delayed of [false, true]) test(delayed
       replace('supabase:getProjectUsage', ({customer,project,startDate,endDate}) => ({ customer,project,startDate,endDate,usedSeconds: 0, contributorCount: 0, employees: [] }))
     }, delayed)
     await page.reload()
+    await openManualReport(page)
     await page.getByRole('textbox', { name: 'Project', exact: true }).click()
     await page.getByRole('option', { name: /Website revamp/ }).first().click()
     await expect(page.getByRole('textbox', { name: 'Task', exact: true })).toHaveValue('Design sync')
-    await page.getByLabel('HRS Comment').fill('Fixture saved in HRS')
+    await page.getByLabel('Comment', { exact: true }).fill('Fixture saved in HRS')
     await page.getByRole('button', { name: 'Log work', exact: true }).click()
     if (delayed) {
-      await expect(page.getByText(/Hours saved in HRS\. Do not log them again/)).toBeVisible()
+      await expect(page.getByText(/Hours saved in HRS\. Do not log them again\. Not in the team data yet\. .* Send it again in Settings\.$/)).toBeVisible()
       await app.evaluate(() => { (globalThis as any).accessTest.employee = 17 })
-      await page.getByRole('button', { name: 'Settings', exact: true }).click()
-      await page.getByRole('button', { name: /^Sync .* from HRS$/ }).click()
-      await expect(page.getByText(/Synced 1 report rows? to Supabase/)).toBeVisible()
-      await page.getByRole('button', { name: 'Quick Log', exact: true }).click()
-      await expect(page.getByText(/Supabase sync pending:/)).toHaveCount(0)
+      await page.getByRole('tab', { name: 'Settings', exact: true }).click()
+      await page.getByRole('button', { name: /^Send again: .*, Not in team data yet$/ }).click()
+      await expect(page.getByText('In the team data', { exact: true })).toBeVisible()
+      await page.getByRole('tab', { name: 'Log', exact: true }).click()
+      await expect(page.getByText(/Not in the team data yet/)).toHaveCount(0)
     } else {
-      await expect(page.getByText('Work log saved.', { exact: true })).toBeVisible()
+      await expect(page.getByText('Report saved.', { exact: true })).toBeVisible()
     }
     const counts = await app.evaluate(() => {
       const { writes, jira, links, identityReads, rows } = (globalThis as any).accessTest
@@ -150,12 +174,15 @@ test('Settings refresh shows an administrator change without reading HRS identit
       replace('supabase:getWorkReports',()=>[])
     })
     await page.reload()
-    await page.getByRole('button',{name:'Settings',exact:true}).click()
-    const refresh=page.getByRole('button',{name:'Refresh profile mapping'})
-    for(const [id, expected] of [[135,'#135'],[null,'No employee ID assigned'],[1757,'#1757']] as const) {
+    await page.getByRole('tab', { name: 'Settings', exact: true }).click()
+    const row=page.getByRole('button',{name:/^Team data/})
+    await row.click()
+    const refresh=page.getByRole('button',{name:'Refresh: team data'})
+    for(const [id, expected] of [[135,'Employee number 135'],[null,'No employee number yet'],[1757,'Employee number 1757']] as const) {
       await app.evaluate((_,id)=>{(globalThis as any).mappingFixture.id=id},id)
       await refresh.click()
-      await expect(page.getByRole('status').filter({hasText:expected})).toBeVisible()
+      await expect(page.getByText(expected,{exact:true})).toBeVisible()
+      await expect(row).toContainText(id ? 'fixture@example.test' : expected)
     }
     expect(await app.evaluate(()=>{const {reads,writes}=(globalThis as any).mappingFixture; return [reads,writes]})).toEqual([0,0])
   } finally {await close()}
@@ -172,7 +199,7 @@ test('the Jira link for a long HRS comment survives a renderer reload', async ()
   } finally {await close()}
 })
 
-test('tray deletion stops on Jira denial, preserves sibling hours, and repairs only Supabase after a restart', async () => {
+test('tray deletion preserves sibling hours, resumes Jira in Settings and retries only Supabase after restart', async () => {
   const {app,page,close} = await launch()
   try {
     const date = await page.evaluate(() => {
@@ -197,7 +224,12 @@ test('tray deletion stops on Jira denial, preserves sibling hours, and repairs o
       replace('supabase:getStatus',()=>({configured:true,hasPublishableKey:true,url:'https://fixture.invalid',email:'self@example.test',
         profile:{id:'fixture-self',employee_id:17,email:'self@example.test',role:'employee',display_name:'Self'}}))
       replace('supabase:getWorkReports',()=>[])
+      replace('supabase:prepareReportSync',payload=>{
+        if(payload.expectedProfileId!=='fixture-self'||payload.employeeId!==17||payload.hrsSessionKey!=='e2e') throw Error('wrong account')
+        return 'delete-snapshot'
+      })
       replace('supabase:syncWorkReports',payload=>{
+        if (payload.snapshotTicket!=='delete-snapshot') throw Error('Unprepared snapshot')
         if (payload.startDate!==date || payload.endDate!==date) return {synced:payload.rows.length} // background month refresh
         x.dbAttempts++
         if (!x.allowDb) throw Error('fixture Supabase offline')
@@ -210,14 +242,21 @@ test('tray deletion stops on Jira denial, preserves sibling hours, and repairs o
         x.writes++; x.hrs=payload.workLogs.map((r:any)=>({...r,projectInstance:'Website revamp',taskName:'Design sync'})); return true
       })
       replace('hrs:deleteLog',()=>{throw Error('must preserve sibling')})
+      replace('jira:getIssueWorklogs',(issueKey,ownOnly)=>{
+        if (issueKey!=='TEST-8'||ownOnly!==true) throw Error('Expected current-user issue worklogs')
+        return [['first','09:00'],['second','13:00']].map(([id,time])=>({
+          id, authorId:'fixture-author', issueKey, seconds:3600, started:date+'T'+time+':00', comment:'identical fixture hours'
+        }))
+      })
       replace('jira:deleteWorklog',t=>{
+        if (x.writes!==1||t.authorId!=='fixture-author') throw Error('HRS and Jira ownership not verified')
         if(!x.allowJira) throw Error('fixture Jira permission denied')
         if(t.issueKey!=='TEST-8'||t.worklogId!=='second') throw Error('wrong Jira worklog')
         x.jira.push(t.worklogId);return true
       })
       let links:Record<string,{issueKey:string;worklogId:string;loggedAt:string}> = {}
       for(const [from,to,id] of [['09:00','10:00','first'],['13:00','14:00','second']]) {
-        links['slot:'+ [date,101,from,to,'01:00'].join('|')] = {issueKey:'TEST-8',worklogId:id,loggedAt:'fixture'}
+        links['timed:v2:'+JSON.stringify([date,101,'01:00','identical fixture hours','OFFICE','Website revamp',from,to])] = {issueKey:'TEST-8',worklogId:id,loggedAt:'fixture'}
       }
       replace('app:getJiraLoggedEntries',()=>links)
       replace('app:setJiraLoggedEntries',next=>(links=next))
@@ -229,18 +268,21 @@ test('tray deletion stops on Jira denial, preserves sibling hours, and repairs o
     const modal = page.getByRole('dialog')
     const target = modal.getByRole('button',{name:'Delete',exact:true}).nth(1)
     await target.click()
-    await expect(modal.getByRole('status')).toContainText('Jira deletion not confirmed')
-    expect(await app.evaluate(()=>{const x=(globalThis as any).deleteFixture;return [x.writes,x.dbAttempts,x.jira.length]})).toEqual([0,0,0])
+    await expect(modal.getByRole('status')).toContainText('Deleted in HRS, but not in Jira yet.')
+    expect(await app.evaluate(()=>{const x=(globalThis as any).deleteFixture;return [x.writes,x.dbAttempts,x.jira.length]})).toEqual([1,0,0])
+    await page.reload()
+    await page.getByRole('tab', { name: 'Settings', exact: true }).click()
     await app.evaluate(()=>{(globalThis as any).deleteFixture.allowJira=true})
-    await target.click()
-    await expect(modal.getByRole('status')).toContainText('Supabase sync is pending')
+    const check = page.getByRole('button',{name:/^Check: \w+ 12 \w+, Deletion not confirmed$/})
+    await check.click()
+    await expect(page.getByRole('alert').filter({hasText:'Deleted in HRS, but not in the team data yet.'})).toBeVisible()
     expect(await app.evaluate(()=>{const x=(globalThis as any).deleteFixture;return [x.writes,x.hrs.map((v:any)=>v.from),x.jira,x.db]}))
       .toEqual([1,['09:00'],['second'],['09:00','13:00']])
     await page.reload()
-    await page.getByRole('button',{name:'Settings',exact:true}).click()
+    await page.getByRole('tab', { name: 'Settings', exact: true }).click()
     await app.evaluate(()=>{(globalThis as any).deleteFixture.allowDb=true})
-    await page.getByRole('button',{name:'Check pending deletion · '+date}).click()
-    await expect(page.getByText(/Deletion confirmed in HRS, Supabase/)).toBeVisible()
+    await check.click()
+    await expect(page.getByText('Deleted everywhere',{exact:true})).toBeVisible()
     expect(await app.evaluate(()=>{const x=(globalThis as any).deleteFixture;return [x.db,x.writes,x.jira,x.dbAttempts]}))
       .toEqual([['09:00'],1,['second'],2])
   } finally {await close()}
@@ -265,6 +307,19 @@ test('profile is the sole numeric mapping and is re-read before writing, even fo
   expect(()=>confirmedDays([end],from,end,[row])).toThrow()
   for(const invalid of [null,0,-1,NaN,3.2]){ employee=invalid;await expect(profileForReportSync(api)).rejects.toThrow(/administrator/) }
   email=null;await expect(profileForReportSync(api)).rejects.toThrow(/Sign in/)
+})
+test('a deletion goes on with HRS alone while the team account is away, never for another account', async ()=>{
+  const profile={id:'owner',employee_id:135 as number|null,email:'fixture@example.test',display_name:'Fixture',role:'employee' as const}
+  const status:ReportStatus={configured:true,url:'',hasPublishableKey:true,email:profile.email,profile}
+  const ask=(answer:()=>ReportStatus,expected='owner')=>profileOrAway({getSupabaseStatus:async()=>answer()},expected)
+  expect(await ask(()=>status)).toEqual({profile,away:''})
+  for (const [answer,why] of [[()=>({...status,email:null,profile:null}),/Sign in to Supabase/],[()=>{throw Error('fetch failed')},/fetch failed/],
+    [()=>({...status,profile:{...profile,employee_id:null}}),/employee ID/]] as const) {
+    const now=await ask(answer)
+    expect(now.profile).toBeNull()
+    expect(now.away).toMatch(why)
+  }
+  await expect(ask(()=>status,'somebody else')).rejects.toThrow(/account or its employee mapping changed/)
 })
 test('personal sync protects other uploaders, collision keys and absent days',()=>{
   const date='2026-11-12',other='2026-11-11'
@@ -298,4 +353,13 @@ test('retry never expands one day to a month or borrows a different account or p
   expect(retryDate(pendingDay({...owner,employee_id:null},date),owner)).toBe(date)
   expect(validPendingScope('2026-11')).toBe(true)
   expect(retryDate('2026-11',owner)).toBeNull()
+})
+test('a day reported without an account keeps its sign-in and its user, and belongs to no account',()=>{
+  const session='0a'.repeat(32), user='0123456789abcdef', date='2026-11-23'
+  const key=unownedNote(session,user,date)
+  expect(validPendingScope(key)).toBe(true)
+  expect(unownedDay(key)).toEqual({session,user,date})
+  expect(unownedDay(unownedNote(session,'',date))).toEqual({session,user:'',date})
+  expect(retryDate(key,{id:'fixture-a',employee_id:135})).toBeNull()
+  expect([pendingDay({id:'fixture-a',employee_id:null},date),'2026-11','session-x|unassigned|2026-13-01'].map(unownedDay)).toEqual([null,null,null])
 })

@@ -1,0 +1,53 @@
+/* The two boxes at the top of Log. Three lines of 24px each, so every action has its full hit height and none overlap.
+   tray-ui.css may load after this file, so whatever changes one of its classes starts with .tu.log-overview. */
+.log-overview { display: grid; gap: var(--tu-gap-block); }
+.tu.log-overview .tu-card { margin: 0; }
+.lo-boxes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--tu-gap-block); }
+.tu.log-overview .lo-boxes > .tu-card { padding-block: 1px; }
+.lo-line { display: flex; gap: 4px; width: 100%; min-width: 0; height: 24px; white-space: nowrap; }
+.tu.log-overview .lo-line > * { display: flex; align-items: center; height: 24px; min-height: 0; margin-block: 0; }
+.tu.log-overview .lo-line > .tu-name { display: block; line-height: 24px; }
+/* The outer lines move a little inwards: closer lines and more air at the edges, with the same hit height. */
+.tu.log-overview .lo-line:first-child > * { padding-top: 5px; line-height: 19px; }
+.tu.log-overview .lo-line:last-child > * { padding-bottom: 5px; line-height: 19px; }
+/* The text of a link lines up with the text above it. Its padding hangs out, and keeps the focus ring off the letters. */
+.tu.log-overview .tu-link { margin-inline: -5px; padding-inline: 5px; }
+/* .tu-link sets all its margins after .tu-end, so a link at the end of a row needs this again. */
+.tu.log-overview .tu-link.tu-end { margin-inline-start: auto; }
+.tu.log-overview :is(.tu-link, .lo-count):focus-visible { border-radius: 6px; }
+
+/* A count of days. Its dot stands at the number, so the words keep the text edge. */
+.lo-count { gap: 7px; width: calc(100% + 12px); margin-inline: -6px; padding: 0 6px; border: 0; background: none; text-align: start; cursor: pointer; appearance: none; }
+.tu.log-overview .lo-count > .tu-dot { align-self: center; height: 7px; padding: 0; }
+.tu.log-overview .lo-count:first-child > .tu-dot { margin-top: 5px; }
+.lo-count > .tu-num { justify-content: flex-end; min-width: 2ch; }
+.lo-count > .tu-num:last-child:nth-child(2) { margin-inline-start: auto; }
+.lo-count:hover:not(:disabled) > .tu-name { text-decoration: underline; text-underline-offset: 2px; }
+.lo-count:disabled { cursor: default; color: var(--tu-muted) !important; }
+.tu.log-overview :is(.lo-count, .lo-line > button):focus-visible { outline-offset: -2px; }
+
+.lo-spin { flex: none; width: 10px; margin-inline-end: 2px; border: 1.5px solid var(--tu-faint); border-top-color: var(--tu-accent); border-radius: 50%; animation: lo-spin 0.9s linear infinite; }
+.tu.log-overview .lo-line > .lo-spin { align-self: center; height: 10px; }
+@keyframes lo-spin { to { transform: rotate(360deg); } }
+
+.lo-note { display: grid; gap: var(--tu-gap-line); }
+.lo-problem { display: flex; align-items: flex-start; gap: 8px; }
+.lo-problem > p { flex: 1; min-width: 0; }
+/* A link inside the sentence is as easy to hit as every other one, and the lines stay as close as they are. */
+.tu.log-overview .lo-problem .tu-link { min-height: 24px; margin-block: -3px; vertical-align: bottom; }
+.lo-problem > .tu-icon { margin: -5px -7px -5px 0; }
+.lo-duo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.lo-duo > .tu-field { width: 150px; margin-inline-end: 4px; }
+
+.tu.log-overview .lo-list { padding-block: 5px; }
+.tu.log-overview .lo-list .tu-link { margin-block: 0; }
+.lo-head { display: flex; align-items: center; gap: 12px; min-height: 28px; }
+.lo-filter { padding-bottom: 6px; border-bottom: 1px solid var(--tu-line); }
+.lo-names { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px; }
+.lo-names > label { display: flex; align-items: center; gap: 7px; min-width: 0; min-height: 26px; cursor: pointer; }
+.tu.log-overview .lo-day { display: grid; grid-template-columns: 80px minmax(0, 1fr); padding: 5px 0; }
+.tu.log-overview .lo-day > h4 { line-height: 26px; }
+.tu.log-overview .lo-day .tu-row { gap: 8px; min-height: 26px; }
+.tu .lo-empty { padding: 4px 0; }
+
+@media (prefers-reduced-motion: reduce) { .lo-spin { animation: none; } }

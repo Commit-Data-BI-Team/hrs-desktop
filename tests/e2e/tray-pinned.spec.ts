@@ -22,7 +22,7 @@ test('pins the tray across blur and allows explicit dismissal', async () => {
     await trayPage.waitForLoadState('domcontentloaded')
     let trayWindow = await app.browserWindow(trayPage)
 
-    await expect(trayPage.getByRole('button', { name: 'Pin tray' })).toBeVisible()
+    await expect(trayPage.getByRole('button', { name: 'Keep open' })).toHaveAttribute('aria-pressed', 'false')
     await trayWindow.evaluate(window => window.blur())
     await expect.poll(() => trayWindow.evaluate(window => window.isVisible())).toBe(false)
 
@@ -31,8 +31,8 @@ test('pins the tray across blur and allows explicit dismissal', async () => {
       window.focus()
       window.webContents.send('app:trayOpened')
     })
-    await trayPage.getByRole('button', { name: 'Pin tray' }).click()
-    await expect(trayPage.getByRole('button', { name: 'Unpin tray' })).toHaveAttribute(
+    await trayPage.getByRole('button', { name: 'Keep open' }).click()
+    await expect(trayPage.getByRole('button', { name: 'Keep open' })).toHaveAttribute(
       'aria-pressed',
       'true'
     )
@@ -41,7 +41,7 @@ test('pins the tray across blur and allows explicit dismissal', async () => {
     await new Promise(resolve => setTimeout(resolve, 350))
     expect(await trayWindow.evaluate(window => window.isVisible())).toBe(true)
 
-    await trayPage.getByRole('button', { name: 'Close tray' }).click()
+    await trayPage.getByRole('button', { name: 'Close', exact: true }).click()
     await expect.poll(() => trayWindow.evaluate(window => window.isVisible())).toBe(false)
 
     await app.close()
@@ -49,7 +49,7 @@ test('pins the tray across blur and allows explicit dismissal', async () => {
     trayPage = await app.firstWindow()
     await trayPage.waitForLoadState('domcontentloaded')
     trayWindow = await app.browserWindow(trayPage)
-    await expect(trayPage.getByRole('button', { name: 'Unpin tray' })).toHaveAttribute(
+    await expect(trayPage.getByRole('button', { name: 'Keep open' })).toHaveAttribute(
       'aria-pressed',
       'true'
     )

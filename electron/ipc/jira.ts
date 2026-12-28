@@ -1,5 +1,6 @@
 import { app, ipcMain, shell } from 'electron'
 import Store from 'electron-store'
+import { collectJiraPages, collectTokenPages, INCOMPLETE_LIST, updateVerifiedWorklog, verifyWorklog } from './jiraVerification'
 import {
   clearJiraCredentials,
   getJiraCredentials,
@@ -18,6 +19,7 @@ import {
   validateStringLength
 } from '../utils/validation'
 import { resolveIntegrationAttachments } from '../integration/attachments'
+import { nameOnly, uniqueMentions } from './mentionIdentity'
 import {
   requireSprintTaskCompletionConsensus,
   requireSupabaseManager,
@@ -37,6 +39,10 @@ const PRIMARY_PROJECT_KEY = PROJECT_KEYS[0]
 const PROJECT_NAME = PROJECT_KEYS.join(' + ')
 const JIRA_CACHE_TTL_MS = 5 * 60 * 1000
 const JIRA_PERSIST_TTL_MS = 6 * 60 * 60 * 1000
+// The lists somebody chooses from are asked for again when they are opened, so that a new issue is there without a restart.
+const JIRA_CHOICES_TTL_MS = 60 * 1000
+/** How many lines a list to choose from gets at first. The window shows as many and asks for the others (src/components/JiraSelect.tsx). */
+const LIST_LIMIT = 200
 const JIRA_KEY_REGEX = /^[A-Z][A-Z0-9_]{0,14}-[0-9]+$/
 const JIRA_E2E = !app.isPackaged && (process.env.HRS_E2E === '1' || process.env.JIRA_E2E === '1')
 
@@ -69,18 +75,22 @@ type JiraWorkItemDetailsPayload = {
 
 type JiraWorkItemDetailsCacheEntry = JiraWorkItemDetailsPayload & {
   fetchedAt: string
+  limit?: number
 }
 
 type JiraWorkItemsLightCacheEntry = {
   items: JiraWorkItem[]
   fetchedAt: string
+  /** Up to how many lines it was read. A list of 1.0.30 or older has none and may end too early. */
+  limit?: number
 }
 
 const jiraStore = new Store<{
   workItemDetails: Record<string, JiraWorkItemDetailsCacheEntry>
   workItemsLight: Record<string, JiraWorkItemsLightCacheEntry>
 }>({
-  name: 'jira-cache'
+  name: 'jira-cache',
+  clearInvalidConfig: true
 })
 
 const jiraCache = new Map<string, { expiresAt: number; value: unknown }>()
@@ -101,31 +111,24 @@ function setCachedValue(key: string, value: unknown, ttlMs = JIRA_CACHE_TTL_MS) 
 }
 
 function getPersistedWorkItemsLight(epicKey: string): JiraWorkItemsLightCacheEntry | null {
-  const store = jiraStore.get('workItemsLight')
-  if (!store) return null
-  return store[epicKey] ?? null
+  const entry = jiraStore.get('workItemsLight')?.[epicKey]
+  return entry?.limit === LIST_LIMIT ? entry : null
 }
 
 function setPersistedWorkItemsLight(epicKey: string, items: JiraWorkItem[]) {
   const store = jiraStore.get('workItemsLight') ?? {}
-  store[epicKey] = { items, fetchedAt: new Date().toISOString() }
+  store[epicKey] = { items, fetchedAt: new Date().toISOString(), limit: LIST_LIMIT }
   jiraStore.set('workItemsLight', store)
 }
 
-function isPersistedLightFresh(entry: JiraWorkItemsLightCacheEntry) {
-  const fetchedAt = Date.parse(entry.fetchedAt)
-  return Number.isFinite(fetchedAt) && Date.now() - fetchedAt < JIRA_PERSIST_TTL_MS
-}
-
 function getPersistedWorkItemDetails(epicKey: string): JiraWorkItemDetailsCacheEntry | null {
-  const store = jiraStore.get('workItemDetails')
-  if (!store) return null
-  return store[epicKey] ?? null
+  const entry = jiraStore.get('workItemDetails')?.[epicKey]
+  return entry?.limit === LIST_LIMIT ? entry : null
 }
 
 function setPersistedWorkItemDetails(epicKey: string, payload: JiraWorkItemDetailsPayload) {
   const store = jiraStore.get('workItemDetails') ?? {}
-  store[epicKey] = { ...payload, fetchedAt: new Date().toISOString() }
+  store[epicKey] = { ...payload, fetchedAt: new Date().toISOString(), limit: LIST_LIMIT }
   jiraStore.set('workItemDetails', store)
 }
 
@@ -142,20 +145,6 @@ function formatJqlDate(date: Date) {
   const hour = pad(date.getUTCHours())
   const minute = pad(date.getUTCMinutes())
   return `${year}/${month}/${day} ${hour}:${minute}`
-}
-
-function mergeWorkItems(
-  existing: JiraWorkItem[],
-  updates: JiraWorkItem[]
-): JiraWorkItem[] {
-  const map = new Map<string, JiraWorkItem>()
-  for (const item of existing) {
-    map.set(item.key, item)
-  }
-  for (const item of updates) {
-    map.set(item.key, item)
-  }
-  return Array.from(map.values())
 }
 
 function mergeWorkItemsDeep(existing: JiraWorkItem[], updates: JiraWorkItem[]): JiraWorkItem[] {
@@ -188,6 +177,7 @@ function mergeWorkItemsDeep(existing: JiraWorkItem[], updates: JiraWorkItem[]): 
 }
 
 type JiraSearchIssue = {
+  id?: string
   key: string
   fields?: {
     summary?: string
@@ -244,6 +234,8 @@ type JiraSearchResponse = {
   total?: number
   startAt?: number
   maxResults?: number
+  nextPageToken?: string | null
+  isLast?: boolean
 }
 
 type JiraWorklogEntry = {
@@ -326,6 +318,8 @@ type JiraIssueCreatePayload = {
   summary: string
   description?: string
   estimateSeconds?: number | null
+  issueKey?: string
+  again?: boolean
 }
 
 type JiraCreatedIssue = {
@@ -334,6 +328,7 @@ type JiraCreatedIssue = {
   summary: string
   parentIssueKey: string
   estimateSeconds: number
+  estimateProblem?: string | null
 }
 
 type JiraDirectoryUser = {
@@ -359,6 +354,7 @@ type JiraTransition = {
   name: string
   to?: {
     name?: string | null
+    statusCategory?: { key?: string | null } | null
   } | null
 }
 
@@ -392,9 +388,9 @@ type JiraCommentAttachmentCandidate = {
 }
 
 const E2E_EPICS: JiraEpic[] = [
-  { key: 'VDA-98', summary: 'Weizmann Institute of Science' },
-  { key: 'VDA-147', summary: 'Microsoft' },
-  { key: 'LSM-10', summary: 'LSM delivery' }
+  { key: 'VDA-98', summary: 'Orchid Institute' },
+  { key: 'VDA-147', summary: 'Orchid Software' },
+  { key: 'LSM-10', summary: 'Orchid Clinic' }
 ]
 
 const E2E_WORK_ITEMS_BY_EPIC: Record<string, JiraWorkItem[]> = {
@@ -404,7 +400,7 @@ const E2E_WORK_ITEMS_BY_EPIC: Record<string, JiraWorkItem[]> = {
       summary: 'Medallion design',
       timespent: 14 * 3600,
       estimateSeconds: 40 * 3600,
-      assigneeName: 'Talia Sela',
+      assigneeName: 'Maya Peretz',
       statusName: 'In Progress',
       subtasks: [
         {
@@ -412,7 +408,7 @@ const E2E_WORK_ITEMS_BY_EPIC: Record<string, JiraWorkItem[]> = {
           summary: 'Bronze stage',
           timespent: 8 * 3600,
           estimateSeconds: 12 * 3600,
-          assigneeName: 'Talia Sela',
+          assigneeName: 'Maya Peretz',
           statusName: 'In Progress',
           worklogs: [],
           worklogTotal: 0,
@@ -438,10 +434,10 @@ const E2E_WORK_ITEMS_BY_EPIC: Record<string, JiraWorkItem[]> = {
   'VDA-147': [
     {
       key: 'VDA-501',
-      summary: 'Essence dashboards',
+      summary: 'Usage dashboards',
       timespent: 7 * 3600,
       estimateSeconds: 20 * 3600,
-      assigneeName: 'Vitaly Shechtman',
+      assigneeName: 'Omer Katz',
       statusName: 'In Progress',
       subtasks: [
         {
@@ -449,7 +445,7 @@ const E2E_WORK_ITEMS_BY_EPIC: Record<string, JiraWorkItem[]> = {
           summary: 'Usage model',
           timespent: 4 * 3600,
           estimateSeconds: 8 * 3600,
-          assigneeName: 'Vitaly Shechtman',
+          assigneeName: 'Omer Katz',
           statusName: 'In Progress',
           worklogs: [],
           worklogTotal: 0,
@@ -523,7 +519,7 @@ let e2eSprintBacklog: Record<number, JiraSprintIssue[]> = {
       summary: 'Backlog discovery',
       statusName: 'To Do',
       statusCategoryKey: 'todo',
-      assigneeName: 'Dror Rahamim',
+      assigneeName: 'Eden Levi',
       timespent: 0,
       estimateSeconds: 8 * 3600
     }
@@ -548,7 +544,7 @@ let e2eSprintIssues: Record<number, JiraSprintIssue[]> = {
       summary: 'Active sprint task',
       statusName: 'In Progress',
       statusCategoryKey: 'indeterminate',
-      assigneeName: 'Vitaly Shechtman',
+      assigneeName: 'Omer Katz',
       timespent: 2 * 3600,
       estimateSeconds: 8 * 3600
     },
@@ -557,7 +553,7 @@ let e2eSprintIssues: Record<number, JiraSprintIssue[]> = {
       summary: 'Employee-startable task',
       statusName: 'To Do',
       statusCategoryKey: 'todo',
-      assigneeName: 'Vitaly Shechtman',
+      assigneeName: 'Omer Katz',
       timespent: 45 * 60,
       estimateSeconds: 4 * 3600
     }
@@ -568,7 +564,7 @@ let e2eSprintIssues: Record<number, JiraSprintIssue[]> = {
       summary: 'Previous sprint delivery',
       statusName: 'Done',
       statusCategoryKey: 'done',
-      assigneeName: 'Dror Rahamim',
+      assigneeName: 'Eden Levi',
       timespent: 6 * 3600,
       estimateSeconds: 8 * 3600
     }
@@ -589,7 +585,7 @@ function validateEpicKey(value: unknown): string {
 
 function adfTextDocument(text: string) {
   const paragraphs = text
-    .split(/\n{2,}/)
+    .split(/\n\s*\n/)
     .map(paragraph => paragraph.trim())
     .filter(Boolean)
 
@@ -599,12 +595,10 @@ function adfTextDocument(text: string) {
     content: (paragraphs.length ? paragraphs : ['']).map(paragraph => ({
       type: 'paragraph',
       content: paragraph
-        ? [
-            {
-              type: 'text',
-              text: paragraph
-            }
-          ]
+        ? paragraph.split('\n').flatMap((line, index) => [
+            ...(index ? [{ type: 'hardBreak' }] : []),
+            { type: 'text', text: line }
+          ])
         : []
     }))
   }
@@ -648,15 +642,24 @@ function validateJiraCommentAttachments(value: unknown): JiraCommentAttachmentIn
   })
 }
 
-function validateJiraCommentText(value: unknown) {
-  if (typeof value !== 'string') throw new Error('Invalid Jira comment text.')
+/** Unlike the other checks it keeps the line breaks. */
+function validateJiraText(value: unknown, name: string) {
+  if (typeof value !== 'string') throw new Error(`Invalid ${name} text.`)
   const text = value
     .replace(/\0/g, '')
     .replace(/\r\n?/g, '\n')
     .replace(/[\x01-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
     .trim()
+  if (text.length > 10000) throw new Error(`${name} is too long.`)
+  return text
+}
+
+/** A worklog has its comment in one line, with a space where the report has a new one. */
+const worklogComment = (value: unknown) => (typeof value === 'string' ? value.replace(/\s*[\r\n\t]+\s*/g, ' ') : value)
+
+function validateJiraCommentText(value: unknown) {
+  const text = validateJiraText(value, 'Jira comment')
   if (!text) throw new Error('Jira comment cannot be empty.')
-  if (text.length > 10000) throw new Error('Jira comment is too long.')
   return text
 }
 
@@ -716,7 +719,7 @@ function extractJiraCommentAttachmentCandidates(value: unknown) {
     if (node.type === 'media') {
       const alt = typeof node.attrs?.alt === 'string' ? node.attrs.alt.trim() : ''
       candidates.push({
-        id: typeof node.attrs.id === 'string' ? node.attrs.id : undefined,
+        id: typeof node.attrs?.id === 'string' ? node.attrs.id : undefined,
         name: alt || undefined
       })
     }
@@ -815,23 +818,31 @@ function normalizeJiraComment(comment: JiraComment, issueAttachments: JiraIssueA
   }
 }
 
+// * and _ mark only whole words: fact_sales_daily, b * c, "select *, b.*" and links stay as they were typed.
+const marked = (mark: string) => {
+  const opens = String.raw`(?<![\p{L}\p{N}_*/\\=@.)\]}])[${mark}](?![\s,.;:)\]}/\\${mark}])`
+  const closes = String.raw`(?<![\s,;([{/\\])[${mark}](?:(?=\s|$)|(?<!https?://\S*)(?![\p{L}\p{N}_*/\\=@]|\.[\p{L}\p{N}_]))`
+  const words = String.raw`((?:[^${mark}\n]|(?<=[\p{L}\p{N}])[${mark}](?=[\p{L}\p{N}]))+?)`
+  return opens + words + closes
+}
+const COMMENT_TOKENS = new RegExp(
+  [String.raw`https?://\S+`, String.raw`@\[([^\]\n]{1,200})\]`, marked('*'), marked('_'), '`([^`\\n]+)`'].join('|'), 'giu')
+
 function adfCommentDocument(
   text: string,
   mentions: JiraMentionInput[],
   attachments: Array<JiraCommentAttachmentInput & { downloadUrl: string }> = []
 ) {
-  const mentionsByLabel = new Map(
-    mentions.map(mention => [mention.label.trim().toLocaleLowerCase(), mention])
-  )
-  const buildInlineContent = (line: string) => {
+  const mentionsByLabel = uniqueMentions(mentions, mention => mention.accountId)
+  const buildInlineContent = (line: string, marks: Array<{ type: string }> = []) => {
     const content: Array<Record<string, unknown>> = []
-    const tokenPattern = /@\[([^\]\n]{1,200})\]|\*([^*\n]+)\*|_([^_\n]+)_|`([^`\n]+)`/g
+    const addText = (text: string) => {
+      if (text) content.push({ type: 'text', text, ...(marks.length ? { marks } : {}) })
+    }
     let cursor = 0
-    let match: RegExpExecArray | null
-    while ((match = tokenPattern.exec(line)) !== null) {
-      if (match.index > cursor) {
-        content.push({ type: 'text', text: line.slice(cursor, match.index) })
-      }
+    for (const match of line.matchAll(COMMENT_TOKENS)) {
+      if (!match.slice(1).some(Boolean)) continue
+      addText(line.slice(cursor, match.index))
       if (match[1]) {
         const label = match[1].trim()
         const mention = mentionsByLabel.get(label.toLocaleLowerCase())
@@ -845,20 +856,18 @@ function adfCommentDocument(
             }
           })
         } else {
-          content.push({ type: 'text', text: match[0] })
+          addText(nameOnly(label))
         }
+      } else if (match[4]) {
+        // Jira takes no other mark together with this one.
+        content.push({ type: 'text', text: match[4], marks: [{ type: 'code' }] })
       } else {
-        const formattedText = match[2] ?? match[3] ?? match[4] ?? ''
-        const markType = match[2] ? 'strong' : match[3] ? 'em' : 'code'
-        content.push({
-          type: 'text',
-          text: formattedText,
-          marks: [{ type: markType }]
-        })
+        const type = match[2] ? 'strong' : 'em'
+        content.push(...buildInlineContent(match[2] ?? match[3], [...marks.filter(mark => mark.type !== type), { type }]))
       }
-      cursor = match.index + match[0].length
+      cursor = match.index! + match[0].length
     }
-    if (cursor < line.length) content.push({ type: 'text', text: line.slice(cursor) })
+    addText(line.slice(cursor))
     return content
   }
 
@@ -957,6 +966,20 @@ function normalizeSprintStatusCategory(
   return 'todo'
 }
 
+// The best name of a column, the names that mean the same, and what such a name means after all with one of these words.
+const STEPS = {
+  indeterminate: [/^in progress$/i, /\b(?:progress|development|doing|started)\b/i, /\b(?:ready|waiting|blocked|review|test\w*|qa|done)\b/i],
+  done: [/^done$/i, /\b(?:done|closed|resolved|completed?|finished|released)\b/i, /\b(?:duplicate|cancel\w*|reject\w*|won.?t|not)\b/i]
+}
+/** The step to In Progress or Done. Jira says in which column a step ends, but Blocked and Cancelled are in these two as well. So the
+    name counts too, and a step with another name is left to a person. */
+function stepTo(column: keyof typeof STEPS, transitions: JiraTransition[] = []) {
+  const [best, good, other] = STEPS[column]
+  const name = (step: JiraTransition) => (step.to?.name ?? step.name).trim()
+  const there = transitions.filter(step => normalizeSprintStatusCategory(step.to?.statusCategory?.key, name(step)) === column)
+  return there.find(step => best.test(name(step))) ?? there.find(step => good.test(name(step)) && !other.test(name(step)))
+}
+
 function normalizeSprintIssue(issue: JiraSearchIssue): JiraSprintIssue {
   const statusName = issue.fields?.status?.name?.trim() || 'To Do'
   return {
@@ -1000,21 +1023,79 @@ async function fetchAgileValues<T>(path: string, limit = 200): Promise<T[]> {
   return values
 }
 
-async function fetchAgileIssues(path: string, limit = 500): Promise<JiraSprintIssue[]> {
-  const issues: JiraSearchIssue[] = []
-  let startAt = 0
-  const fields = 'summary,status,assignee,timespent,timeoriginalestimate,timetracking'
-  while (issues.length < limit) {
-    const separator = path.includes('?') ? '&' : '?'
-    const data = (await jiraRequest(
-      `${path}${separator}startAt=${startAt}&maxResults=100&fields=${encodeURIComponent(fields)}`
-    )) as JiraSearchResponse
-    const page = data.issues ?? []
-    issues.push(...page.slice(0, limit - issues.length))
-    if (!page.length) break
-    startAt += page.length
-    if (data.total !== undefined && startAt >= data.total) break
+// Atlassian takes the first address of the issues of a board away on 30 January 2027 and answers 410 from then on
+// (CHANGE-3193 in https://developer.atlassian.com/cloud/jira/software/swagger.v3.json). The second one takes its place.
+// What a site answers is only known by asking it, so the address that worked last is asked first.
+type BoardAddress = 'agile' | 'software'
+let boardAddress: BoardAddress = 'software'
+/** This address is not there, or not for this sign-in. The other one can still answer. */
+const NOT_THIS_ADDRESS = /^JIRA(?: (?:400|403|404|405|410|501):|_AUTH_REQUIRED$)/
+const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+/** Issues that were changed here a moment ago, by key. The newer lists can lag behind, but read the ones they are told anew. */
+const CHANGED_MS = 5 * 60 * 1000
+const changedIssues = new Map<string, number>()
+const issueIds = new Map<string, string>()
+function markChanged(issueKeys: string[]) {
+  for (const key of issueKeys) {
+    changedIssues.delete(key)
+    changedIssues.set(key, Date.now())
   }
+}
+
+/** Somebody else is connected. */
+function forgetAccount() {
+  boardAddress = 'software'
+  changedIssues.clear()
+  issueIds.clear()
+  lastCreated = null
+}
+
+async function readBoardIssues(address: BoardAddress, list: string): Promise<JiraSearchIssue[]> {
+  const query = `maxResults=100&fields=${encodeURIComponent('summary,status,assignee,timespent,timeoriginalestimate,timetracking')}`
+  if (address === 'agile') {
+    return collectJiraPages<JiraSearchIssue>(async startAt => {
+      const data = (await jiraRequest(`/rest/agile/1.0/board/${list}?startAt=${startAt}&${query}`)) as JiraSearchResponse
+      return { startAt: data.startAt, total: data.total, items: data.issues, isLast: data.isLast }
+    }, row => row.key)
+  }
+  const read = async (again: string) => (await collectTokenPages<JiraSearchIssue>(async token => {
+    const data = (await jiraRequest(
+      `/rest/software/1.0/board/${list}?${query}${again}${token ? `&nextPageToken=${encodeURIComponent(token)}` : ''}`
+    )) as JiraSearchResponse
+    // Every issue has a status. Without it, it would be shown as something to do.
+    if (data.issues?.some(issue => !issue.fields?.status)) throw new Error(INCOMPLETE_LIST)
+    return { items: data.issues, nextPageToken: data.nextPageToken, isLast: data.isLast }
+  }, row => row.key)).items
+  const since = Date.now() - CHANGED_MS
+  const changed = [...changedIssues].flatMap(([key, at]) => (at > since && issueIds.get(key)) || []).slice(-50)
+  try {
+    return await read(changed.map(id => `&reconcileIssues=${encodeURIComponent(id)}`).join(''))
+  } catch (error) {
+    if (!changed.length || !reasonOf(error).startsWith('JIRA 400:')) throw error
+    changedIssues.clear()
+    return read('')
+  }
+}
+
+/** The issues of one list of a board, in its order. Fails when neither address has it, and is never empty instead. */
+async function fetchBoardIssues(list: string): Promise<JiraSprintIssue[]> {
+  const first = boardAddress
+  const issues = await readBoardIssues(first, list).catch(async error => {
+    const reason = reasonOf(error)
+    const second = first === 'software' ? 'agile' : 'software'
+    if (!NOT_THIS_ADDRESS.test(reason) && !(first === 'software' && reason === INCOMPLETE_LIST)) throw error
+    try {
+      const found = await readBoardIssues(second, list)
+      boardAddress = second
+      console.warn(`[jira] The issues of a board are read from /rest/${second}/1.0 now:`, /^JIRA[ _]\w+/.exec(reason)?.[0] ?? 'incomplete list')
+      return found
+    } catch (other) {
+      // The address that stays says why it does not answer. That the other one is gone helps nobody.
+      throw second === 'agile' && NOT_THIS_ADDRESS.test(reasonOf(other)) ? error : other
+    }
+  })
+  for (const issue of issues) if (issue.id) issueIds.set(issue.key, String(issue.id))
   return issues.map(normalizeSprintIssue)
 }
 
@@ -1024,9 +1105,11 @@ function validateCreateIssuePayload(payload: unknown): JiraIssueCreatePayload {
     summary?: unknown
     description?: unknown
     estimateSeconds?: unknown
+    issueKey?: unknown
+    again?: unknown
   }>(
     payload ?? {},
-    ['parentIssueKey', 'summary', 'description', 'estimateSeconds'],
+    ['parentIssueKey', 'summary', 'description', 'estimateSeconds', 'issueKey', 'again'],
     'jira issue create payload'
   )
   const estimateSeconds =
@@ -1036,8 +1119,10 @@ function validateCreateIssuePayload(payload: unknown): JiraIssueCreatePayload {
   return {
     parentIssueKey: validateEpicKey(safe.parentIssueKey),
     summary: validateStringLength(safe.summary, 1, 255),
-    description: validateOptionalString(safe.description, { min: 0, max: 10000 }) ?? undefined,
-    estimateSeconds
+    description: safe.description === undefined || safe.description === null ? undefined : validateJiraText(safe.description, 'Jira description'),
+    estimateSeconds,
+    issueKey: safe.issueKey === undefined || safe.issueKey === null ? undefined : validateJiraIssueKey(safe.issueKey),
+    again: safe.again === true
   }
 }
 
@@ -1093,14 +1178,34 @@ async function setJiraIssueOriginalEstimate(issueKey: string, estimateSeconds: n
     `issue=${issueKey}`,
     `storedEstimateSeconds=${storedEstimateSeconds}`
   )
-  if (storedEstimateSeconds !== estimateSeconds) {
+  // Jira keeps minutes, and 1.33 hours are not a whole number of them.
+  if (Math.round(storedEstimateSeconds / 60) !== Math.round(estimateSeconds / 60)) {
     throw new Error(
       `Jira created ${issueKey}, but stored original estimate is ${formatJiraEstimateText(storedEstimateSeconds)} instead of ${estimateText}. Check that Time Tracking is editable for this Jira issue type.`
     )
   }
 }
 
-async function createJiraIssueUnderParent(payload: JiraIssueCreatePayload): Promise<JiraCreatedIssue> {
+/** The issue that was made last. Without a key nobody knows whether it was. A window that lost the answer asks for the same one again. */
+let lastCreated: { parentIssueKey: string; summary: string; key?: string; at: number } | null = null
+/** Jira's search shows a new issue only after some seconds: https://developer.atlassian.com/cloud/jira/platform/search-and-reconcile/ */
+const SEARCH_LAG_MS = 10_000
+
+/** An earlier try can have made the issue without an answer that says so. */
+async function findCreatedIssue({ parentIssueKey, summary }: JiraIssueCreatePayload) {
+  const last = lastCreated?.parentIssueKey === parentIssueKey && lastCreated.summary === summary ? lastCreated : null
+  if (last?.key) return last.key
+  for (;;) {
+    const early = last !== null && performance.now() - last.at < SEARCH_LAG_MS
+    const { issues } = await searchIssuesWithLimit(
+      `parent = ${parentIssueKey} AND creator = currentUser() AND created >= "-1d" ORDER BY created DESC`, ['summary'], 100)
+    const key = issues.find(issue => issue.fields?.summary?.trim() === summary)?.key
+    if (key || !early) return key
+    await sleep(2000)
+  }
+}
+
+async function postJiraIssue(payload: JiraIssueCreatePayload): Promise<string> {
   const parent = (await jiraRequest(
     `/rest/api/3/issue/${encodeURIComponent(payload.parentIssueKey)}?fields=project,issuetype`
   )) as {
@@ -1122,34 +1227,42 @@ async function createJiraIssueUnderParent(payload: JiraIssueCreatePayload): Prom
     issuetype: { name: 'Task' },
     description: adfTextDocument(payload.description || payload.summary)
   }
-  const created = (await jiraRequest('/rest/api/3/issue', {
-    method: 'POST',
-    body: JSON.stringify({ fields })
-  })) as { id?: string; key?: string }
+  try {
+    const created = (await jiraRequest('/rest/api/3/issue', {
+      method: 'POST',
+      body: JSON.stringify({ fields })
+    })) as { id?: string; key?: string }
+    return validateJiraIssueKey(created.key)
+  } catch (error) {
+    // Refused, so there is no issue. After any other failure there can be one.
+    if (/^JIRA(?: 4\d\d:|_AUTH_REQUIRED)/.test(reasonOf(error))) throw error
+    lastCreated = { parentIssueKey: payload.parentIssueKey, summary: payload.summary, at: performance.now() }
+    throw new Error('Jira did not say whether it made the task. Press Add task again. If it is there, no second one is made.')
+  }
+}
 
-  if (!created.key) {
-    throw new Error('Jira did not return a key for the created issue')
-  }
-  const createdIssueKey = validateJiraIssueKey(created.key)
+async function createJiraIssueUnderParent(payload: JiraIssueCreatePayload): Promise<JiraCreatedIssue> {
+  const { parentIssueKey, summary } = payload
+  const key = payload.issueKey ?? (payload.again ? await findCreatedIssue(payload) : undefined) ?? await postJiraIssue(payload)
+  lastCreated = { parentIssueKey, summary, key, at: performance.now() }
+  // From here on the issue exists. Whoever hears only of a failure would make a second one.
+  let estimateProblem: string | null = null
   if (payload.estimateSeconds && payload.estimateSeconds > 0) {
-    await setJiraIssueOriginalEstimate(createdIssueKey, payload.estimateSeconds)
+    await setJiraIssueOriginalEstimate(key, payload.estimateSeconds).catch(error => {
+      estimateProblem = reasonOf(error)
+      console.warn('[FICTIVE TASK JIRA ESTIMATE]', key, estimateProblem)
+    })
   }
-  clearWorkItemCaches(payload.parentIssueKey)
-  return {
-    id: created.id,
-    key: createdIssueKey,
-    summary: payload.summary,
-    parentIssueKey: payload.parentIssueKey,
-    estimateSeconds: payload.estimateSeconds ?? 0
-  }
+  clearWorkItemCaches(parentIssueKey)
+  return { key, summary, parentIssueKey, estimateSeconds: payload.estimateSeconds ?? 0, estimateProblem }
 }
 
 export function registerJiraIpc() {
   if (JIRA_E2E) {
     let mappings: Record<string, string> = {
-      'Weizmann Institute of Science': 'VDA-98',
-      Microsoft: 'VDA-147',
-      LSM: 'LSM-10'
+      'Orchid Institute': 'VDA-98',
+      'Orchid Software': 'VDA-147',
+      'Orchid Clinic': 'LSM-10'
     }
     ipcMain.handle('jira:getStatus', async () => ({
       baseUrl: 'https://jira.local',
@@ -1208,7 +1321,7 @@ export function registerJiraIpc() {
     })
     ipcMain.handle('jira:createIssue', async (_event, payload: unknown) => {
       const safe = validateCreateIssuePayload(payload)
-      const issueKey = `${safe.parentIssueKey.split('-')[0]}-${Date.now()}`
+      const issueKey = safe.issueKey ?? `${safe.parentIssueKey.split('-')[0]}-${Date.now()}`
       const created: JiraWorkItem = {
         key: issueKey,
         summary: safe.summary,
@@ -1244,20 +1357,21 @@ export function registerJiraIpc() {
       authorId: 'e2e'
     }))
     ipcMain.handle('jira:deleteWorklog', async () => true)
+    ipcMain.handle('jira:updateWorklog', async () => true)
     ipcMain.handle('jira:getWorklogHistory', async () => [])
     ipcMain.handle('jira:searchUsers', async (_event, query: unknown) => {
       const safeQuery = validateStringLength(query, 1, 100).toLocaleLowerCase()
       return [
         {
-          accountId: 'e2e-dror',
-          displayName: 'Dror Rahamim',
-          emailAddress: 'dror@example.com',
+          accountId: 'e2e-eden',
+          displayName: 'Eden Levi',
+          emailAddress: 'eden@example.com',
           avatarUrl: null
         },
         {
-          accountId: 'e2e-vitaly',
-          displayName: 'Vitaly Shechtman',
-          emailAddress: 'vitaly@example.com',
+          accountId: 'e2e-omer',
+          displayName: 'Omer Katz',
+          emailAddress: 'omer@example.com',
           avatarUrl: null
         }
       ].filter(user =>
@@ -1278,8 +1392,8 @@ export function registerJiraIpc() {
         {
           id: 'e2e-jira-comment-1',
           author: {
-            accountId: 'e2e-vitaly',
-            displayName: 'Vitaly Shechtman'
+            accountId: 'e2e-omer',
+            displayName: 'Omer Katz'
           },
           created: '2026-09-03T14:40:00.000Z',
           body: {
@@ -1317,7 +1431,7 @@ export function registerJiraIpc() {
             filename: 'hrs-e2e-image.png',
             mimeType: 'image/png',
             created: '2026-09-03T14:39:59.700Z',
-            author: { accountId: 'e2e-vitaly' }
+            author: { accountId: 'e2e-omer' }
           }
         ]
       )
@@ -1463,8 +1577,8 @@ export function registerJiraIpc() {
           {
             id: `detail-${key}`,
             source: 'jira' as const,
-            authorId: 'e2e-vitaly',
-            authorName: 'Vitaly Shechtman',
+            authorId: 'e2e-omer',
+            authorName: 'Omer Katz',
             avatarUrl: null,
             text: `Sprint comment for ${key}.`,
             attachments: [],
@@ -1595,23 +1709,26 @@ export function registerJiraIpc() {
     return
   }
 
-  ipcMain.handle('jira:getStatus', async () => {
+  // Only 401 says that the sign-in is wrong. Any other failure stands in `problem` and disconnects nobody.
+  // With `ask: false` Jira is not asked: the answer is who is connected, at once.
+  ipcMain.handle('jira:getStatus', async (_event, options?: { ask?: boolean }) => {
     const { baseUrl, email, token } = await getJiraCredentials()
     const hasCredentials = Boolean(email && token)
-    let configured = false
-    if (hasCredentials) {
+    let problem: string | null = null
+    if (hasCredentials && options?.ask !== false) {
       try {
-        await jiraRequest('/rest/api/3/myself')
-        configured = true
-      } catch {
-        configured = false
+        // A busy Jira is not asked again here: the window that waits for this answer asks later.
+        await jiraRequest('/rest/api/3/myself', {}, JIRA_BUSY_RETRIES)
+      } catch (error) {
+        problem = error instanceof Error ? error.message : String(error)
       }
     }
     return {
       baseUrl,
       email: hasCredentials ? email : null,
-      configured,
+      configured: hasCredentials && problem !== 'JIRA_AUTH_REQUIRED',
       hasCredentials,
+      problem,
       projectKey: PRIMARY_PROJECT_KEY,
       projectKeys: PROJECT_KEYS,
       projectName: PROJECT_NAME
@@ -1622,12 +1739,14 @@ export function registerJiraIpc() {
     const safeEmail = validateEmail(email)
     const safeToken = validateStringLength(token, 10, 512)
     await setJiraCredentials(safeEmail, safeToken)
-    jiraCache.clear()
+    clearAllWorkItemCaches()
+    forgetAccount()
     return true
   })
 
   ipcMain.handle('jira:clearCredentials', async () => {
     await clearJiraCredentials()
+    forgetAccount()
     jiraCache.clear()
     jiraStore.clear()
     return true
@@ -1643,35 +1762,40 @@ export function registerJiraIpc() {
     return setJiraMapping(safeCustomer, safeEpicKey)
   })
 
-  ipcMain.handle('jira:getEpics', async () => {
-    const cacheKey = `epics:${PROJECT_KEYS.join(',')}`
-    const cached = getCachedValue<JiraEpic[]>(cacheKey)
+  ipcMain.handle('jira:getEpics', async (_event, all?: unknown) => {
+    const cacheKey = `epics:${PROJECT_KEYS.join(',')}`, allKey = `${cacheKey}:all`
+    const cached = getCachedValue<JiraEpic[]>(all === true ? allKey : cacheKey)
     if (cached) return cached
-    const EPIC_FETCH_LIMIT = 200
     const results = await Promise.allSettled(
       PROJECT_KEYS.map(projectKey =>
-        searchIssues(
+        searchIssuesWithLimit(
           `${projectJql(projectKey)} AND issuetype = Epic ORDER BY updated DESC`,
           ['summary'],
-          { limit: EPIC_FETCH_LIMIT }
+          all === true ? Infinity : LIST_LIMIT
         )
       )
     )
     const successful = results.filter(
-      (result): result is PromiseFulfilledResult<JiraSearchIssue[]> => result.status === 'fulfilled'
+      (result): result is PromiseFulfilledResult<{ issues: JiraSearchIssue[]; reachedLimit: boolean }> =>
+        result.status === 'fulfilled'
     )
-    if (!successful.length) {
-      const firstFailure = results.find(
-        (result): result is PromiseRejectedResult => result.status === 'rejected'
-      )
-      throw firstFailure?.reason ?? new Error('Jira projects could not be loaded')
-    }
-    const data = successful.flatMap(result => result.value)
-    const epics = Array.from(new Map(data.map(issue => [issue.key, issue])).values()).map(issue => ({
+    // A project that this account cannot see is not missed. One that did not answer is asked again the next time.
+    const failures = results.flatMap(result => (result.status === 'rejected' ? [result.reason as unknown] : []))
+    const missing = failures.find(reason => !/^JIRA 40[034]:/.test(reasonOf(reason)))
+    if (!successful.length || (all === true && missing)) throw missing ?? failures[0] ?? new Error('Jira projects could not be loaded')
+    const data = successful.flatMap((result, project) =>
+      result.value.issues.map((issue, place) => ({ issue, place: place + project / successful.length }))
+    )
+    // The window shows only the first lines of a long list, so the newest epics of every project stand among them.
+    if (data.length > LIST_LIMIT) data.sort((a, b) => a.place - b.place)
+    const epics = Array.from(new Map(data.map(({ issue }) => [issue.key, issue])).values()).map(issue => ({
       key: issue.key,
       summary: issue.fields?.summary ?? issue.key
     }))
-    setCachedValue(cacheKey, epics, 30 * 60 * 1000)
+    if (missing) return epics
+    if (!epics.length) await askWhoIsSignedIn()
+    if (all !== true) setCachedValue(cacheKey, epics, JIRA_CHOICES_TTL_MS)
+    if (!successful.some(result => result.value.reachedLimit)) setCachedValue(allKey, epics, JIRA_CHOICES_TTL_MS)
     return epics
   })
 
@@ -1731,7 +1855,7 @@ export function registerJiraIpc() {
 
   ipcMain.handle('jira:getBacklogIssues', async (_event, boardId: unknown) => {
     const id = validateAgileId(boardId, 'Jira board ID')
-    return fetchAgileIssues(`/rest/agile/1.0/board/${id}/backlog`)
+    return fetchBoardIssues(`${id}/backlog`)
   })
 
   ipcMain.handle(
@@ -1739,9 +1863,7 @@ export function registerJiraIpc() {
     async (_event, boardId: unknown, sprintId: unknown) => {
       const safeBoardId = validateAgileId(boardId, 'Jira board ID')
       const safeSprintId = validateAgileId(sprintId, 'Jira sprint ID')
-      return fetchAgileIssues(
-        `/rest/agile/1.0/board/${safeBoardId}/sprint/${safeSprintId}/issue`
-      )
+      return fetchBoardIssues(`${safeBoardId}/sprint/${safeSprintId}/issue`)
     }
   )
 
@@ -1800,10 +1922,9 @@ export function registerJiraIpc() {
     const data = (await jiraRequest(
       `/rest/api/3/issue/${encodeURIComponent(key)}/transitions`
     )) as { transitions?: JiraTransition[] }
-    const transition = (data.transitions ?? []).find(item =>
-      normalizeSprintStatusCategory(null, item.to?.name ?? item.name) === 'indeterminate'
-    )
+    const transition = stepTo('indeterminate', data.transitions)
     if (!transition) throw new Error('No Jira transition to In Progress is available.')
+    markChanged([key])
     await jiraRequest(`/rest/api/3/issue/${encodeURIComponent(key)}/transitions`, {
       method: 'POST',
       body: JSON.stringify({ transition: { id: transition.id } })
@@ -1824,10 +1945,9 @@ export function registerJiraIpc() {
     const data = (await jiraRequest(
       `/rest/api/3/issue/${encodeURIComponent(key)}/transitions`
     )) as { transitions?: JiraTransition[] }
-    const transition = (data.transitions ?? []).find(item =>
-      normalizeSprintStatusCategory(null, item.to?.name ?? item.name) === 'done'
-    )
+    const transition = stepTo('done', data.transitions)
     if (!transition) throw new Error('No Jira transition to Done is available.')
+    markChanged([key])
     await jiraRequest(`/rest/api/3/issue/${encodeURIComponent(key)}/transitions`, {
       method: 'POST',
       body: JSON.stringify({ transition: { id: transition.id } })
@@ -1845,6 +1965,7 @@ export function registerJiraIpc() {
     )
     const sprintId = validateAgileId(safe.sprintId, 'Jira sprint ID')
     const issueKeys = validateIssueKeyList(safe.issueKeys, 'Jira sprint issues')
+    markChanged(issueKeys)
     await jiraRequest(`/rest/agile/1.0/sprint/${sprintId}/issue`, {
       method: 'POST',
       body: JSON.stringify({ issues: issueKeys })
@@ -1856,6 +1977,7 @@ export function registerJiraIpc() {
   ipcMain.handle('jira:moveIssuesToBacklog', async (_event, issueKeys: unknown) => {
     await requireSupabaseManager()
     const keys = validateIssueKeyList(issueKeys, 'Jira backlog issues')
+    markChanged(keys)
     await jiraRequest('/rest/agile/1.0/backlog/issue', {
       method: 'POST',
       body: JSON.stringify({ issues: keys })
@@ -1889,6 +2011,7 @@ export function registerJiraIpc() {
     if (!rankBeforeIssue && !rankAfterIssue) {
       throw new Error('Choose an issue before or after which to rank the card.')
     }
+    markChanged(issueKeys)
     await jiraRequest('/rest/agile/1.0/issue/rank', {
       method: 'PUT',
       body: JSON.stringify({
@@ -2033,7 +2156,7 @@ export function registerJiraIpc() {
     for (const attachment of attachments) {
       form.append(
         'file',
-        new Blob([attachment.bytes], { type: attachment.mimeType }),
+        new Blob([new Uint8Array(attachment.bytes)], { type: attachment.mimeType }),
         attachment.name
       )
     }
@@ -2053,6 +2176,7 @@ export function registerJiraIpc() {
     const issueKey = validateJiraIssueKey(safe.issueKey)
     const transitionId = validateStringLength(safe.transitionId, 1, 32)
     if (!/^\d+$/.test(transitionId)) throw new Error('Invalid Jira transition ID.')
+    markChanged([issueKey])
     await jiraRequest(`/rest/api/3/issue/${encodeURIComponent(issueKey)}/transitions`, {
       method: 'POST',
       body: JSON.stringify({ transition: { id: transitionId } })
@@ -2071,6 +2195,7 @@ export function registerJiraIpc() {
     const issueKey = validateJiraIssueKey(safe.issueKey)
     const transitionId = validateStringLength(safe.transitionId, 1, 32)
     if (!/^\d+$/.test(transitionId)) throw new Error('Invalid Jira transition ID.')
+    markChanged([issueKey])
     await jiraRequest(`/rest/api/3/issue/${encodeURIComponent(issueKey)}/transitions`, {
       method: 'POST',
       body: JSON.stringify({ transition: { id: transitionId } })
@@ -2079,10 +2204,17 @@ export function registerJiraIpc() {
     return true
   })
 
-  ipcMain.handle('jira:getWorkItems', async (_event, epicKey: string) => {
+  ipcMain.handle('jira:getWorkItems', async (_event, epicKey: string, all?: unknown) => {
     const safeEpicKey = validateEpicKey(epicKey)
-    const WORK_ITEM_LIMIT = 200
-    const cacheKey = `workitems:${safeEpicKey}:limit:${WORK_ITEM_LIMIT}`
+    if (all === true) {
+      const allKey = `workitems:${safeEpicKey}:all`
+      const known = getCachedValue<JiraWorkItem[]>(allKey)
+      if (known) return known
+      const every = await fetchWorkItemsLight(safeEpicKey, { limit: Infinity })
+      setCachedValue(allKey, every, JIRA_CHOICES_TTL_MS)
+      return every
+    }
+    const cacheKey = `workitems:${safeEpicKey}:limit:${LIST_LIMIT}`
     // Light fetch - just return cached data, don't validate completeness
     // Full fetch with worklogs happens when user expands a row
     const cached = getCachedValue<JiraWorkItem[]>(cacheKey)
@@ -2098,7 +2230,7 @@ export function registerJiraIpc() {
           try {
             const since = Number.isFinite(fetchedAt) ? new Date(fetchedAt) : undefined
             const delta = await fetchWorkItemsLight(safeEpicKey, {
-              limit: WORK_ITEM_LIMIT,
+              limit: LIST_LIMIT,
               updatedSince: since
             })
             const merged = mergeWorkItemsDeep(persisted.items ?? [], delta)
@@ -2115,7 +2247,7 @@ export function registerJiraIpc() {
       return persisted.items ?? []
     }
 
-    const items = await fetchWorkItemsLight(safeEpicKey, { limit: WORK_ITEM_LIMIT })
+    const items = await fetchWorkItemsLight(safeEpicKey, { limit: LIST_LIMIT })
     setPersistedWorkItemsLight(safeEpicKey, items)
     setCachedValue(cacheKey, items, JIRA_PERSIST_TTL_MS)
     return items
@@ -2399,9 +2531,11 @@ export function registerJiraIpc() {
     )
     return {
       worklogs,
-      partial:
-        successful.some(result => result.value.reachedLimit) ||
-        successful.length !== PROJECT_KEYS.length
+      // Jira refuses a search in a project that it does not show to this user, so no worklog of theirs is missed there.
+      // Every other failure can hide one.
+      partial: results.some(result => result.status === 'fulfilled'
+        ? result.value.reachedLimit
+        : !/^JIRA 40[034]:/.test(String(result.reason?.message)))
     }
   })
 
@@ -2421,7 +2555,7 @@ export function registerJiraIpc() {
       const issueKey = validateJiraIssueKey(safe.issueKey)
       const started = validateStringLength(safe.started, 16, 40)
       const seconds = validateNumberRange(safe.seconds, 1, 60 * 60 * 24 * 5, { integer: true })
-      const comment = validateOptionalString(safe.comment, { min: 0, max: 4000 })
+      const comment = validateOptionalString(worklogComment(safe.comment), { min: 0, max: 4000 })
       const created = (await jiraRequest(
         `/rest/api/3/issue/${encodeURIComponent(issueKey)}/worklog`,
         {
@@ -2455,63 +2589,48 @@ export function registerJiraIpc() {
     }
   )
 
-  ipcMain.handle(
-    'jira:deleteWorklog',
-    async (_event, payload: { issueKey: string; worklogId: string }) => {
-      const safe = validateExactObject<{ issueKey?: unknown; worklogId?: unknown }>(
-        payload ?? {},
-        ['issueKey', 'worklogId'],
-        'jira delete worklog payload'
-      )
-      const issueKey = validateJiraIssueKey(safe.issueKey)
-      const worklogId = validateStringLength(safe.worklogId, 1, 64)
-      const permissionParams = new URLSearchParams({
-        issueKey,
-        permissions: 'DELETE_OWN_WORKLOGS,DELETE_ALL_WORKLOGS'
-      })
-      const [currentUser, worklog, permissionData] = await Promise.all([
-        jiraRequest('/rest/api/3/myself') as Promise<{
-          accountId?: string
-          displayName?: string
-        }>,
-        jiraRequest(
-          `/rest/api/3/issue/${encodeURIComponent(issueKey)}/worklog/${encodeURIComponent(
-            worklogId
-          )}`
-        ) as Promise<JiraWorklogEntry>,
-        jiraRequest(`/rest/api/3/mypermissions?${permissionParams.toString()}`) as Promise<{
-          permissions?: Record<string, { havePermission?: boolean }>
-        }>
-      ])
-      const ownsWorklog = Boolean(
-        currentUser.accountId && worklog.author?.accountId === currentUser.accountId
-      )
-      if (!ownsWorklog) throw new Error('The linked worklog is not owned by the signed-in Jira account. No worklog was deleted.')
-      const canDeleteOwn = Boolean(
-        permissionData.permissions?.DELETE_OWN_WORKLOGS?.havePermission
-      )
-      const canDeleteAll = Boolean(
-        permissionData.permissions?.DELETE_ALL_WORKLOGS?.havePermission
-      )
-      if (!(canDeleteAll || (ownsWorklog && canDeleteOwn))) {
-        const requiredPermission = ownsWorklog ? 'Delete Own Worklogs' : 'Delete All Worklogs'
-        const displayName = currentUser.displayName?.trim() || 'The connected Jira user'
-        throw new Error(
-          `JIRA_WORKLOG_DELETE_PERMISSION_REQUIRED: ${displayName} does not have "${requiredPermission}" permission for ${issueKey}.`
-        )
+  async function worklogContext(payload: unknown, update: boolean) {
+    const safe = validateExactObject<Record<string, unknown>>(payload,
+      ['issueKey', 'worklogId', 'expectedAccount', 'authorId',
+        ...(update ? ['seconds', 'comment', 'started', 'previousStarted'] : ['retryUncertain'])],
+      'Jira worklog mutation')
+    const issueKey = validateJiraIssueKey(safe.issueKey)
+    const worklogId = validateStringLength(safe.worklogId, 1, 64)
+    if (!/^\d+$/.test(worklogId)) throw Error('Invalid Jira worklog ID.')
+    const authorId = validateOptionalString(safe.authorId, { min: 1, max: 256 }) ?? undefined
+    const credentials = await getJiraCredentials()
+    if (!credentials.email || !credentials.token ||
+        JSON.stringify([credentials.baseUrl, credentials.email]) !== safe.expectedAccount)
+      throw Error('Reconnect the original Jira account.')
+    // Pin this request chain to a single authenticated tenant, even if Settings changes mid-flight.
+    const request = (path: string, options?: RequestInit) => jiraRequest(path, options, 0, credentials)
+    return { request, safe, target: { issueKey, worklogId, authorId, retryUncertain: safe.retryUncertain === true } }
+  }
+
+  ipcMain.handle('jira:updateWorklog', async (_event, payload: unknown) => {
+    const { request, safe, target } = await worklogContext(payload, true)
+    const seconds = validateNumberRange(safe.seconds, 1, 60 * 60 * 24 * 5, { integer: true })
+    const comment = validateStringLength(worklogComment(safe.comment), 1, 4000)
+    await updateVerifiedWorklog(request, target, seconds, comment, {
+      started: safe.started, previousStarted: safe.previousStarted
+    })
+    clearAllWorkItemCaches()
+    return true
+  })
+
+  ipcMain.handle('jira:deleteWorklog', async (_event, payload: unknown) => {
+    const { request, target } = await worklogContext(payload, false)
+    const verified = await verifyWorklog(request, target, 'DELETE')
+    if (verified) {
+      try { await request(verified.path, { method: 'DELETE' }) }
+      catch (error) {
+        if (error instanceof Error && /^JIRA(?: 4\d\d:|_AUTH_REQUIRED)/.test(error.message)) throw error
+        throw Error('JIRA_DELETE_UNCERTAIN: Verify the result before retrying.')
       }
-      await jiraRequest(
-        `/rest/api/3/issue/${encodeURIComponent(issueKey)}/worklog/${encodeURIComponent(
-          worklogId
-        )}`,
-        {
-          method: 'DELETE'
-        }
-      )
-      clearAllWorkItemCaches()
-      return true
     }
-  )
+    clearAllWorkItemCaches()
+    return true
+  })
 
   ipcMain.handle('jira:getWorklogHistory', async (_event, issueKey: string) => {
     const safeIssueKey = validateJiraIssueKey(issueKey)
@@ -2527,7 +2646,6 @@ async function fetchWorkItemDetails(
   epicKey: string,
   updatedSince?: Date
 ): Promise<JiraWorkItemDetailsPayload> {
-  const detailsLimit = 50
   const subtaskLimit = 100
   const updatedClause = updatedSince
     ? ` AND updated >= "${formatJqlDate(updatedSince)}"`
@@ -2540,6 +2658,7 @@ async function fetchWorkItemDetails(
     `${updatedClause} ORDER BY updated DESC`
     let issues: JiraSearchIssue[] = []
     let detailsPartial = false
+    let problem: unknown
     const fields = [
       'summary',
       'status',
@@ -2555,22 +2674,25 @@ async function fetchWorkItemDetails(
       'subtasks.timetracking'
     ]
     try {
-      const result = await searchIssuesWithLimit(baseJql, fields, detailsLimit)
+      const result = await searchIssuesWithLimit(baseJql, fields, LIST_LIMIT)
       issues = result.issues
       detailsPartial = result.reachedLimit
     } catch (error) {
-      // Ignore and fall back below.
+      // Fall back below.
+      problem = error
     }
     if (!issues.length) {
       const result = await searchIssuesWithLimit(
         fallbackJql,
         [...fields, 'worklog'],
-        detailsLimit
+        LIST_LIMIT
       )
       issues = result.issues
       detailsPartial = result.reachedLimit
     }
     if (!issues.length) {
+      if (problem) throw problem
+      await askWhoIsSignedIn()
       return { items: [], partial: detailsPartial }
     }
   if (issues.length > 1) {
@@ -2581,7 +2703,7 @@ async function fetchWorkItemDetails(
     issues = Array.from(unique.values())
   }
 
-  const subtaskRefsByIssue = new Map<string, JiraSearchIssue['fields']['subtasks']>()
+  const subtaskRefsByIssue = new Map<string, NonNullable<JiraSearchIssue['fields']>['subtasks']>()
   for (const issue of issues) {
     const refs = (issue.fields?.subtasks ?? []).slice(0, subtaskLimit)
     if ((issue.fields?.subtasks?.length ?? 0) > subtaskLimit) {
@@ -2665,16 +2787,21 @@ async function fetchWorkItemsLight(
     'subtasks'
   ]
   let issues: JiraSearchIssue[] = []
+  let problem: unknown
   try {
     const result = await searchIssuesWithLimit(primaryJql, fields, limit)
     issues = result.issues
-  } catch {
-    // Ignore and fall back below.
+  } catch (error) {
+    // Fall back below.
+    problem = error
   }
   if (!issues.length) {
     const result = await searchIssuesWithLimit(fallbackJql, fields, limit)
     issues = result.issues
   }
+  // An epic is only empty when both questions were answered.
+  if (!issues.length && problem) throw problem
+  if (!issues.length && !updatedSince) await askWhoIsSignedIn()
 
   const unique = new Map<string, JiraWorkItem>()
   for (const issue of issues) {
@@ -2719,121 +2846,31 @@ async function fetchWorkItemsLight(
   return Array.from(unique.values())
 }
 
-async function searchIssues(
-  jql: string,
-  fields: string[],
-  options: { limit?: number } = {}
-): Promise<JiraSearchIssue[]> {
-  const maxResults = 100
-  const limit = options.limit ?? Number.POSITIVE_INFINITY
-  let startAt = 0
-  let pageCount = 0
-  let previousSignature: string | null = null
-  const results: JiraSearchIssue[] = []
-  while (true) {
-    pageCount += 1
-    if (pageCount > 50) break
-    const params = new URLSearchParams({
-      jql,
-      startAt: String(startAt),
-      maxResults: String(maxResults),
-      fields: fields.join(',')
-    })
-    const data = (await jiraRequest(
-      `/rest/api/3/search/jql?${params.toString()}`
-    )) as JiraSearchResponse
-    const issues = data.issues ?? []
-    if (issues.length === 0) break
-    const signature = issues.map(issue => issue.key).join(',')
-    if (signature && signature === previousSignature) break
-    previousSignature = signature
-    const remaining = limit - results.length
-    if (remaining <= 0) break
-    results.push(...issues.slice(0, remaining))
-    startAt += issues.length
-    if (data.total !== undefined && results.length >= data.total) break
-    if (issues.length < maxResults) break
-    if (results.length >= limit) break
-  }
-  return results
-}
+/** For an empty list. A token that Jira no longer takes gets one too, and only this question says that it is refused. */
+const askWhoIsSignedIn = () => jiraRequest('/rest/api/3/myself')
 
+/** The next page is asked for by the token of the one before. `reachedLimit` says that the limit left something out. */
 async function searchIssuesWithLimit(
   jql: string,
   fields: string[],
   limit: number
 ): Promise<{ issues: JiraSearchIssue[]; reachedLimit: boolean }> {
-  const maxResults = 100
-  let startAt = 0
-  let pageCount = 0
-  let previousSignature: string | null = null
-  const results: JiraSearchIssue[] = []
-  while (true) {
-    pageCount += 1
-    if (pageCount > 50) break
-    const params = new URLSearchParams({
-      jql,
-      startAt: String(startAt),
-      maxResults: String(maxResults),
-      fields: fields.join(',')
-    })
-    const data = (await jiraRequest(
-      `/rest/api/3/search/jql?${params.toString()}`
-    )) as JiraSearchResponse
-    const issues = data.issues ?? []
-    if (!issues.length) break
-    const signature = issues.map(issue => issue.key).join(',')
-    if (signature && signature === previousSignature) break
-    previousSignature = signature
-    const remaining = limit - results.length
-    if (remaining <= 0) break
-    results.push(...issues.slice(0, remaining))
-    startAt += issues.length
-    if (data.total !== undefined && results.length >= data.total) break
-    if (issues.length < maxResults) break
-    if (results.length >= limit) break
-  }
-  return { issues: results, reachedLimit: results.length >= limit }
-}
-
-async function fetchIssuesByKeys(keys: string[], fields: string[]): Promise<JiraSearchIssue[]> {
-  if (!keys.length) return []
-  const chunkSize = 50
-  const queue: string[][] = []
-  for (let index = 0; index < keys.length; index += chunkSize) {
-    queue.push(keys.slice(index, index + chunkSize))
-  }
-  const results: JiraSearchIssue[] = []
-  const concurrency = Math.min(2, queue.length)
-  await Promise.all(
-    Array.from({ length: concurrency }, async () => {
-      while (queue.length) {
-        const chunk = queue.shift()
-        if (!chunk) return
-        const jql = `issue in (${chunk.join(',')})`
-        const issues = await searchIssues(jql, fields)
-        results.push(...issues)
-      }
-    })
-  )
-  return results
+  const { items, cut } = await collectTokenPages<JiraSearchIssue>(async token => {
+    const params = new URLSearchParams({ jql, maxResults: String(Math.min(100, limit)), fields: fields.join(',') })
+    if (token) params.set('nextPageToken', token)
+    const data = (await jiraRequest(`/rest/api/3/search/jql?${params.toString()}`)) as JiraSearchResponse
+    return { items: data.issues, isLast: data.isLast, nextPageToken: data.nextPageToken }
+  }, issue => issue.key, limit)
+  return { issues: items, reachedLimit: cut }
 }
 
 async function fetchAllWorklogs(issueKey: string): Promise<JiraWorklogEntry[]> {
-  const all: JiraWorklogEntry[] = []
-  let startAt = 0
-  const maxResults = 100
-  while (true) {
+  return collectJiraPages<JiraWorklogEntry>(async startAt => {
     const data = (await jiraRequest(
-      `/rest/api/3/issue/${encodeURIComponent(issueKey)}/worklog?startAt=${startAt}&maxResults=${maxResults}`
-    )) as { worklogs?: JiraWorklogEntry[]; total?: number }
-    const worklogs = data.worklogs ?? []
-    all.push(...worklogs)
-    const total = data.total ?? worklogs.length
-    startAt += worklogs.length
-    if (startAt >= total || worklogs.length === 0) break
-  }
-  return all
+      `/rest/api/3/issue/${encodeURIComponent(issueKey)}/worklog?startAt=${startAt}&maxResults=100`
+    )) as { worklogs?: JiraWorklogEntry[]; total?: number; startAt?: number }
+    return { startAt: data.startAt, total: data.total, items: data.worklogs }
+  }, row => row.id, true)
 }
 
 function normalizeWorklogs(worklogs: JiraWorklogEntry[]) {
@@ -2852,14 +2889,17 @@ function sleep(ms: number) {
 }
 
 const JIRA_REQUEST_TIMEOUT_MS = 45000
+/** How often a reading question is asked again when Jira says that it is asked too much. */
+const JIRA_BUSY_RETRIES = 3
 
-async function jiraRequest(path: string, options: RequestInit = {}, attempt = 0) {
-  const { baseUrl, email, token } = await getJiraCredentials()
+async function jiraRequest(path: string, options: RequestInit = {}, attempt = 0,
+  pinned?: Awaited<ReturnType<typeof getJiraCredentials>>): Promise<unknown> {
+  const { baseUrl, email, token } = pinned ?? await getJiraCredentials()
   if (!email || !token) {
     throw new Error('JIRA_AUTH_REQUIRED')
   }
-  const controller = new AbortController()
-  const timeoutId = setTimeout(() => controller.abort(), JIRA_REQUEST_TIMEOUT_MS)
+  // Keep the deadline active through body consumption, not only until headers arrive.
+  const signal = AbortSignal.timeout(JIRA_REQUEST_TIMEOUT_MS)
   let res: Response
   try {
     res = await fetch(`${baseUrl}${path}`, {
@@ -2870,24 +2910,20 @@ async function jiraRequest(path: string, options: RequestInit = {}, attempt = 0)
         Authorization: `Basic ${Buffer.from(`${email}:${token}`).toString('base64')}`,
         ...(options.headers ?? {})
       },
-      signal: controller.signal
+      signal
     })
   } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error('JIRA_REQUEST_TIMEOUT')
-    }
+    if (signal.aborted) throw new Error('JIRA_REQUEST_TIMEOUT')
     throw err
-  } finally {
-    clearTimeout(timeoutId)
   }
-  if (res.status === 429 && attempt < 3) {
+  if (res.status === 429 && attempt < JIRA_BUSY_RETRIES && (!options.method || options.method === 'GET')) {
     const retryAfter = Number(res.headers.get('retry-after'))
     const delayMs = Number.isFinite(retryAfter) && retryAfter > 0
       ? retryAfter * 1000
       : 1000 * Math.pow(2, attempt)
     await res.text().catch(() => {})
-    await sleep(delayMs)
-    return jiraRequest(path, options, attempt + 1)
+    await sleep(Math.min(delayMs, JIRA_REQUEST_TIMEOUT_MS))
+    return jiraRequest(path, options, attempt + 1, pinned)
   }
   if (!res.ok) {
     if (res.status === 401) {
@@ -2895,6 +2931,13 @@ async function jiraRequest(path: string, options: RequestInit = {}, attempt = 0)
       throw new Error('JIRA_AUTH_REQUIRED')
     }
     const text = await res.text()
+    // It answers a token that it no longer takes like nobody: 404 for every issue. Only /myself says 401 then, so a worklog is not
+    // called missing before Jira has said who asks. Somebody without access is known, and stays with this answer.
+    if (res.status === 404 && path.includes('/worklog')) {
+      await jiraRequest('/rest/api/3/myself', {}, 0, { baseUrl, email, token }).catch(error => {
+        if (!reasonOf(error).startsWith('JIRA 403:')) throw error
+      })
+    }
     throw new Error(`JIRA ${res.status}: ${safeLogLine(text)}`)
   }
   if (res.status === 204) return {}

@@ -7,6 +7,7 @@ import {
   getAgendaAiConfig,
   setAgendaAiConfig
 } from '../ai/config'
+import { calendarPassword } from '../app/preferences'
 import { resolvePythonRunner } from './pythonRuntime'
 
 type AgendaOptions = {
@@ -202,7 +203,7 @@ export function registerAgendaIpc() {
       max: 200,
       allowNull: true
     })
-    const password = safe.password == null ? null : validateCalendarPassword(safe.password)
+    const password = safe.password == null ? await calendarPassword(username) : validateCalendarPassword(safe.password)
     const personNames = safe.personNames
       ? validateArray(safe.personNames, value => validateOptionalString(value, { min: 0, max: 120 }) || '')
       : []
@@ -238,7 +239,7 @@ export function registerAgendaIpc() {
           AGENDA_HEADLESS: process.env.AGENDA_HEADLESS || '1',
           AGENDA_CHROME_PROFILE: path.join(app.getPath('userData'), 'agenda-chrome-profile'),
           MS_USERNAME: username || process.env.MS_USERNAME || '',
-          MS_PASSWORD: password || process.env.MS_PASSWORD || '',
+          MS_PASSWORD: password || (!username && process.env.MS_PASSWORD) || '',
           AGENDA_PERSON_NAMES: personNames.filter(Boolean).join(','),
           AGENDA_PERSON_TAGS: personTags.filter(Boolean).join(','),
           AGENDA_TUNING_JSON: JSON.stringify({

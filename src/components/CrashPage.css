@@ -1,0 +1,7 @@
+/* The same frame as in every other state of the window. The words may use the room of the pin, which is not here. */
+.crash-page { box-sizing: border-box; height: 100vh; padding: 0 10px; background: var(--tu-ground); color: var(--ink); }
+.crash-page .tray-state-say { padding-inline-end: 11px; }
+.crash-more { margin-top: 10px; padding-inline: 11px; overflow-wrap: anywhere; user-select: text; }
+.crash-more > summary { list-style: none; }
+.crash-more > .tu-inside { padding: 8px 0 0; }
+.crash-more code { font-family: ui-monospace, Menlo, Consolas, monospace; }

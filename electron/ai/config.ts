@@ -1,61 +1,30 @@
-import Store from 'electron-store'
-
-type KeytarModule = typeof import('keytar')
+import { isTemporary, readSecret, writeSecret } from '../utils/secretVault'
+import { settingsStore } from '../utils/settingsFile'
 
 type Schema = {
   model?: string
   apiKey?: string
 }
 
-const store = new Store<Schema>({
-  name: 'agenda-ai-config'
-})
+const store = settingsStore<Schema>('agenda-ai-config', 'agenda')
 
 const KEYTAR_SERVICE = 'hrs-desktop-agenda-ai'
 const KEYTAR_ACCOUNT = 'openai-api-key'
 const DEFAULT_MODEL = 'gpt-4o-mini'
-let keytarPromise: Promise<KeytarModule | null> | null = null
-
-async function getKeytar(): Promise<KeytarModule | null> {
-  if (!keytarPromise) {
-    keytarPromise = import('keytar')
-      .then(mod => mod)
-      .catch(() => null)
-  }
-  return keytarPromise
-}
-
 async function getStoredApiKey() {
-  const keytar = await getKeytar()
-  if (keytar) {
-    try {
-      const value = await keytar.getPassword(KEYTAR_SERVICE, KEYTAR_ACCOUNT)
-      if (value) return value
-    } catch {}
-  }
-  return store.get('apiKey') ?? null
+  const legacy = store.get('apiKey')
+  const value = await readSecret(KEYTAR_SERVICE, KEYTAR_ACCOUNT, legacy)
+  if (legacy && value && !isTemporary(KEYTAR_SERVICE, KEYTAR_ACCOUNT)) store.delete('apiKey')
+  return value
 }
 
-async function setStoredApiKey(apiKey: string) {
-  const trimmed = apiKey.trim()
-  const keytar = await getKeytar()
-  if (keytar) {
-    try {
-      await keytar.setPassword(KEYTAR_SERVICE, KEYTAR_ACCOUNT, trimmed)
-      store.delete('apiKey')
-      return
-    } catch {}
-  }
-  store.set('apiKey', trimmed)
+async function setStoredApiKey(value: string) {
+  await writeSecret(KEYTAR_SERVICE, KEYTAR_ACCOUNT, value.trim())
+  store.delete('apiKey')
 }
 
 async function clearStoredApiKey() {
-  const keytar = await getKeytar()
-  if (keytar) {
-    try {
-      await keytar.deletePassword(KEYTAR_SERVICE, KEYTAR_ACCOUNT)
-    } catch {}
-  }
+  await writeSecret(KEYTAR_SERVICE, KEYTAR_ACCOUNT, null)
   store.delete('apiKey')
 }
 

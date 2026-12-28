@@ -18,26 +18,26 @@
 
 ## 3. Cross-platform parity smoke (macOS + Windows)
 - Tray icon appears immediately after launch.
-- Left click tray icon opens tray window; right click context menu shows only `Quit`.
+- Left click tray icon opens tray window; right click opens a menu with `Keep the window open` and `Quit`.
 - Clicking outside tray closes tray window.
-- Quick Log:
-  - Calendar navigation works (`Prev`; no future month navigation).
-  - Day click opens day reports editor; edit/delete works.
+- Log:
+  - Calendar navigation works with the arrows beside the month, in both directions.
+  - Edit reports opens the reports of the day; Edit (customer and task, times, comment) and Delete work.
   - Tooltip on day hover shows grouped customer info + total hours.
-- Reports:
-  - Mapped projects render immediately.
-  - Expanding mapped project shows tasks and subtasks (no infinite loading).
-  - Contributor chips and progress bars render.
+  - A half-written Smart Log sentence stays after another tab and after the window was hidden.
+- My month:
+  - Totals, comparison and the six bars match HRS.
+  - Shared projects show contributors and progress; Export writes the XLSX.
+- Team (managers only):
+  - People and Projects render; one person who cannot be read does not hide the others.
 - Settings:
-  - Access (HRS + Jira) in one tab.
-  - Jira mapping section supports reported-this-month + manual mapping.
+  - One page: connections, then the app itself. What needs you stands on top. Everything closed fits without scrolling.
+  - One row opens at a time; typed text stays when it closes.
+  - Every theme: Dark, OLED Black, Black&White, H4C37. See `docs/DESIGN.md`.
   - Customer display-name rename reflects across UI.
-- Meetings:
+- Meetings (box on Log):
   - Fetch progress is visible.
   - Meeting rows render and can log.
-- Clockify:
-  - Clock history renders.
-  - Floating timer opens from tray.
 
 ## 4. Security checks
 - Verify logs redact secrets:
@@ -53,5 +53,5 @@
 ## 5. Publish
 - Push commit + tag:
   - `git push`
-  - `git push --tags`
+  - `git push origin v<version>` (only this tag: every new tag on GitHub starts a release)
 - Attach `dist/` artifacts to release notes.

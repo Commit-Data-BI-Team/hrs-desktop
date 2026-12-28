@@ -30,7 +30,7 @@ jobs:
       - name: 🔧 Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: 'npm'
 
       - name: 🐍 Setup Python
@@ -67,7 +67,7 @@ jobs:
       - name: 🔧 Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: 'npm'
 
       - name: 🐍 Setup Python
@@ -86,6 +86,8 @@ jobs:
 
       - name: Verify meeting import from the NSIS-installed Windows runtime
         run: node scripts/verify-packaged-calendar.mjs --install
+      - name: Download Electron for the tests
+        run: npx install-electron --no
       - name: Verify the Windows tray saves only completed meeting credentials
         run: npx playwright test tests/e2e/access-and-sync.spec.ts --grep "typing a meeting password" --workers=1 --reporter=list
       
@@ -97,3 +99,30 @@ jobs:
           }
           Write-Host "✅ Windows build successful!"
           Get-ChildItem dist/
+
+      - name: Keep the installer for the update check
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-setup
+          path: dist/HRS Desktop Setup *.exe
+          retention-days: 1
+
+  # Whoever has the public version gets this one by itself. Here that happens on a clean computer first.
+  test-update-windows:
+    name: Test Windows Update
+    needs: test-build-windows
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-setup
+          path: dist
+      - name: Update the public version to this one
+        run: node scripts/verify-windows-update.mjs

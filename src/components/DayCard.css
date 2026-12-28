@@ -1,0 +1,15 @@
+/* The card over a day of the calendar. It floats, so it has the surface of a menu; inside it are the rows of every list. */
+body.tray-mode .day-card-shell { display: flex; flex-direction: column; max-width: calc(100vw - 20px); max-height: calc(100vh - 28px); padding: 10px 12px; border: 1px solid var(--tu-line); border-radius: 12px; background: var(--tu-float); color: var(--ink); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); }
+body.tray-mode .day-card-arrow { border-color: var(--tu-line); background: var(--tu-float); }
+/* It scrolls when a day is long. The 4px around it keep the focus ring of a Log whole. */
+.day-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-height: 0; margin: -4px; padding: 4px; overflow-y: auto; }
+.day-card .tu-title { font-size: 12.5px; font-weight: 600; }
+.day-card .tu-item { padding: 7px 0; }
+.day-card .tu-item:first-child { border-top: 1px solid var(--tu-line); }
+.day-card .tu-item:last-child { padding-bottom: 2px; }
+.day-card .day-card-tasks { gap: 4px; }
+.day-card .calendar-day-hover-meetings { padding-top: 5px; border-top: 1px solid var(--tu-line); }
+.day-card .calendar-day-hover-meetings > li { gap: 8px; min-height: 26px; }
+.day-card .tu-link { margin-inline: auto -2px; }
+/* As wide as a time, so the names stand on one edge. */
+.is-all-day::after { content: '00:00–00:00'; display: block; height: 0; visibility: hidden; }

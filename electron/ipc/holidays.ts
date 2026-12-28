@@ -19,7 +19,7 @@ type HolidayCacheSchema = {
 }
 
 const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/
-const cache = new Store<HolidayCacheSchema>({ name: 'israeli-holidays-cache' })
+const cache = new Store<HolidayCacheSchema>({ name: 'israeli-holidays-cache', clearInvalidConfig: true })
 
 function monthRange(month: string) {
   if (!MONTH_PATTERN.test(month)) throw new Error('Invalid holiday month')
@@ -95,8 +95,9 @@ export function registerIsraeliHolidaysIpc() {
 
     try {
       const holidays = await fetchIsraeliHolidays(month)
+      // Several months are read at once: what the others stored meanwhile stays.
       cache.set('months', {
-        ...months,
+        ...cache.get('months'),
         [month]: { fetchedAt: new Date().toISOString(), holidays }
       })
       return holidays

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import Store from 'electron-store'
+import { settingsStore } from '../utils/settingsFile'
 
 export type ReportingSource = 'hrs' | 'jira'
 export type ProjectSyncMode = 'manual' | 'automatic'
@@ -77,9 +77,7 @@ type Schema = {
 const DEFAULT_THRESHOLDS = [50, 60, 70, 80, 90, 100]
 const MAX_AUDIT_ENTRIES = 1000
 
-const store = new Store<Schema>({
-  name: 'project-management'
-})
+const store = settingsStore<Schema>('project-management', 'tasks added on this computer')
 
 function nowIso() {
   return new Date().toISOString()

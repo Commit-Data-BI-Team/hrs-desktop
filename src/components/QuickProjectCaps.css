@@ -1,0 +1,34 @@
+/* My projects on the Log screen: only what tray-ui.css has no class for. Every line has one rhythm, and all the hours stand
+   on one edge: the title and the second lines keep the room that the chevrons of the rows take. */
+.tu.quick-project-caps { padding-block: 5px 4px; }
+.quick-project-title { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+div.quick-project-title { padding-inline-end: var(--tu-end-room); }
+.quick-project-total > strong { font-size: 12.5px; font-weight: 600; }
+
+.quick-project-cap { display: flow-root; padding-block: 1px; border-top: 1px solid var(--tu-line); }
+.quick-project-head { margin-inline: -6px; padding: 5px 6px; border-radius: 7px; cursor: pointer; }
+.quick-project-head:hover { background: var(--tu-hover); }
+.quick-project-toggle { display: flex; align-items: flex-start; width: 100%; min-width: 0; margin: 0; padding: 0; border: 0; background: none; text-align: start; cursor: pointer; appearance: none; }
+.quick-project-toggle > .tu-chevron { margin-top: 5px; }
+.quick-project-hours { padding-inline-start: 10px; }
+/* The whole block is the target, so the ring goes around all of it. */
+.tu.quick-project-caps .quick-project-toggle:focus-visible { outline: none; }
+.quick-project-head:has(> :focus-visible) { outline: 2px solid var(--tu-accent); outline-offset: -1px; }
+
+/* The second line of a row: how full the cap is, and under my hours what is left of my goal. */
+.quick-project-under { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; min-width: 0; padding-inline-end: var(--tu-end-room); color: var(--tu-muted); font-size: 11px; }
+.quick-project-capbar, .quick-project-left { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.tu .quick-project-goal.is-later { --tu-tone: var(--tu-muted); }
+
+.tu.quick-project-caps .quick-project-details { padding-block: 4px 12px; }
+.quick-project-facts, .quick-project-tasks, .quick-project-tasks > li { display: grid; gap: var(--tu-gap-line); min-width: 0; }
+.quick-project-facts > div { display: flex; gap: 8px; }
+.quick-project-facts dt { flex: none; width: 76px; color: var(--tu-muted); }
+.quick-project-facts dd { min-width: 0; }
+.tu .quick-project-facts + .quick-project-tasks { padding-top: var(--tu-gap-line); border-top: 1px solid var(--tu-line); }
+.quick-project-tasks > .has-cap:not(:last-child) { padding-bottom: 4px; }
+.quick-project-task { display: flex; align-items: baseline; gap: 10px; min-width: 0; padding-inline-end: var(--tu-end-room); }
+.quick-project-task > bdi { min-width: 0; overflow-wrap: anywhere; }
+
+/* What stands below the rows, in the same rhythm. */
+.tu .quick-project-last { display: flex; align-items: center; gap: 6px; min-height: 31px; border-top: 1px solid var(--tu-line); }

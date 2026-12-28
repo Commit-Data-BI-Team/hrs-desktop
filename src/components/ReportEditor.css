@@ -1,0 +1,40 @@
+/* The day dialog: the reports of one day and the one edit form. The look of the dialog, its fields and buttons is the common one. */
+.tray-day-editor-modal { display: flex; flex-direction: column; width: calc(100vw - 20px); overflow: hidden; }
+.tray-day-editor-body { flex: 1 1 auto; min-height: 0; overflow: hidden auto; }
+.tray-day-editor-title { min-width: 0; }
+.tu-row.re-title { gap: 10px; }
+.re-title > .tu-muted { font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+
+.re-day { display: grid; gap: var(--tu-gap-block); line-height: 1.5; }
+.re-day > * { min-width: 0; }
+:is(.re-note, .re-hint, .re-review, .re-comment) { overflow-wrap: anywhere; }
+/* A message holds the place of the keyboard after a deletion. It is no control, so nothing is drawn around it. */
+.tu .re-note:focus-visible { outline: none; }
+
+/* A report: customer and length, project and time, the comment in its full width, then what can be done with it. */
+.re-reports > .re-report { display: grid; gap: 2px; scroll-margin-block: 10px; }
+.re-reports > .re-report:first-child { padding-top: 3px; }
+.tu-row.re-where { gap: 4px; }
+.re-where > .tu-end { padding-inline-start: 8px; }
+/* A short Hebrew comment stays below its report. A longer one takes the whole width and reads from the right. */
+.tu .re-report > .re-comment { width: fit-content; max-width: 100%; margin-top: 5px; white-space: pre-wrap; }
+.tu-row.re-actions { gap: 14px; margin-top: 5px; }
+.tu .re-delete:hover:not(:disabled) { color: var(--tu-bad) !important; }
+/* The one a Smart Log sentence may mean. */
+.tu .re-report.is-asked { width: calc(100% + 16px); margin-inline: -8px; padding-inline: 8px; border-color: transparent; border-radius: 8px; background: var(--tu-soft); }
+.re-report.is-leaving { opacity: 0.55; }
+
+.re-form { display: grid; gap: var(--tu-gap-field); min-width: 0; margin-top: 7px; padding-bottom: 3px; }
+.re-form > *, .re-times > * { min-width: 0; }
+.re-form :is(input, textarea):disabled { opacity: 0.6; }
+.re-form textarea { display: block; resize: none; field-sizing: content; min-height: 20px; max-height: 132px; line-height: 1.5; text-align: start; unicode-bidi: plaintext; }
+.re-times { display: grid; grid-template-columns: 1fr 1fr; gap: var(--tu-gap-field); }
+.tu-row.re-buttons { gap: var(--tu-gap-field); margin-top: 2px; }
+.re-buttons > .tu-go { flex: 1 1 auto; width: auto; }
+.re-buttons > .tu-btn { min-height: 36px; border-radius: 9px; }
+/* What Save will change, or what is still missing. */
+.re-review { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px 14px; min-height: 18px; text-align: center; }
+.re-part { max-width: 100%; unicode-bidi: isolate; }
+
+/* Customer and task stand in the field together: from the left. What is typed there goes its own way. */
+.re-form .re-select .pick-input { text-align: start; unicode-bidi: normal; }

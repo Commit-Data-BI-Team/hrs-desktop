@@ -78,6 +78,17 @@ export function adminSessionLogin(html: string): string | null {
   return login && login.length <= 200 ? login : null
 }
 
+/** An address or a user name. HRS can also greet with a first name, which another person may have too. */
+export const namesOne = (login: string) => /^\S{2,}[@.]\S{2,}$/.test(login.trim())
+
+/** Whether the one who is signed in to HRS is the one with this user name. `login` is how HRS greets them, `saved` the user name that was saved so far. */
+export function isSignedInAs(user: string, login: string | null, saved: string | null) {
+  const name = (text: string) => text.trim().toLowerCase().split('@')[0]
+  if (login && namesOne(login)) return name(login) === name(user)
+  // Neither a first name nor the saved user proves who signed in by hand. So one of them has to speak for it, and none against it.
+  return !!(login || saved) && name(user).startsWith(name(login ?? '')) && (!saved || name(saved) === name(user))
+}
+
 export function selectSessionEmployee<T extends { username: string; email: string; isActive: boolean }>(
   rows: T[], login: string | null
 ): T | null {

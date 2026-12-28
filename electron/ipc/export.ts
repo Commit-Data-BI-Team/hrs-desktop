@@ -25,6 +25,11 @@ function ensureExtension(filePath: string, extension: string) {
   return `${filePath}.${extension}`
 }
 
+function saveDialog(options: Electron.SaveDialogOptions) {
+  const parent = BrowserWindow.getFocusedWindow()
+  return parent ? dialog.showSaveDialog(parent, options) : dialog.showSaveDialog(options)
+}
+
 export function registerExportIpc() {
   ipcMain.handle('app:saveExport', async (_event, payload: ExportPayload) => {
     const safe = validateExactObject<{
@@ -41,8 +46,7 @@ export function registerExportIpc() {
     if (!['utf8', 'base64'].includes(encoding)) {
       throw new Error('Invalid encoding')
     }
-    const window = BrowserWindow.getFocusedWindow() ?? undefined
-    const { canceled, filePath } = await dialog.showSaveDialog(window, {
+    const { canceled, filePath } = await saveDialog({
       defaultPath,
       filters: [{ name: format.toUpperCase(), extensions: [format] }]
     })
@@ -62,8 +66,7 @@ export function registerExportIpc() {
     )
     const defaultPath = validateStringLength(safe.defaultPath, 1, 240)
     const html = validateStringLength(safe.html, 1, 6_000_000)
-    const window = BrowserWindow.getFocusedWindow() ?? undefined
-    const { canceled, filePath } = await dialog.showSaveDialog(window, {
+    const { canceled, filePath } = await saveDialog({
       defaultPath,
       filters: [{ name: 'PDF', extensions: ['pdf'] }]
     })

@@ -1,30 +1,17 @@
 import { app, ipcMain } from 'electron'
 import { spawn } from 'node:child_process'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import path from 'node:path'
 import {
   validateCalendarPassword,
   validateEnum,
   validateExactObject,
-  validateNumberRange,
-  validateOptionalString,
-  validateStringLength
+  validateOptionalString
 } from '../utils/validation'
 import { resolvePythonRunner } from './pythonRuntime'
 
-type MeetingsResult = {
-  month: string
-  count: number
-  meetings: Array<{
-    subject: string
-    startTime: string
-    endTime: string
-    participants: string
-    attendanceCount: number | null
-    attendanceEmails: string[]
-    attendeeEmails: string[]
-  }>
-}
+import { calendarProfile, endLeftoverBrowser, forgetOtherCalendars, openCalendarProfile } from '../app/calendarBrowser'
+import { validateMeetingsResultPayload, type MeetingsResult } from '../app/meetingContract'
+import { calendarPassword } from '../app/preferences'
 
 type MeetingsOptions = {
   browser: 'safari' | 'chrome'
@@ -42,15 +29,19 @@ const REQUIRED_PACKAGES = [
 ]
 const DUO_ACTION_REQUIRED_SIGNAL = '__HRS_DUO_ACTION_REQUIRED__'
 const MAX_MEETINGS_JSON_BYTES = 25 * 1024 * 1024
-const MAX_PARTICIPANTS_TEXT_LENGTH = 20_000
-const MAX_MEETING_EMAILS = 1_000
+const DUO_CHOICE_MS = 120_000
+// The script closes its browser in this time, usually in one second.
+const STOP_MS = 8_000
 
 type ActiveMeetingsRun = {
   child: ChildProcessWithoutNullStreams
   awaitingDuoAction: boolean
+  cancel: (reason: string) => void
+  timer?: NodeJS.Timeout
 }
 
 const activeMeetingsRuns = new Map<number, ActiveMeetingsRun>()
+let starting: { cancelled: boolean } | null = null
 
 function redactSensitiveText(input: string): string {
   let value = input
@@ -68,67 +59,6 @@ function redactSensitiveText(input: string): string {
 
 function sanitizeProgressLine(line: string): string {
   return redactSensitiveText(line).replace(/\s+/g, ' ').trim().slice(0, 500)
-}
-
-function validateMeetingsResultPayload(payload: unknown): MeetingsResult {
-  const safe = validateExactObject<{
-    month?: unknown
-    count?: unknown
-    meetings?: unknown
-  }>(payload ?? {}, ['month', 'count', 'meetings'], 'meetings result')
-
-  const month = validateStringLength(safe.month, 7, 7)
-  if (!/^\d{4}-\d{2}$/.test(month)) {
-    throw new Error('Invalid meetings result month')
-  }
-  if (!Array.isArray(safe.meetings)) {
-    throw new Error('Invalid meetings result: meetings must be an array')
-  }
-  if (safe.meetings.length > 5000) {
-    throw new Error('Invalid meetings result: too many meetings')
-  }
-
-  const meetings = safe.meetings.map((entry, index) => {
-    const item = validateExactObject<{
-      subject?: unknown
-      startTime?: unknown
-      endTime?: unknown
-      participants?: unknown
-      attendanceCount?: unknown
-      attendanceEmails?: unknown
-      attendeeEmails?: unknown
-    }>(
-      entry,
-      ['subject', 'startTime', 'endTime', 'participants', 'attendanceCount', 'attendanceEmails', 'attendeeEmails'],
-      `meeting item ${index + 1}`
-    )
-    const attendanceCountRaw =
-      item.attendanceCount === null
-        ? null
-        : validateNumberRange(item.attendanceCount, 0, 10000, { integer: true })
-    const validateEmailList = (value: unknown): string[] => {
-      if (!Array.isArray(value)) return []
-      return value
-        .slice(0, MAX_MEETING_EMAILS)
-        .map(email => validateStringLength(email, 0, 320))
-    }
-    return {
-      subject: validateStringLength(item.subject, 0, 500),
-      startTime: validateStringLength(item.startTime, 1, 64),
-      endTime: validateStringLength(item.endTime, 1, 64),
-      participants: validateStringLength(item.participants, 0, MAX_PARTICIPANTS_TEXT_LENGTH),
-      attendanceCount: attendanceCountRaw,
-      attendanceEmails: validateEmailList(item.attendanceEmails),
-      attendeeEmails: validateEmailList(item.attendeeEmails)
-    }
-  })
-
-  const count = validateNumberRange(safe.count, 0, 5000, { integer: true })
-  return {
-    month,
-    count: Math.min(count, meetings.length),
-    meetings
-  }
 }
 
 function shouldIgnoreProgressLine(line: string) {
@@ -172,7 +102,30 @@ function sanitizeScriptError(stderr: string) {
   return lines.slice(-4).join(' ').trim().slice(0, 1200)
 }
 
+/** A running sync ends, and its browser with it. */
+export async function endMeetingSync() {
+  if (starting) starting.cancelled = true
+  await Promise.all([...activeMeetingsRuns.values()].map(({ child, cancel }) => new Promise<unknown>(done => {
+    if (child.exitCode !== null || child.signalCode !== null) return done(null)
+    child.once('exit', done)
+    cancel('Meeting sync cancelled.')
+  })))
+}
+
+/** Another Microsoft user was saved, or nobody. A running sync ends, and the sign-in of the last user leaves this computer. */
+export async function calendarUserChanged(username: string) {
+  await endMeetingSync()
+  await forgetOtherCalendars(app.getPath('userData'), username).catch(() => {})
+}
+
 export function registerMeetingsIpc() {
+  ipcMain.handle('meetings:cancel', event => {
+    if (starting) starting.cancelled = true
+    const run = activeMeetingsRuns.get(event.sender.id)
+    if (!run) return Boolean(starting)
+    run.cancel('Meeting sync cancelled.')
+    return true
+  })
   ipcMain.handle('meetings:duo-action', async (event, payload: unknown) => {
     const safe = validateExactObject<{ action?: unknown; passcode?: unknown }>(
       payload ?? {},
@@ -195,13 +148,15 @@ export function registerMeetingsIpc() {
     activeRun.child.stdin.write(
       `${JSON.stringify({ action: selected, ...(passcode ? { passcode } : {}) })}\n`
     )
+    clearTimeout(activeRun.timer)
     activeRun.awaitingDuoAction = false
     return true
   })
 
   ipcMain.handle('meetings:run', async (event, options: MeetingsOptions) => {
-    const existingRun = activeMeetingsRuns.get(event.sender.id)
-    if (existingRun && existingRun.child.exitCode === null) {
+    const sender = event.sender
+    const senderId = sender.id
+    if (starting || activeMeetingsRuns.size) {
       throw new Error('A meeting sync is already running in this window.')
     }
     const safe = validateExactObject<{
@@ -223,7 +178,18 @@ export function registerMeetingsIpc() {
       max: 200,
       allowNull: true
     })
-    const password = safe.password == null ? null : validateCalendarPassword(safe.password)
+    const user = username || process.env.MS_USERNAME || ''
+    const profile = calendarProfile(app.getPath('userData'), user)
+    const start = starting = { cancelled: false }
+    let password: string | null
+    try {
+      password = safe.password == null ? await calendarPassword(username) : validateCalendarPassword(safe.password)
+      await openCalendarProfile(app.getPath('userData'), user).catch(() => {})
+    } finally {
+      starting = null
+    }
+    if (start.cancelled) throw Error('Meeting sync cancelled.')
+    if (sender.isDestroyed()) throw Error('Meeting sync is no longer available.')
 
     const pythonRunner = resolvePythonRunner('meetings_fetch.py', REQUIRED_PACKAGES)
     const args = [...pythonRunner.args, '--browser', browser]
@@ -234,20 +200,56 @@ export function registerMeetingsIpc() {
       args.push('--month', month)
     }
     const env = {
-      ...process.env,
+      ...(pythonRunner.env ?? process.env),
       PYTHONDONTWRITEBYTECODE: '1',
       AGENDA_BROWSER: process.env.AGENDA_BROWSER || browser,
       AGENDA_HEADLESS: process.env.AGENDA_HEADLESS || (headless ? '1' : '0'),
-      MS_USERNAME: username || process.env.MS_USERNAME || '',
-      MS_PASSWORD: password || process.env.MS_PASSWORD || '',
-      MEETINGS_CHROME_PROFILE: path.join(app.getPath('userData'), 'meetings-chrome-profile')
+      MS_USERNAME: user,
+      MS_PASSWORD: password || (!username && process.env.MS_PASSWORD) || '',
+      MEETINGS_CHROME_PROFILE: profile,
+      MEETINGS_STOP_WITH_APP: '1'
     }
     return new Promise<MeetingsResult>((resolve, reject) => {
       const child = spawn(pythonRunner.bin, args, { env, windowsHide: true })
       child.stdout.setEncoding('utf8')
       child.stderr.setEncoding('utf8')
-      const senderId = event.sender.id
-      activeMeetingsRuns.set(senderId, { child, awaitingDuoAction: false })
+      let cancelled = false
+      let fallback: NodeJS.Timeout | undefined
+      const stop = (reason: string) => {
+        if (cancelled) return
+        cancelled = true
+        clearTimeout(run.timer)
+        run.awaitingDuoAction = false
+        // The end of its input asks the script to close its browser and to end. On Windows a signal would end it at once
+        // and leave the browser behind; elsewhere it also interrupts a step that waits for a page.
+        child.stdin.end()
+        if (process.platform !== 'win32') child.kill()
+        fallback = setTimeout(() => {
+          if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+          void endLeftoverBrowser(profile).catch(() => {})
+        }, STOP_MS)
+        reject(Error(reason))
+      }
+      const run: ActiveMeetingsRun = { child, awaitingDuoAction: false, cancel: stop }
+      activeMeetingsRuns.set(senderId, run)
+      const onClosed = () => stop('Meeting sync cancelled because the window closed or reloaded.')
+      const onNavigation = (_event: unknown, _url: string, sameDocument: boolean, mainFrame: boolean) => {
+        if (mainFrame && !sameDocument) onClosed()
+      }
+      sender.once('destroyed', onClosed)
+      sender.once('render-process-gone', onClosed)
+      sender.on('did-start-navigation', onNavigation)
+      child.stdin.on('error', () => stop('The meeting sync is no longer accepting input.'))
+      const timeout = setTimeout(() => stop('Meeting sync timed out. Start a new sync.'), 15 * 60_000)
+      const cleanup = () => {
+        clearTimeout(timeout)
+        clearTimeout(fallback)
+        clearTimeout(run.timer)
+        if (activeMeetingsRuns.get(senderId) === run) activeMeetingsRuns.delete(senderId)
+        sender.removeListener('destroyed', onClosed)
+        sender.removeListener('render-process-gone', onClosed)
+        sender.removeListener('did-start-navigation', onNavigation)
+      }
       let stdout = ''
       let stderr = ''
       let stderrBuffer = ''
@@ -265,6 +267,7 @@ export function registerMeetingsIpc() {
         stdout += data
       })
       child.stderr.on('data', data => {
+        if (cancelled || sender.isDestroyed()) return
         const text = data.toString()
         stderr = (stderr + text).slice(-64 * 1024)
         stderrBuffer += text
@@ -276,6 +279,8 @@ export function registerMeetingsIpc() {
             const activeRun = activeMeetingsRuns.get(senderId)
             if (activeRun?.child === child) {
               activeRun.awaitingDuoAction = true
+              clearTimeout(activeRun.timer)
+              activeRun.timer = setTimeout(() => stop('DUO verification timed out. Start a new sync.'), DUO_CHOICE_MS)
               event.sender.send('meetings:duo-action-required')
               event.sender.send('meetings:progress', 'Choose a DUO verification method.')
             }
@@ -287,15 +292,12 @@ export function registerMeetingsIpc() {
         }
       })
       child.on('error', err => {
-        if (activeMeetingsRuns.get(senderId)?.child === child) {
-          activeMeetingsRuns.delete(senderId)
-        }
+        cleanup()
         reject(err)
       })
       child.on('close', code => {
-        if (activeMeetingsRuns.get(senderId)?.child === child) {
-          activeMeetingsRuns.delete(senderId)
-        }
+        cleanup()
+        if (cancelled || sender.isDestroyed()) return
         if (oversized) { reject(new Error('Meetings response exceeds the supported 25 MB limit.')); return }
         const remaining = sanitizeProgressLine(stderrBuffer)
         if (remaining && !shouldIgnoreProgressLine(remaining)) {

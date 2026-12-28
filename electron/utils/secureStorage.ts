@@ -1,103 +1,39 @@
 import { safeStorage } from 'electron'
-import Store from 'electron-store'
+import { settingsStore } from './settingsFile'
 
-const encryptedStore = new Store({
-  name: 'secure-credentials',
-  encryptionKey: 'hrs-desktop-v1' // App-specific encryption key
-})
+// Secondary OS-protected vault for platforms where keytar is unavailable.
+// Never accept Electron's Linux plaintext backend, embedded keys, or raw
+// strings as a substitute for a successfully decrypted credential.
+const encrypted = settingsStore<Record<string, string>>('os-protected-credentials', 'saved passwords')
 
-/**
- * Store a credential securely using Electron's safeStorage API
- * This uses the OS keychain (macOS Keychain, Windows Credential Vault, Linux Secret Service)
- */
-export function setSecureCredential(key: string, value: string): void {
-  if (!safeStorage.isEncryptionAvailable()) {
-    console.warn('[security] OS encryption not available, using fallback store')
-    // Fallback: still store encrypted, just not using OS keychain
-    encryptedStore.set(key, value)
-    return
-  }
-  
+function available() {
+  return safeStorage?.isEncryptionAvailable() &&
+    (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text')
+}
+
+export function setSecureCredential(key: string, value: string) {
+  if (!available()) return false
   try {
-    const encrypted = safeStorage.encryptString(value)
-    encryptedStore.set(key, encrypted.toString('base64'))
-  } catch (error) {
-    console.error('[security] Failed to encrypt credential')
-    throw new Error('Failed to store credential securely')
+    const ciphertext = safeStorage.encryptString(value)
+    if (safeStorage.decryptString(ciphertext) !== value) return false
+    encrypted.set(key, ciphertext.toString('base64'))
+    return true
+  } catch {
+    return false
   }
 }
 
-/**
- * Retrieve a securely stored credential
- */
 export function getSecureCredential(key: string): string | null {
-  const encrypted = encryptedStore.get(key)
-  
-  if (!encrypted || typeof encrypted !== 'string') {
+  if (!available()) return null
+  const value = encrypted.get(key)
+  if (typeof value !== 'string') return null
+  try {
+    return safeStorage.decryptString(Buffer.from(value, 'base64'))
+  } catch {
     return null
   }
-  
-  if (!safeStorage.isEncryptionAvailable()) {
-    // Was stored without OS encryption
-    return encrypted
-  }
-  
-  try {
-    const buffer = Buffer.from(encrypted, 'base64')
-    return safeStorage.decryptString(buffer)
-  } catch (error) {
-    console.error('[security] Failed to decrypt credential')
-    // Might be an old unencrypted value
-    return typeof encrypted === 'string' ? encrypted : null
-  }
 }
 
-/**
- * Delete a securely stored credential
- */
-export function deleteSecureCredential(key: string): void {
-  encryptedStore.delete(key)
-}
-
-/**
- * Check if a credential exists
- */
-export function hasSecureCredential(key: string): boolean {
-  return encryptedStore.has(key)
-}
-
-/**
- * Clear all secure credentials (use with caution!)
- */
-export function clearAllSecureCredentials(): void {
-  encryptedStore.clear()
-  console.warn('[security] All credentials cleared')
-}
-
-/**
- * Migrate from plain-text storage to secure storage
- */
-export function migratePlainToSecure(
-  plainStore: Store,
-  keys: string[]
-): { migrated: number; failed: string[] } {
-  const failed: string[] = []
-  let migrated = 0
-  
-  for (const key of keys) {
-    try {
-      const value = plainStore.get(key)
-      if (value && typeof value === 'string') {
-        setSecureCredential(key, value)
-        plainStore.delete(key) // Remove from plain storage
-        migrated++
-      }
-    } catch (error) {
-      console.error('[security] Failed to migrate one credential')
-      failed.push(key)
-    }
-  }
-  
-  console.log(`[security] Migration complete: ${migrated} migrated, ${failed.length} failed`)
-  return { migrated, failed }
+export function deleteSecureCredential(key: string) {
+  if (encrypted.has(key)) encrypted.delete(key)
 }

@@ -1,8 +1,10 @@
-import { app, BrowserWindow, ipcMain, session, Session } from 'electron'
+import { app, BrowserWindow, ipcMain, powerMonitor, session, Session } from 'electron'
 import dayjs from 'dayjs'
 import { createHash } from 'node:crypto'
-import { adminSessionLogin, employeeFromSelfPage, employeeFromSelfPayload, selectSessionEmployee } from '../hrs/employeeIdentity'
-import { clearCustomAuth, getCustomAuth, setCustomAuth } from '../hrs/config'
+import { adminSessionLogin, employeeFromSelfPage, employeeFromSelfPayload, isSignedInAs, namesOne, selectSessionEmployee } from '../hrs/employeeIdentity'
+import { assertValidDay, needsDayDetails, resolveDayRows, type DayRow, withTimes } from '../../src/dayIntegrity'
+import { NoAnswer, RejectedWrite, writeDay, written } from '../hrs/dayWriter'
+import { discardLegacyHrsTokens, clearCustomAuth, getCustomAuth, setCustomAuth } from '../hrs/config'
 import { clearHrsCredentials, getHrsCredentials, setHrsCredentials } from '../hrs/credentials'
 import {
   validateDate,
@@ -88,6 +90,7 @@ type EmployeeHoursReport = {
   entries: EmployeeHoursEntry[]
   totalMinutes: number
   sourceUrl: string
+  fetchedAt: string
 }
 
 const E2E_TASKS = [
@@ -132,6 +135,7 @@ function minutesToHHMM(totalMinutes: number) {
   return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`
 }
 
+const fixtureDays = new Map<string, DayRow[]>()
 function buildE2EReport(startDate: string, endDate: string) {
   const start = dayjs(startDate)
   const end = dayjs(endDate)
@@ -152,6 +156,7 @@ function buildE2EReport(startDate: string, endDate: string) {
         taskName: task.taskName,
         projectInstance: task.projectInstance,
         hours_HHMM: minutesToHHMM(minutes),
+        from: '09:00', to: '10:30',
         comment: 'E2E log',
         reporting_from: 'HRS'
       })
@@ -166,17 +171,23 @@ function buildE2EReport(startDate: string, endDate: string) {
         taskName: task.taskName,
         projectInstance: task.projectInstance,
         hours_HHMM: minutesToHHMM(minutes),
+        from: '11:00', to: '13:00',
         comment: 'Kickoff',
         reporting_from: 'HRS'
       })
       totalMinutes += minutes
     }
 
+    const override = fixtureDays.get(date)
+    if (override) {
+      const sum = (rows: DayRow[]) => rows.reduce((n, row) => n + (parseHoursToMinutes(row.hours_HHMM) ?? 0), 0)
+      totalMinutes += sum(override) - sum(reports)
+    }
     days.push({
       date,
       minWorkLog: 0,
       isHoliday: false,
-      reports
+      reports: override ?? reports
     })
 
     cursor = cursor.add(1, 'day')
@@ -226,6 +237,12 @@ function validateHoursHHMM(value: unknown): string {
   return safe
 }
 
+// Existing comments may contain formatting; never trim or flatten other rows. writeDay knows which ones are new and limits them.
+function validateComment(value: unknown) {
+  if (typeof value !== 'string' || value.includes('\0')) throw Error('Invalid HRS comment')
+  return value
+}
+
 function validateLogWorkPayload(payload: unknown) {
   const safePayload = validateExactObject<{ date?: unknown; workLogs?: unknown }>(
     payload ?? {},
@@ -233,6 +250,7 @@ function validateLogWorkPayload(payload: unknown) {
     'log work payload'
   )
   const date = validateDate(safePayload.date)
+  if (dayjs(date).format('YYYY-MM-DD') !== date) throw Error('Invalid calendar date')
   if (!Array.isArray(safePayload.workLogs)) {
     throw new Error('Invalid workLogs: expected array')
   }
@@ -257,13 +275,13 @@ function validateLogWorkPayload(payload: unknown) {
     )
     return {
       id: validateNumberRange(safeItem.id, 1, MAX_SAFE_ENTITY_ID, { integer: true }),
-      from: validateTime(safeItem.from, 'from'),
-      to: validateTime(safeItem.to, 'to'),
+      from: safeItem.from === '' && safeItem.to === '' ? '' : validateTime(safeItem.from, 'from'),
+      to: safeItem.from === '' && safeItem.to === '' ? '' : validateTime(safeItem.to, 'to'),
       hours_HHMM: validateHoursHHMM(safeItem.hours_HHMM),
       hours: validateNumberRange(safeItem.hours, 0, 24),
-      comment: validateStringLength(safeItem.comment, 0, 2000),
+      comment: validateComment(safeItem.comment),
       notSaved: typeof safeItem.notSaved === 'boolean' ? safeItem.notSaved : false,
-      reporting_from: validateStringLength(safeItem.reporting_from, 1, 100),
+      reporting_from: safeItem.reporting_from === '' ? '' : validateStringLength(safeItem.reporting_from, 1, 100),
       taskId: validateNumberRange(safeItem.taskId, 1, MAX_SAFE_ENTITY_ID, { integer: true })
     }
   })
@@ -493,6 +511,7 @@ function parseEmployeeHoursReportHtml(
     days,
     entries,
     totalMinutes: entries.reduce((sum, entry) => sum + entry.minutes, 0),
+    fetchedAt: new Date().toISOString(),
     sourceUrl: options.sourceUrl
   }
 }
@@ -756,39 +775,230 @@ async function fetchEmployeeHoursReport(
   return report
 }
 
-function invalidateHrsCache(date?: string) {
-  if (!date) {
-    hrsCache.clear()
-    return
-  }
-  const normalized = date.trim()
-  for (const key of hrsCache.keys()) {
-    if (key.startsWith('worklogs:')) {
-      if (key === `worklogs:${normalized}`) hrsCache.delete(key)
-    } else if (key.startsWith('reports:')) {
-      const parts = key.split(':')
-      if (parts.length === 3) {
-        const start = parts[1]
-        const end = parts[2]
-        if (normalized >= start && normalized <= end) {
-          hrsCache.delete(key)
-        }
-      }
-    }
+let cacheEpoch = 0
+let cacheOwner: string | undefined
+function invalidateHrsCache() {
+  // Also evict overlapping employee-hours ranges, and reject late GET results
+  // that started before the write. The cache is small and process-local.
+  cacheEpoch++
+  hrsCache.clear()
+}
+
+export async function getHrsSessionKey(): Promise<string> {
+  if (HRS_E2E) return 'e2e'
+  return sessionKey(await getCookieHeader(getLoginSession()))
+}
+
+const EMPLOYEE_DATA_DENIED = 'Employee data is available to managers only.'
+const FIRST_MANAGER_NOT_ELIGIBLE = 'This HRS account is not eligible to become the first manager.'
+
+// Supplied by main.ts through registerHrsIpc. It is injected rather than imported because
+// ./supabase already imports this module.
+type EmployeeDataAuthorizer = () => unknown
+let employeeDataAuthorizer: EmployeeDataAuthorizer | null = null
+
+// Fails closed: a missing authorizer, a rejection or a failed role lookup all produce the same
+// manager-only error, so the authorizer's own wording never reaches the renderer.
+async function requireEmployeeDataAccess(): Promise<void> {
+  const authorize = employeeDataAuthorizer
+  if (!authorize) throw new Error(EMPLOYEE_DATA_DENIED)
+  try {
+    await authorize()
+  } catch {
+    throw new Error(EMPLOYEE_DATA_DENIED)
   }
 }
 
+// Authorizes before any validation, cached read or fetch, and again before the result leaves
+// the main process, so a role change during the HRS round trip cannot release the data.
+async function managerOnlyEmployeeData<T>(read: () => T | Promise<T>): Promise<T> {
+  await requireEmployeeDataAccess()
+  const result = await read()
+  await requireEmployeeDataAccess()
+  return result
+}
+
+// Main-process only (never registered on ipcMain). Decides first-manager bootstrap eligibility
+// without handing roster data to the renderer: resolves only when the signed-in HRS account is
+// `employeeId`, has direct reports, and the HRS session did not change during the lookup.
+// Every other outcome, including lookup failures and HRS_E2E, throws the same data-free error.
+export async function assertFirstManagerEligibility(employeeId: unknown): Promise<void> {
+  const expected = typeof employeeId === 'number' ? String(employeeId)
+    : typeof employeeId === 'string' ? employeeId.trim() : ''
+  let eligible = false
+  if (expected && !HRS_E2E) {
+    try {
+      const cookie = await getCookieHeader(getLoginSession())
+      // Only the eligibility fields are read; nothing else leaves this function.
+      const access: {
+        hasAccess?: unknown
+        hasEmployees?: unknown
+        source?: unknown
+        currentEmployee?: { id?: unknown } | null
+      } = await fetchEmployeeAccess(cookie)
+      const cookieAfter = await getCookieHeader(getLoginSession())
+      const [session, sessionAfter] = await Promise.all([sessionKey(cookie), sessionKey(cookieAfter)])
+      const currentId = access.currentEmployee?.id
+      eligible = access.hasAccess === true &&
+        access.hasEmployees === true &&
+        access.source === 'directReports' &&
+        (typeof currentId === 'string' || typeof currentId === 'number') &&
+        String(currentId).trim() === expected &&
+        Boolean(session) && session === sessionAfter
+    } catch {
+      eligible = false
+    }
+  }
+  if (!eligible) throw new Error(FIRST_MANAGER_NOT_ELIGIBLE)
+}
+
+// One sign-in is one person, so a screen that only wants to know who it is asks HRS once per sign-in.
+let knownLogin: { session: string; login: string | null } | null = null
+export async function getHrsSessionLogin(remembered = false): Promise<string | null> {
+  if (HRS_E2E) return 'e2e@hrs.local'
+  try {
+    const cookie = await getCookieHeader(getLoginSession())
+    const session = sessionKey(cookie)
+    if (remembered && knownLogin?.session === session) return knownLogin.login
+    const res = await fetch(HRS_ORIGIN + '/admin/', {
+      headers: { Cookie: cookie, Accept: 'text/html' },
+      redirect: 'manual', signal: AbortSignal.timeout(remembered ? 4000 : 10000)
+    })
+    const login = res.ok ? adminSessionLogin(await res.text()) : null
+    if (cookie === await getCookieHeader(getLoginSession())) {
+      if (res.status < 500) knownLogin = { session, login }
+      return login
+    }
+  } catch { /* Unknown login requires user confirmation. */ }
+  return null
+}
+
+async function cachedRead<T>(key: string, fresh: boolean, read: (cookie: string) => Promise<T>) {
+  const cookie = await getCookieHeader(getLoginSession())
+  const epoch = cacheEpoch
+  if (!fresh) {
+    const hit = getCachedValue<T>(key)
+    if (hit !== null) return hit
+  }
+  const value = await read(cookie)
+  if (cookie !== await getCookieHeader(getLoginSession()) || epoch !== cacheEpoch) {
+    throw new Error('HRS session or reports changed. Refresh and try again.')
+  }
+  setCachedValue(key, value)
+  return value
+}
+
+async function hrsJson(cookie: string, path: string, auth?: string) {
+  const res = await fetch(HRS_ORIGIN + path, {
+    headers: {
+      Cookie: cookie, Accept: 'application/json', 'Cache-Control': 'no-cache',
+      ...(auth ? { CustomAuth: auth } : {})
+    },
+    redirect: 'manual', signal: AbortSignal.timeout(15000)
+  })
+  if (loginResponse(res)) {
+    clearCustomAuth()
+    throw new Error('AUTH_REQUIRED')
+  }
+  if (!res.ok) throw new Error('HRS_TEMPORARY_UNAVAILABLE: HRS returned ' + res.status)
+  return res.json()
+}
+
+function loginResponse(res: Response) {
+  if (res.status >= 500) return false
+  return res.redirected || (res.status >= 300 && res.status < 400) ||
+    [401, 403].includes(res.status) || res.url.includes('/admin/login/') ||
+    /(?:text\/html|application\/xhtml)/i.test(res.headers.get('content-type') || '')
+}
+
+const detailsPath = (date: string) => '/api/user_work_logs/?date=' + date
+const reportsPath = (start: string, end: string) => '/api/getReports/?startDate=' + start + '&endDate=' + end
+
+async function saveDay(payload: ReturnType<typeof validateLogWorkPayload>, guard: unknown) {
+  const { date, workLogs } = payload
+  for (const row of workLogs) {
+    const minutes = parseHoursToMinutes(row.hours_HHMM)
+    if (!minutes || Math.abs(row.hours * 60 - minutes) > 0.5) throw Error('Inconsistent HRS duration')
+  }
+  let cookie = '', auth = ''
+  return writeDay(date, workLogs, guard, {
+    currentSession: getHrsSessionKey,
+    async read(expectedSession, readBack) {
+      if (HRS_E2E) return buildE2EReport(date, date).days[0].reports
+      const login = getLoginSession()
+      cookie = await getCookieHeader(login)
+      if (sessionKey(cookie) !== expectedSession) throw Error('HRS session changed.')
+      // The day is read back with the key of the save. If HRS does not take it any more, it did not take the save either.
+      if (!readBack) auth = await ensureCustomAuth(login)
+      if (cookie !== await getCookieHeader(login)) throw Error('HRS session changed')
+      const report = await hrsJson(cookie, reportsPath(date, date), auth)
+      const days = Array.isArray(report?.days)
+        ? report.days.filter((day: { date?: string }) => typeof day?.date === 'string' && dayjs(day.date).format('YYYY-MM-DD') === date)
+        : []
+      if (days.length !== 1 || !Array.isArray(days[0].reports)) throw Error('Missing personal HRS day')
+      const rows: DayRow[] = days[0].reports
+      const details = rows.some(needsDayDetails) ? await hrsJson(cookie, detailsPath(date)) : []
+      // After a save only what HRS has counts, also when it does not say every time clearly.
+      if (readBack) return withTimes(rows, details) as DayRow[]
+      const timed = resolveDayRows(rows, details)
+      assertValidDay(timed, timed)
+      return timed
+    },
+    async post() {
+      if (HRS_E2E) {
+        fixtureDays.set(date, workLogs.map(row => ({ ...E2E_TASKS.find(t => t.taskId === row.taskId), ...row })))
+        return
+      }
+      await postLogWork(cookie, auth, payload)
+    },
+    invalidate: invalidateHrsCache
+  })
+}
+
+/**
+ * Why the app could not sign in by itself: HRS refused the saved password, the window was closed, no approval came from
+ * the phone, or HRS did not answer. After 'away' nothing was sent to the phone; after 'cut' that is not known.
+ */
+const LOGIN_ENDS = ['refused', 'closed', 'late', 'away', 'cut', 'absent'] as const
+export type LoginEnd = typeof LOGIN_ENDS[number]
+
 export function registerHrsIpc(
   openLoginWindow: (options?: { username?: string; password?: string; autoSubmit?: boolean }) => Promise<boolean>,
-  closeLoginWindow?: () => void
+  closeLoginWindow?: () => void,
+  authorizeEmployeeData?: EmployeeDataAuthorizer
 ) {
-  console.log('[ipc] registerHrsIpc')
+  // No authorizer means employee data stays denied (see requireEmployeeDataAccess).
+  employeeDataAuthorizer = typeof authorizeEmployeeData === 'function' ? authorizeEmployeeData : null
+  // Keep a single unsent tray draft in process memory only. No credentials,
+  // no disk history, and no write/replay action is available through this IPC.
+  let draft: { session:string; value:string } | null = null
+  ipcMain.handle('hrs:trayDraft', async (_event, owner:unknown, value?:unknown) => {
+    if (typeof owner !== 'string' || owner !== await getHrsSessionKey()) throw Error('HRS session changed.')
+    if (draft && draft.session !== owner) draft = null
+    if (value === undefined) return draft?.value ?? null
+    if (value === null) draft = null
+    else if (typeof value === 'string' && value.length <= 16384) draft = { session:owner, value }
+    else throw Error('Invalid draft')
+    return null
+  })
+  ipcMain.handle('hrs:getSessionKey', getHrsSessionKey)
+  // A mark of the person who is signed in to HRS. It stays the same from one sign-in to the next. Empty when HRS does not say who it is:
+  // its page can also greet with a first name, which another person may have too.
+  ipcMain.handle('hrs:getSessionUser', async (_event, owner: unknown) => {
+    const login = (await getHrsSessionLogin(true))?.trim().toLowerCase() ?? ''
+    return namesOne(login) && owner === await getHrsSessionKey() ? createHash('sha256').update(login).digest('hex').slice(0, 16) : ''
+  })
+  ipcMain.handle('hrs:logWork', (_event, payload: unknown, guard: unknown) =>
+    saveDay(validateLogWorkPayload(payload), guard))
+  ipcMain.handle('hrs:deleteLog', (_event, date: unknown, guard: unknown) =>
+    saveDay(validateLogWorkPayload({ date, workLogs: [] }), guard))
 
   if (HRS_E2E) {
     ipcMain.handle('hrs:connectViaAdminLogin', async () => true)
     ipcMain.handle('hrs:getCredentials', async () => ({
       username: 'e2e@hrs.local',
-      hasPassword: false
+      hasPassword: false,
+      passwordTemporary: false
     }))
     ipcMain.handle('hrs:setCredentials', async () => true)
     ipcMain.handle('hrs:clearCredentials', async () => true)
@@ -798,7 +1008,7 @@ export function registerHrsIpc(
     ipcMain.handle('hrs:getReports', async (_event, startDate: string, endDate: string) =>
       buildE2EReport(startDate, endDate)
     )
-    ipcMain.handle('hrs:getEmployees', async () => ({
+    ipcMain.handle('hrs:getEmployees', () => managerOnlyEmployeeData(() => ({
       hasAccess: true,
       hasEmployees: true,
       currentEmployeeName: 'E2E Manager',
@@ -844,7 +1054,7 @@ export function registerHrsIpc(
           href: `${HRS_ORIGIN}/admin/sysmanage/employee/1001/change/`
         }
       ]
-    }))
+    })))
     ipcMain.handle('hrs:getIdentity', async () => ({
       employeeId: '1000',
       employeeName: 'E2E Manager',
@@ -853,6 +1063,7 @@ export function registerHrsIpc(
       source: 'employee_admin'
     }))
     ipcMain.handle('hrs:getEmployeeHoursReport', async (_event, payload: unknown) => {
+      await requireEmployeeDataAccess()
       const safe = validateEmployeeHoursPayload(payload)
       const dateColumns = []
       let cursor = dayjs(safe.fromDate)
@@ -895,14 +1106,15 @@ export function registerHrsIpc(
         }),
         entries,
         totalMinutes: entries.reduce((sum, entry) => sum + entry.minutes, 0),
+        fetchedAt: new Date().toISOString(),
         sourceUrl: `${HRS_ORIGIN}/admin/edithoursreport/`
       }
     })
-    ipcMain.handle('hrs:logWork', async () => true)
-    ipcMain.handle('hrs:deleteLog', async () => true)
+
     return
   }
 
+  discardLegacyHrsTokens()
   ipcMain.handle('hrs:connectViaAdminLogin', async () => {
     await openLoginWindow()
     try {
@@ -918,7 +1130,8 @@ export function registerHrsIpc(
     const creds = await getHrsCredentials()
     return {
       username: creds.username,
-      hasPassword: Boolean(creds.password)
+      hasPassword: Boolean(creds.password),
+      passwordTemporary: creds.temporary
     }
   })
 
@@ -929,61 +1142,51 @@ export function registerHrsIpc(
     }
     const safePassword = password.replace(/\0/g, '')
     if (!safePassword.length) throw new Error('HRS password cannot be empty')
+    const login = await getHrsSessionLogin(true), saved = login && namesOne(login) ? null : (await getHrsCredentials()).username
     await setHrsCredentials(safeUsername, safePassword)
+    // Another person: hours that are logged from now on may not go into the record of the one before.
+    if (!isSignedInAs(safeUsername, login, saved)) await getLoginSession().cookies.remove(HRS_ORIGIN + '/api/', 'sessionid')
     return true
   })
 
   ipcMain.handle('hrs:clearCredentials', async () => {
     closeLoginWindow?.()
-    await clearHrsCredentials()
-    return true
+    return clearHrsCredentials()
   })
 
-  ipcMain.handle('hrs:autoLogin', async () => {
+  // byHand: the saved password cannot be used, so the window of HRS is only shown and nothing is filled in.
+  // opened: somebody pressed the button or opened the window, whatever the computer says about it.
+  ipcMain.handle('hrs:autoLogin', async (_event, byHand?: boolean, opened?: boolean) => {
+    // Locked, or not touched for ten minutes: nobody would approve the request on the phone.
+    if (byHand !== true && opened !== true && ['locked', 'idle'].includes(powerMonitor.getSystemIdleState(600))) return 'absent'
     const creds = await getHrsCredentials()
-    if (!creds.username || !creds.password) return false
+    if (byHand !== true && (!creds.username || !creds.password)) return false
     try {
-      await openLoginWindow({
-        username: creds.username,
-        password: creds.password,
+      await openLoginWindow(byHand === true ? {} : {
+        username: creds.username ?? '',
+        password: creds.password ?? '',
         autoSubmit: true
       })
-      await ensureCustomAuth(getLoginSession())
-      return true
-    } catch {
-      return false
+    } catch (error) {
+      return LOGIN_ENDS.find(end => error instanceof Error && error.message === end) ?? 'closed'
     }
+    // The sign-in worked. A key that cannot be read yet says nothing against it.
+    await ensureCustomAuth(getLoginSession()).catch(() => {})
+    // The saved password may have been refused, and somebody else signed in by hand in the same window.
+    const login = (await getHrsSessionLogin(true))?.trim().toLowerCase()
+    const saved = (creds.username ?? '').trim().toLowerCase()
+    if (byHand === true) {
+      // Anybody can type there. The work that was begun is offered only to the saved user, so it has to be that one.
+      return login === saved || login?.split('@')[0] === saved || login === saved.split('@')[0] ? true : 'other'
+    }
+    return login?.includes('@') && saved.includes('@') && login !== saved ? 'other' : true
   })
 
   ipcMain.handle('hrs:checkSession', async () => {
     try {
       const loginSession = getLoginSession()
       const cookieHeader = await getCookieHeader(loginSession)
-      const targetDate = getLocalIsoDate()
-      const res = await fetch(
-        `${HRS_ORIGIN}/api/user_work_logs/?date=${encodeURIComponent(targetDate)}`,
-        {
-          headers: {
-            Cookie: cookieHeader,
-            Accept: 'application/json'
-          },
-          signal: AbortSignal.timeout(15_000)
-        }
-      )
-      const responseUrl = res.url.toLowerCase()
-      if (responseUrl.includes('/admin/login/')) {
-        clearCustomAuth()
-        return false
-      }
-      if (!res.ok) {
-        if (res.status === 401 || res.status === 403) {
-          clearCustomAuth()
-          return false
-        }
-        throw new Error(
-          `HRS_TEMPORARY_UNAVAILABLE: HRS returned ${res.status} while checking the session.`
-        )
-      }
+      await hrsJson(cookieHeader, detailsPath(getLocalIsoDate()))
       void ensureCustomAuth(loginSession).catch(() => {})
       return true
     } catch (err) {
@@ -1001,117 +1204,30 @@ export function registerHrsIpc(
     }
   })
 
-  ipcMain.handle('hrs:getWorkLogs', async (_event, date?: string, fresh?: boolean) => {
-    const cookieHeader = await getCookieHeader(getLoginSession())
-
-    const targetDate = date ? validateDate(date) : getLocalIsoDate()
-    const cacheKey = `worklogs:${targetDate}`
-    const cached = getCachedValue(cacheKey)
-    if (fresh !== true && cached) return cached
-    const res = await fetch(
-      `${HRS_ORIGIN}/api/user_work_logs/?date=${encodeURIComponent(targetDate)}`,
-      {
-        headers: {
-          Cookie: cookieHeader,
-          Accept: 'application/json'
-        }
-      }
-    )
-
-    if (!res.ok) {
-      if (res.status === 401 || res.status === 403) {
-        clearCustomAuth()
-        throw new Error('AUTH_REQUIRED')
-      }
-      throw new Error(`API failed ${res.status}`)
-    }
-
-    const payload = await res.json()
-    setCachedValue(cacheKey, payload)
-    return payload
+  ipcMain.handle('hrs:getWorkLogs', (_event, date?: string, fresh?: boolean) => {
+    const target = date ? validateDate(date) : getLocalIsoDate()
+    return cachedRead('worklogs:' + target, fresh === true, cookie => hrsJson(cookie, detailsPath(target)))
   })
 
   ipcMain.handle('hrs:getReports', async (_event, startDate: string, endDate: string, fresh = false) => {
-    const safeStartDate = validateDate(startDate)
-    const safeEndDate = validateDate(endDate)
-    const loginSession = getLoginSession()
-    const customAuth = await ensureCustomAuth(loginSession)
-    const cookieHeader = await getCookieHeader(loginSession)
-    const cacheKey = `reports:${safeStartDate}:${safeEndDate}`
-    const cached = getCachedValue(cacheKey)
-    if (!fresh && cached) return cached
-
-    const res = await fetch(
-      `${HRS_ORIGIN}/api/getReports/?startDate=${encodeURIComponent(safeStartDate)}&endDate=${encodeURIComponent(safeEndDate)}`,
-      {
-        headers: {
-          Cookie: cookieHeader,
-          Accept: 'application/json',
-          CustomAuth: customAuth
-        }
-      }
-    )
-
-    if (!res.ok) {
-      if (res.status === 401 || res.status === 403) {
-        clearCustomAuth()
-        throw new Error('AUTH_REQUIRED')
-      }
-      throw new Error(`getReports ${res.status}`)
-    }
-
-    const payload = await res.json()
-    if (fresh && cookieHeader !== await getCookieHeader(loginSession)) throw new Error('HRS session changed. Retry sync.')
-    setCachedValue(cacheKey, payload)
-    return payload
+    const start = validateDate(startDate), end = validateDate(endDate)
+    if (start === end) await written(start)
+    return cachedRead('reports:' + start + ':' + end, fresh, async cookie => {
+      const auth = await ensureCustomAuth(getLoginSession())
+      if (cookie !== await getCookieHeader(getLoginSession())) throw Error('HRS session changed')
+      return hrsJson(cookie, reportsPath(start, end), auth)
+    })
   })
 
-  ipcMain.handle('hrs:getEmployees', async () => {
-    const cookieHeader = await getCookieHeader(getLoginSession())
-    const cached = getCachedValue<EmployeeAccessResult>('employees:access')
-    if (cached) return cached
-    const result = await fetchEmployeeAccess(cookieHeader)
-    setCachedValue('employees:access', result)
-    return result
-  })
+  ipcMain.handle('hrs:getEmployees', () => managerOnlyEmployeeData(() =>
+    cachedRead('employees:access', false, cookie => fetchEmployeeAccess(cookie))))
 
   ipcMain.handle('hrs:getIdentity', (_event, fresh?: boolean) => getSessionHrsIdentity(fresh === true))
 
-  ipcMain.handle('hrs:getEmployeeHoursReport', async (_event, payload: unknown) => {
-    const safePayload = validateEmployeeHoursPayload(payload)
-    const cookieHeader = await getCookieHeader(getLoginSession())
-    const cacheKey = `employee-hours:${safePayload.employeeId}:${safePayload.fromDate}:${safePayload.toDate}:${safePayload.customerId}`
-    const cached = getCachedValue<EmployeeHoursReport>(cacheKey)
-    if (cached) return cached
-    const result = await fetchEmployeeHoursReport(cookieHeader, safePayload)
-    setCachedValue(cacheKey, result)
-    return result
-  })
-
-  ipcMain.handle('hrs:logWork', async (_event, payload: unknown) => {
-    const safePayload = validateLogWorkPayload(payload)
-    const loginSession = getLoginSession()
-    const customAuth = await ensureCustomAuth(loginSession)
-    const cookieHeader = await getCookieHeader(loginSession)
-
-    const result = await postLogWork(cookieHeader, customAuth, safePayload)
-    invalidateHrsCache(safePayload.date)
-    return result
-  })
-
-  ipcMain.handle('hrs:deleteLog', async (_event, date: string) => {
-    const safeDate = validateDate(date)
-    const loginSession = getLoginSession()
-    const customAuth = await ensureCustomAuth(loginSession)
-    const cookieHeader = await getCookieHeader(loginSession)
-
-    const result = await postLogWork(cookieHeader, customAuth, {
-      date: safeDate,
-      workLogs: []
-    })
-    invalidateHrsCache(safeDate)
-    return result
-  })
+  ipcMain.handle('hrs:getEmployeeHoursReport', (_event, payload: unknown) => managerOnlyEmployeeData(() => {
+    const safe = validateEmployeeHoursPayload(payload)
+    return cachedRead('employee-hours:' + JSON.stringify(safe), false, cookie => fetchEmployeeHoursReport(cookie, safe))
+  }))
 }
 
 function getLocalIsoDate(): string {
@@ -1122,43 +1238,45 @@ function getLocalIsoDate(): string {
   return `${year}-${month}-${day}`
 }
 
-function formatIsoDate(date: Date): string {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
-
-function getMonthRange(date: Date) {
-  const startDate = new Date(date.getFullYear(), date.getMonth(), 1)
-  const endDate = new Date(date.getFullYear(), date.getMonth() + 1, 0)
-  return { start: formatIsoDate(startDate), end: formatIsoDate(endDate) }
-}
-
 function getLoginSession() {
   return session.fromPartition('persist:hrs')
 }
 
+function sessionKey(cookie: string) {
+  const id = cookie.split('; ').filter(part => part.startsWith('sessionid=') && part.length > 10)
+  if (id.length !== 1) throw new Error('AUTH_REQUIRED')
+  return createHash('sha256').update(HRS_ORIGIN + ':' + id[0]).digest('hex')
+}
+
 async function getCookieHeader(loginSession: Session): Promise<string> {
-  const cookies = await loginSession.cookies.get({ domain: 'hrs.comm-it.co.il' })
-  if (!cookies.length) {
-    throw new Error('AUTH_REQUIRED')
+  const cookies = await loginSession.cookies.get({ url: HRS_ORIGIN + '/api/' })
+  const cookie = cookies.map(c => c.name + '=' + c.value).sort().join('; ')
+  let owner: string | undefined
+  try {
+    owner = sessionKey(cookie)
+  } finally {
+    if (owner !== cacheOwner) {
+      cacheOwner = owner
+      invalidateHrsCache()
+      clearCustomAuth()
+    }
   }
-  return cookies.map(c => `${c.name}=${c.value}`).join('; ')
+  return cookie
 }
 
 async function ensureCustomAuth(loginSession: Session): Promise<string> {
-  const existing = getCustomAuth()
+  const cookie = await getCookieHeader(loginSession)
+  const owner = sessionKey(cookie)
+  const existing = getCustomAuth(owner)
   if (existing) return existing
-
-  try {
-    const key = await fetchCustomAuth(loginSession)
-    setCustomAuth(key)
-    return key
-  } catch (err) {
-    clearCustomAuth()
-    throw err instanceof Error ? err : new Error('AUTH_REQUIRED')
-  }
+  const key = await fetchCustomAuth(loginSession).catch(async () => {
+    // A page without the key can be an error page. Whether the sign-in is over, HRS has to say itself.
+    await hrsJson(cookie, detailsPath(getLocalIsoDate()))
+    throw new Error('HRS is not available at the moment.')
+  })
+  if (owner !== await getHrsSessionKey()) throw new Error('HRS session changed.')
+  setCustomAuth(key, owner)
+  return key
 }
 
 function extractKeyFromHtmlOrDom(): string | null {
@@ -1213,6 +1331,8 @@ async function fetchCustomAuth(loginSession: Session): Promise<string> {
 
     const tryExtract = async () => {
       try {
+        const source = new URL(win.webContents.getURL())
+        if (source.origin !== HRS_ORIGIN || !/^\/(admin|react)\//.test(source.pathname)) return
         const key = await win.webContents.executeJavaScript(
           `(${extractKeyFromHtmlOrDom.toString()})()`,
           true
@@ -1222,6 +1342,8 @@ async function fetchCustomAuth(loginSession: Session): Promise<string> {
     }
 
     const onNav = () => {
+      // HRS asks for the sign-in here, so no key will come.
+      if (win.webContents.getURL().startsWith(HRS_ORIGIN + '/admin/login/')) return fail(new Error('AUTH_REQUIRED'))
       void tryExtract()
     }
 
@@ -1233,6 +1355,19 @@ async function fetchCustomAuth(loginSession: Session): Promise<string> {
   })
 }
 
+// Before there is a connection nothing was sent.
+const NOT_SENT = /^(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|UND_ERR_CONNECT_TIMEOUT)$/
+const unanswered = (error: unknown): never => {
+  throw (error as Error)?.name === 'TimeoutError' ? new NoAnswer('HRS did not answer in time.')
+    : new NoAnswer('The connection to HRS was lost.', NOT_SENT.test(String((error as { cause?: { code?: string } })?.cause?.code)))
+}
+/** The reason of a refusal, when HRS gives one in words. */
+function reasonOf(data: unknown) {
+  const said = data && typeof data === 'object' ? ['error', 'detail', 'message'].map(name => (data as Record<string, unknown>)[name]) : []
+  const reason = said.find((value): value is string => typeof value === 'string' && !!value.trim())
+  return reason ? ' HRS says: ' + reason.replace(/\s+/g, ' ').trim().slice(0, 200).replace(/[.!]?$/, '.') : ''
+}
+
 async function postLogWork(cookieHeader: string, customAuth: string, payload: unknown) {
   const res = await fetch(`${HRS_ORIGIN}/api/log_work/`, {
     method: 'POST',
@@ -1242,24 +1377,26 @@ async function postLogWork(cookieHeader: string, customAuth: string, payload: un
       'Content-Type': 'application/json',
       CustomAuth: customAuth
     },
-    body: JSON.stringify(payload ?? {})
-  })
-
-  if (!res.ok) {
-    let details = ''
-    try {
-      details = await res.text()
-    } catch {
-      details = ''
-    }
-    if (res.status === 401 || res.status === 403) {
-      clearCustomAuth()
-      throw new Error('AUTH_REQUIRED')
-    }
-    const trimmed = details.trim()
-    const suffix = trimmed ? `: ${trimmed.slice(0, 400)}` : ''
-    throw new Error(`log_work ${res.status}${suffix}`)
+    body: JSON.stringify(payload),
+    redirect: 'manual',
+    signal: AbortSignal.timeout(45000)
+  }).catch(unanswered)
+  if (loginResponse(res)) {
+    clearCustomAuth()
+    const page = res.status < 400
+    // The key alone can have ended, too. Whether the sign-in is over, HRS has to say itself.
+    const signedIn = await hrsJson(cookieHeader, detailsPath(getLocalIsoDate())).then(() => true, error => page && !String(error).includes('AUTH_REQUIRED'))
+    throw signedIn ? new RejectedWrite('HRS did not accept the report. Nothing was saved. Try again.', page) : new RejectedWrite('AUTH_REQUIRED')
   }
-
-  return true
+  if (res.status >= 400 && res.status < 500) throw new RejectedWrite('HRS rejected the save (' + res.status + ').' + reasonOf(await res.json().catch(() => null)))
+  if (!res.ok) throw new NoAnswer('HRS answered with error ' + res.status + '.', res.status === 500 || res.status === 503)
+  const body = (await res.text().catch(unanswered)).trim()
+  if (body.startsWith('<')) throw new RejectedWrite('HRS did not accept the report. Nothing was saved. Sign in again, then try once more.', true)
+  if (body) {
+    let data: any
+    try { data = JSON.parse(body) } catch { return } // Words instead of data: the day itself says what became of it.
+    if (data === false || data?.error || data?.success === false || data?.ok === false) {
+      throw new RejectedWrite('HRS rejected the save.' + reasonOf(data))
+    }
+  }
 }

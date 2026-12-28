@@ -1,0 +1,81 @@
+/* Team, on top of the shared look in tray-ui.css: only what this screen has and no other. */
+.team { display: grid; grid-template-columns: minmax(0, 1fr); }
+.team > :is(.tu-card, .tu-note, .team-accounts) { margin-top: var(--tu-gap-block); }
+.team-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Filter and Export are as high as the choice beside them, and Filter looks chosen while it is open or narrows the list. */
+.team-top > .tu-btn { min-height: 30px; border-radius: 9px; }
+.team-top > .tu-btn.is-on { background: color-mix(in srgb, var(--tu-accent) 22%, transparent); color: var(--tu-accent); }
+.team-on { display: flex; align-items: flex-start; gap: 12px; margin-top: var(--tu-gap-block); padding-inline: 11px; }
+.team-on > p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.team-filter { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--tu-gap-field); }
+.team-wide { grid-column: 1 / -1; }
+.team-option { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; cursor: pointer; }
+.team-option + .team-option { margin-top: -5px; }
+
+/* People and projects: the name, the numbers and the squares are one button, the chevron stands at its end. */
+.team-title, .team-line { padding-inline-end: var(--tu-end-room) !important; }
+.team-line { margin-top: 4px !important; }
+.team-list { margin-top: var(--tu-gap-line) !important; }
+.team-list:empty { display: none; }
+.team-list > .tu-item:first-child { border-top: 1px solid var(--tu-line); }
+.team-list > .tu-item:last-child { padding-bottom: 0; }
+.team-list:not(:empty) + .team-line { margin-top: 10px !important; }
+.team-head { padding-block: 7px; }
+/* Beside the number of the first line, as on every other screen. */
+.team-head > .tu-chevron { align-self: flex-start; margin-top: 5px; }
+.team-main { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
+.team-main > .tu-days { margin-top: 2px; }
+.team-person { position: relative; }
+.team-again { position: absolute; inset-block-start: 7px; inset-inline-end: 14px; margin: 0; }
+/* The name and the number in this line leave room for it. */
+.team-person:has(> .team-again) .team-main { padding-inline-end: 66px; }
+.team-late { padding-bottom: 6px !important; }
+.team-more { margin-top: 4px; }
+.team-everybody .team-main > .tu-row { font-weight: 600; }
+.team-everybody .tu-muted { font-weight: 400; }
+
+/* An open person or project: the parts follow each other, each under its own line. */
+.team-open { grid-template-columns: minmax(0, 1fr); gap: 14px; padding-top: 6px; }
+.team-open > :not(.team-block, .team-reports) { padding-inline-end: var(--tu-end-room); }
+.team-block, .team-reports { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--tu-gap-line); min-width: 0; padding-top: 12px; border-top: 1px solid var(--tu-line); }
+:is(.team-block, .team-reports) > :is(p, .team-lines) { padding-inline-end: var(--tu-end-room); }
+.team-lines { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--tu-gap-line); }
+.team-hours { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.team-sub { padding-inline-start: 12px; }
+
+/* The month of one person, with the days of the calendar on the Log screen. The last week is empty below its numbers, so the
+   next part may come a little closer. */
+.team-month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; margin-bottom: -5px; text-align: center; }
+.team-day {
+  display: grid; align-content: center; justify-items: center; min-width: 0; height: 36px; padding: 0; border: 0; border-radius: 8px; background: none;
+  position: relative; line-height: 1.2; cursor: pointer; appearance: none;
+}
+.team-day > span { font-size: 13px; font-weight: 500; }
+.team-day > small { max-width: 100%; overflow: hidden; color: color-mix(in srgb, currentColor 76%, transparent); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.team-day:not(.is-done, .is-extra, .is-short, .is-missing, .has-holiday) { color: var(--tu-muted); }
+.team-day.has-holiday { background: color-mix(in srgb, var(--tu-warn) 14%, transparent); }
+.team-day:is(.is-done, .is-extra, .is-short) { background: var(--tu-day); }
+.team-day.is-missing { background: var(--tu-bad-fill); color: #fff !important; }
+.team-day.is-short::after { content: ''; position: absolute; inset-block-start: 4px; inset-inline-end: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--tu-warn); }
+.team-day.is-now > span { color: var(--tu-accent); font-weight: 600; }
+.team-day.has-holiday > .team-holiday { color: var(--tu-warn); font-size: 10px; }
+.team-day:hover:not(:disabled) { background: var(--tu-day-hover); }
+.team-day.is-missing:hover { background: color-mix(in srgb, var(--tu-bad-fill) 82%, var(--ink)); }
+.team-day[aria-pressed='true'] { box-shadow: inset 0 0 0 2px var(--ink); }
+.team-day:disabled { opacity: 0.6; cursor: default; }
+.team-reports .team-lines { gap: 12px; }
+.team-reports .team-lines > li > * + * { margin-top: 3px; }
+/* In its own direction, like the comments of a day on the Log screen. */
+.team-comment { width: fit-content; max-width: 100%; overflow-wrap: anywhere; text-align: start; white-space: pre-line; }
+.team-rename { display: grid; gap: var(--tu-gap-line); }
+
+/* How much of a cap is used: quiet numbers, one thin bar in colour, and the percent. */
+.cap-use { display: inline-flex; align-items: center; gap: 7px; }
+.cap-percent { min-width: 4.6ch; text-align: end; }
+.team-cap > .tu-row + .tu-row { gap: 10px; margin-top: 2px; }
+.team-outlook { flex: 1; min-width: 0; }
+.team .team-what-link { gap: 0; margin-inline: 0 calc(-1 * var(--tu-end-room)); padding-inline-end: 0; }
+.team-what { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--tu-gap-line); padding-block: 9px 3px; padding-inline-start: 12px; }
+.team-what-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--tu-gap-field); }
+.team-what output { display: block; min-width: 0; }

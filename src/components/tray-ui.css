@@ -1,0 +1,214 @@
+/* One look for every tray screen: the same card, row, link, bar and day squares in all four themes.
+   Tokens live on :root so that portals (popovers, dialogs) get them too. */
+:root {
+  /* The ground of the window, the groups on it, and what floats above both. Each theme names its three. */
+  --tu-ground: #0f161a;
+  --tu-card: #182126;
+  --tu-float: #1e282e;
+  --tu-muted: color-mix(in srgb, var(--ink) 64%, transparent);
+  --tu-faint: color-mix(in srgb, var(--ink) 13%, transparent);
+  --tu-line: color-mix(in srgb, var(--ink) 10%, transparent);
+  --tu-hover: color-mix(in srgb, var(--ink) 6%, transparent);
+  --tu-field: color-mix(in srgb, var(--ink) 6%, transparent);
+  --tu-fill: color-mix(in srgb, var(--ink) 10%, transparent);
+  --tu-fill-hover: color-mix(in srgb, var(--ink) 15%, transparent);
+  --tu-track: color-mix(in srgb, var(--ink) 24%, transparent);
+  --tu-accent: color-mix(in srgb, var(--accent) 88%, var(--ink));
+  --tu-on-accent: #08181c;
+  --tu-soft: color-mix(in srgb, var(--accent) 17%, transparent);
+  --tu-done: color-mix(in srgb, var(--accent) 52%, transparent);
+  --tu-day: color-mix(in srgb, var(--accent) 21%, transparent);
+  --tu-day-hover: color-mix(in srgb, var(--accent) 34%, transparent);
+  --tu-ok: color-mix(in srgb, #3fb56b 80%, var(--ink));
+  --tu-warn: color-mix(in srgb, #f0a53c 80%, var(--ink));
+  --tu-bad: color-mix(in srgb, #ef5f6c 78%, var(--ink));
+  --tu-bad-fill: #b23c48;
+  /* Room to breathe: between the lines of something that was opened, between fields, and between blocks. */
+  --tu-gap-line: 8px;
+  --tu-gap-field: 9px;
+  --tu-gap-block: 9px;
+  /* What the arrow at the end of a row takes. Lines without one keep it free. */
+  --tu-end-room: 16px;
+}
+:root[data-theme-mode='oled'] { --tu-ground: #000; --tu-card: #121416; --tu-float: #1a1d20; }
+:root[data-theme-mode='liquid'] {
+  --tu-ground: #0b0b0c; --tu-card: #18191b; --tu-float: #222325;
+  --tu-accent: #f5f5f6; --tu-on-accent: #0b0b0c; --tu-soft: rgba(255, 255, 255, 0.14); --tu-done: rgba(255, 255, 255, 0.42);
+  --tu-day: rgba(255, 255, 255, 0.16); --tu-day-hover: rgba(255, 255, 255, 0.28);
+}
+:root[data-theme-mode='h4c37'] { --tu-ground: #030a06; --tu-card: #0b1710; --tu-float: #11201a; }
+.tu, .tu * { box-sizing: border-box; }
+.tu {
+  width: 100%; min-width: 0; color: var(--ink); font-size: 12px; line-height: 1.45; text-align: start;
+  font-variant-numeric: tabular-nums;
+}
+/* Headings, texts and lists start without any look of their own. Every class wins over this. */
+:where(.tu) :is(h3, h4, p, ul, ol, dl, dd) { margin: 0; padding: 0; font: inherit; }
+:where(.tu) :is(ul, ol) { list-style: none; }
+:where(.tu) :is(strong, b) { font-weight: 600; }
+.tu [hidden] { display: none !important; }
+.tu button { font: inherit; color: inherit; }
+.tu :is(button, summary, a, input, select, [tabindex]):focus { outline: none; }
+.tu :is(button, summary, a, input, select, [tabindex]):focus-visible { outline: 2px solid var(--tu-accent); outline-offset: 1px; }
+
+.tu-card { min-width: 0; padding: 11px; border: 0; border-radius: 12px; background: var(--tu-card); }
+.tu-card + .tu-card { margin-top: var(--tu-gap-block); }
+.tu-title { font-size: 12.5px; font-weight: 600; }
+.tu-big { font-size: 22px; font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; }
+.tu-small { font-size: 11px; }
+.tu-muted { color: var(--tu-muted); }
+.tu-warn { color: var(--tu-warn); }
+.tu-bad { color: var(--tu-bad); }
+.tu-ok { color: var(--tu-ok); }
+
+/* A line of text: the name shrinks with an ellipsis, numbers never do. */
+.tu-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.tu-num { flex: none; white-space: nowrap; }
+.tu-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tu-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+
+/* A text action. Its words stand on the edges of the text around it; what can be pressed is at least 24px high. */
+.tu-link {
+  display: inline-flex; align-items: center; justify-self: start; gap: 4px; min-height: 24px; margin: -4px -2px; padding: 0 2px; border: 0; border-radius: 5px; background: none;
+  color: var(--tu-accent) !important; text-align: start; text-decoration: none; cursor: pointer; appearance: none;
+}
+.tu-link:hover:not(:disabled, [aria-disabled='true']) { text-decoration: underline; text-underline-offset: 2px; }
+.tu-link:disabled { opacity: 0.55; cursor: default; }
+/* Busy: it keeps the keyboard focus, and its words ("Saving…") are read. */
+.tu-link[aria-disabled='true'] { color: var(--tu-muted) !important; cursor: default; }
+.tu-link.is-bad { color: var(--tu-bad) !important; }
+/* An action beside the one that is meant: Delete, Discard, Reply. */
+.tu-link.is-quiet { color: var(--tu-muted) !important; }
+/* Black&White has no colour for a link, so it carries a quiet line. */
+[data-theme-mode='liquid'] .tu-link:not(.is-bad, :disabled, [aria-disabled='true']) { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 38%, transparent); text-underline-offset: 3px; }
+[data-theme-mode='liquid'] .tu-link:not(.is-bad):hover:not(:disabled, [aria-disabled='true']) { text-decoration-color: currentColor; text-underline-offset: 3px; }
+
+/* A quiet button beside the main action. */
+.tu-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 28px; padding: 4px 11px; border: 0; border-radius: 8px;
+  background: var(--tu-fill); color: var(--ink); white-space: nowrap; cursor: pointer; appearance: none;
+}
+.tu-btn:hover:not(:disabled, [aria-disabled='true']) { background: var(--tu-fill-hover); }
+.tu-btn:disabled { color: var(--tu-muted); opacity: 0.6; cursor: default; }
+.tu-btn[aria-disabled='true'] { color: var(--tu-muted); cursor: default; }
+.tu-btn.is-bad { color: var(--tu-bad); }
+
+/* A button that is only an icon (close, more). Its name is in aria-label. */
+.tu-icon {
+  flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: 0; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--tu-muted) !important; cursor: pointer; appearance: none;
+}
+.tu-icon:hover:not(:disabled) { background: var(--tu-hover); color: var(--ink) !important; }
+.tu-icon:disabled { opacity: 0.5; cursor: default; }
+
+/* On or off. The row that names it is a label, so all of it can be pressed. */
+.tu-switch {
+  flex: none; position: relative; width: 32px; height: 19px; margin: 0; padding: 0; border: 0; border-radius: 999px; background: var(--tu-track); cursor: pointer; appearance: none;
+}
+.tu-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 15px; height: 15px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); }
+.tu-switch:is([aria-checked='true'], :checked) { background: var(--tu-accent); }
+.tu-switch:is([aria-checked='true'], :checked)::after { transform: translateX(13px); background: var(--tu-on-accent); }
+.tu-switch:disabled { opacity: 0.5; cursor: default; }
+/* A tick in front of a line, for lists where each line is taken or left. */
+.tu-check {
+  flex: none; display: grid; place-content: center; width: 14px; height: 14px; margin: 0; border: 1.5px solid color-mix(in srgb, var(--ink) 45%, transparent);
+  border-radius: 4px; background: none; cursor: pointer; appearance: none;
+}
+.tu-check::before { content: ''; width: 7px; height: 3px; margin-top: -2px; border: solid var(--tu-on-accent); border-width: 0 0 1.7px 1.7px; rotate: -45deg; opacity: 0; }
+.tu-check:hover:not(:checked, :disabled) { border-color: color-mix(in srgb, var(--ink) 70%, transparent); }
+.tu-check:checked { border-color: var(--tu-accent); background: var(--tu-accent); }
+.tu-check:checked::before { opacity: 1; }
+.tu-check:disabled { cursor: default; }
+
+/* Rows of a list, separated by hairlines. As a button the whole row is the target. */
+.tu-item { display: block; width: 100%; min-width: 0; padding: 9px 0; border: 0; border-top: 1px solid var(--tu-line); background: none; text-align: start; }
+.tu-item:first-child { border-top: 0; }
+button.tu-item, summary.tu-item { cursor: pointer; appearance: none; }
+button.tu-item:hover, summary.tu-item:hover { background: var(--tu-hover); }
+/* A row that opens: the whole line is the button, its text stays on the text edge, the chevron stands at the end. */
+.tu-open {
+  display: flex; align-items: center; gap: 8px; width: calc(100% + 12px); min-width: 0; min-height: 32px; margin: 0 -6px; padding: 4px 6px; border: 0; border-radius: 7px; background: none;
+  text-align: start; cursor: pointer; appearance: none;
+}
+.tu-open:hover:not(:disabled) { background: var(--tu-hover); }
+.tu-open:disabled { cursor: default; }
+.tu-item:has(> .tu-open) { padding: 3px 0; }
+/* What it opens: one step further in, with room between its lines and under the last one. */
+.tu-inside { display: grid; gap: var(--tu-gap-line); min-width: 0; padding: 2px 0 12px; padding-inline-start: 12px; line-height: 1.5; }
+.tu-chevron {
+  flex: none; width: 6px; height: 6px; margin-inline: 2px 4px; opacity: 0.65;
+  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg);
+}
+/* At the end of a row that opens, after its value. It takes --tu-end-room there; lines without one keep that room free, so
+   that all the numbers of a group stand on one edge. */
+.tu-chevron.is-end { margin-inline: 7px 3px; opacity: 0.45; }
+.tu-open > .tu-chevron.is-end { margin-inline-start: -1px; }
+[aria-expanded='true'] > .tu-chevron, [aria-expanded='true'] > .tu-row > .tu-chevron, details[open] > summary .tu-chevron { transform: translateY(-1.5px) rotate(45deg); }
+
+/* Progress and cap bars. */
+.tu-bar { display: block; position: relative; width: 100%; height: 3px; overflow: hidden; border-radius: 999px; background: var(--tu-faint); }
+.tu-bar > i { display: block; height: 100%; border-radius: inherit; background: var(--tu-tone, var(--tu-accent)); }
+.tu-bar.is-mini { flex: none; width: 44px; }
+.tu .is-ok { --tu-tone: var(--tu-ok); }
+.tu .is-warn { --tu-tone: var(--tu-warn); }
+.tu .is-over { --tu-tone: var(--tu-bad); }
+.tu .is-unknown { --tu-tone: var(--tu-faint); }
+
+/* Two to four choices on one track (People / Projects). */
+.tu-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--tu-field); }
+.tu-seg > button {
+  flex: 1 1 auto; min-width: 0; min-height: 26px; padding: 3px 12px; border: 0; border-radius: 7px; background: none; color: var(--tu-muted); text-align: center; white-space: nowrap; cursor: pointer; appearance: none;
+}
+.tu-seg > button:hover:not(:disabled) { color: var(--ink); }
+.tu-seg > button:is([aria-pressed='true'], [aria-selected='true'], [aria-checked='true']) { background: var(--tu-soft); color: var(--tu-accent); }
+
+/* A labelled value or input. */
+.tu-field { display: block; min-width: 0; padding: 5px 9px 6px; border: 1px solid transparent; border-radius: 8px; background: var(--tu-field); }
+.tu-field > small { display: block; color: var(--tu-muted); font-size: 11px; }
+.tu-field :is(input, select, textarea) {
+  width: 100%; min-width: 0; margin: 0; padding: 1px 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 12.5px; color-scheme: inherit;
+}
+.tu-field option { background: var(--tu-float); color: var(--ink); }
+.tu .tu-field :is(input, textarea)::placeholder { color: var(--tu-muted); opacity: 1; }
+/* The part of a date or a time that the next key changes, in the colours of the theme. */
+.tu input::-webkit-datetime-edit-day-field:focus, .tu input::-webkit-datetime-edit-month-field:focus, .tu input::-webkit-datetime-edit-year-field:focus,
+.tu input::-webkit-datetime-edit-hour-field:focus, .tu input::-webkit-datetime-edit-minute-field:focus { background: var(--tu-soft); color: var(--ink); }
+.tu-field:focus-within { border-color: var(--tu-accent); }
+.tu .tu-field :is(input, select, textarea):focus-visible { outline: none; }
+.tu-field.is-missing { border-color: var(--tu-bad); }
+
+/* A message that must be seen: what happened, and the one action that helps. The words carry the meaning, the ground only the tone. */
+.tu-note { min-width: 0; padding: 9px 11px; border-radius: 8px; background: color-mix(in srgb, var(--tu-tone, var(--ink)) 10%, transparent); line-height: 1.5; overflow-wrap: anywhere; }
+.tu-note.is-before { opacity: 0.6; }
+.tu .tu-note.is-bad { --tu-tone: var(--tu-bad); }
+
+/* The one main action of a screen. */
+.tu-go {
+  display: block; width: 100%; min-height: 36px; padding: 8px 12px; border: 0; border-radius: 9px; background: var(--tu-accent); color: var(--tu-on-accent) !important;
+  font-size: 13px !important; font-weight: 600 !important; text-align: center; text-decoration: none; cursor: pointer; appearance: none;
+}
+.tu-go:hover:not(:disabled) { filter: brightness(1.06); }
+.tu-go:is(:disabled, [aria-disabled='true']) { background: var(--tu-fill); color: var(--tu-muted) !important; cursor: default; }
+.tu-go[aria-disabled='true']:hover { filter: none; }
+
+/* One square per workday. */
+.tu-days { display: flex; gap: 3px; margin-top: 5px; }
+.tu-days > i { flex: 1 1 0; min-width: 0; height: 9px; border-radius: 3px; background: var(--tu-done); }
+.tu-days > i.is-short { background: linear-gradient(to top, var(--tu-done) 55%, var(--tu-warn) 55%); }
+.tu-days > i.is-missing { background: var(--tu-bad-fill); }
+.tu-days > i.is-open { background: var(--tu-faint); }
+
+/* Dialogs of the tray: the ground, lines, sizes and room of the screens behind them. */
+body.tray-mode .mantine-Modal-content { border: 1px solid var(--tu-line); border-radius: 14px; background: var(--tu-float) !important; color: var(--ink); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5); }
+body.tray-mode .mantine-Modal-header { min-height: 0; padding: 12px 10px 4px 14px; background: var(--tu-float); color: var(--ink); }
+/* The same close as that of the window: a quiet icon, not the strongest thing of the dialog. */
+body.tray-mode .mantine-Modal-close { --cb-icon-size: 16px; width: 28px; min-width: 28px; height: 28px; min-height: 28px; border-radius: 8px; color: var(--tu-muted); }
+body.tray-mode .mantine-Modal-close:hover { background: var(--tu-hover); color: var(--ink); }
+body.tray-mode .mantine-Modal-title { font-size: 13.5px; font-weight: 600; }
+body.tray-mode .mantine-Modal-body { padding: 6px 14px 14px; }
+body.tray-mode .mantine-Modal-body .mantine-Text-root { font-size: 12px; line-height: 1.5; }
+
+/* At the end of a line. It stands last here, so that it also moves links, icons and switches. */
+.tu-end { margin-inline-start: auto; }
+
+/* The last block never touches the window's edge. */
+body.tray-mode .tray-content { padding-bottom: 10px; }

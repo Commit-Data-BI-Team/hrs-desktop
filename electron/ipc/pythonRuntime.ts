@@ -8,7 +8,8 @@ type PythonCommand = {
   args: string[]
 }
 
-export type PythonRunner = PythonCommand
+/** `env`: what the program may see instead of the environment of the app. */
+export type PythonRunner = PythonCommand & { env?: NodeJS.ProcessEnv }
 
 type PythonInfo = {
   executable: string

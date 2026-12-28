@@ -15,7 +15,14 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import util from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { registerHrsIpc } from './ipc/hrs'
+import {
+  announcementFor, macReleaseNotes, MacReleaseCatalog, officialMacInstaller,
+  RELEASE_OWNER, RELEASE_REPO, safeMacReleaseLink, usesPublicMacCatalog
+} from './macReleaseDiscovery'
+import { registerHrsIpc, type LoginEnd } from './ipc/hrs'
+import { registerSmartLogIpc } from './ipc/smartLog'
+import { registerAiIpc } from './ipc/ai'
+import { mayOpen } from './ai/account'
 import { registerJiraIpc } from './ipc/jira'
 import { registerPreferencesIpc } from './ipc/preferences'
 import { registerExportIpc } from './ipc/export'
@@ -23,10 +30,11 @@ import { registerNotificationIpc } from './ipc/notifications'
 import { registerMeetingsIpc } from './ipc/meetings'
 import { registerAgendaIpc } from './ipc/agenda'
 import { registerProjectManagementIpc } from './ipc/projectManagement'
-import { registerSupabaseIpc } from './ipc/supabase'
+import { registerSupabaseIpc, requireSupabaseManager } from './ipc/supabase'
 import { registerSlackIpc } from './ipc/slack'
 import { registerIsraeliHolidaysIpc } from './ipc/holidays'
 import { registerIntegrationAttachmentsIpc } from './integration/attachments'
+import { damagedFiles } from './utils/settingsFile'
 import {
   getPreferences,
   migrateHrsCredentialFlowPreferences,
@@ -36,29 +44,29 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const nodeRequire = createRequire(import.meta.url)
 
-type LiquidGlassModule = {
-  isGlassSupported?: () => boolean
-  addView?: (handle: Buffer, options?: Record<string, unknown>) => number
-  unstable_setVariant?: (viewId: number, variant: number) => void
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object'
 }
 
-let liquidGlassModule: LiquidGlassModule | null | undefined
-
-function getLiquidGlassModule() {
-  if (liquidGlassModule !== undefined) return liquidGlassModule
-  try {
-    const loaded = nodeRequire('electron-liquid-glass') as
-      | LiquidGlassModule
-      | { default?: LiquidGlassModule }
-    liquidGlassModule = ('default' in loaded ? loaded.default : loaded) ?? null
-  } catch (error) {
-    liquidGlassModule = null
-    logWarn('[native liquid glass] module unavailable', error)
+// Native view injection was disabled. Keep the existing support probe only.
+let glassProbe: (() => boolean) | null | undefined
+function supportsLiquidGlass() {
+  if (glassProbe === undefined) {
+    glassProbe = null
+    try {
+      const loaded: unknown = nodeRequire('electron-liquid-glass')
+      const api = isRecord(loaded) && 'default' in loaded ? loaded.default : loaded
+      if (isRecord(api) && typeof api.isGlassSupported === 'function') {
+        const probe = api.isGlassSupported
+        glassProbe = () => Boolean(probe.call(api))
+      }
+    } catch (error) {
+      logWarn('[native liquid glass] module unavailable', error)
+    }
   }
-  return liquidGlassModule
+  return glassProbe?.() ?? false
 }
 
-let mainWindow: BrowserWindow | null = null
 let floatingWindow: BrowserWindow | null = null
 let trayWindow: BrowserWindow | null = null
 let reportsWindow: BrowserWindow | null = null
@@ -66,13 +74,15 @@ let settingsWindow: BrowserWindow | null = null
 let meetingsWindow: BrowserWindow | null = null
 let activeLoginWindow: BrowserWindow | null = null
 let activeLoginPromise: Promise<boolean> | null = null
+let activeAutoLogin: Promise<boolean> | null = null
 let tray: Tray | null = null
 let trayOpenOnReady = false
+let trayRecoveryAttempted = false
+let trayRecoveryStopped = false
 let traySuppressBlurUntil = 0
 let trayHideTimer: NodeJS.Timeout | null = null
 let trayPinned = false
 let isQuitting = false
-let openMainRequested = false
 const processBootAt = Date.now()
 // HRS is intentionally a tray-only desktop app. Do not allow environment flags
 // or renderer IPC to create the former full-page Main window.
@@ -107,13 +117,15 @@ const TRAY_WINDOW_SCREEN_MARGIN = 8
 const reportsWindowSize = { width: 1220, height: 860 }
 const settingsWindowSize = { width: 700, height: 780 }
 const meetingsWindowSize = { width: 1220, height: 860 }
-const mainWindowSize = { width: 1200, height: 800 }
-const sprintViewSize = { width: 1420, height: 900 }
 const MAIN_LOG_MAX_BYTES = 2 * 1024 * 1024
 const MAIN_LOG_ROTATIONS = 4
 const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000
-const DEFAULT_GITHUB_UPDATE_OWNER = 'Commit-Data-BI-Team'
-const DEFAULT_GITHUB_UPDATE_REPO = 'hrs-desktop'
+/** Opening the window asks again after an hour at the earliest. GitHub answers an address 60 times an hour. */
+const UPDATE_OPEN_INTERVAL_MS = 60 * 60 * 1000
+const DEFAULT_GITHUB_UPDATE_OWNER = RELEASE_OWNER
+const DEFAULT_GITHUB_UPDATE_REPO = RELEASE_REPO
+let publicMacCatalog: MacReleaseCatalog | null = null
+let downloadStarted = false
 const hasSingleInstanceLock = app.requestSingleInstanceLock()
 
 if (!hasSingleInstanceLock) {
@@ -160,18 +172,11 @@ let updaterConfigured = false
 let latestUpdateState: AppUpdateState = { state: 'idle', currentVersion: app.getVersion() }
 let appUpdater: UpdaterLike | null = null
 let updateCheckInFlight: Promise<unknown | null> | null = null
+let updateCheckedAt = 0
 let updaterSetupPromise: Promise<void> | null = null
-let nativeThemeMode: ThemeMode = 'dark'
 let requestedMainView: 'default' | 'sprints' = 'default'
-const nativeLiquidGlassViewIds = new Map<number, number>()
 const macNativeGlassWindowOptions: Partial<BrowserWindowConstructorOptions> =
-  process.platform === 'darwin'
-    ? ({
-        transparent: true,
-        vibrancy: false,
-        backgroundColor: '#00000000'
-      } as Partial<BrowserWindowConstructorOptions>)
-    : {}
+  process.platform === 'darwin' ? { transparent: true, backgroundColor: '#00000000' } : {}
 
 function configureMacNativeGlassWindow(window: BrowserWindow, options: { windowButtons?: boolean } = {}) {
   if (process.platform !== 'darwin') return
@@ -273,6 +278,9 @@ function formatUpdaterError(error: unknown): string {
   const withoutHeaders = compact.split(/\bHeaders:\b/i)[0]?.trim() ?? compact
   const redacted = redactLogText(withoutHeaders)
 
+  if (process.platform === 'darwin' && /\b404\b/.test(redacted) && /latest-mac\.yml/i.test(redacted)) {
+    return 'The automatic macOS update is unavailable for this release. Check its manual downloads.'
+  }
   if (/releases\.atom/i.test(redacted) && /\b404\b/.test(redacted)) {
     return 'Update feed returned 404. Repository is likely private or no public release feed is available.'
   }
@@ -297,16 +305,19 @@ function isMacSignatureValidationError(error: unknown) {
 }
 
 function getManualMacInstallerUrl(version: string | undefined) {
-  const normalizedVersion = version?.trim()
-  if (!normalizedVersion || !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(normalizedVersion)) {
-    return `https://github.com/${DEFAULT_GITHUB_UPDATE_OWNER}/${DEFAULT_GITHUB_UPDATE_REPO}/releases/latest`
-  }
-  const architectureSuffix = process.arch === 'arm64' ? '-arm64' : ''
-  return `https://github.com/${DEFAULT_GITHUB_UPDATE_OWNER}/${DEFAULT_GITHUB_UPDATE_REPO}/releases/download/v${normalizedVersion}/HRS-Desktop-${normalizedVersion}${architectureSuffix}.dmg`
+  return officialMacInstaller(version, process.arch)
+}
+
+/** The updater of the app cannot bring this release, the full installer can. */
+function needsFullInstaller(error: unknown) {
+  return isMacSignatureValidationError(error) ||
+    (Boolean(publicMacCatalog) && /latest-mac\.yml/i.test(String(error)) && /\b404\b/.test(String(error)))
 }
 
 function emitUpdaterError(error: unknown) {
-  const manualInstallRequired = isMacSignatureValidationError(error)
+  if (latestUpdateState.state === 'ready') return
+  // Without a version that was found the link would lead to the public one, which can be older than this app.
+  const manualInstallRequired = Boolean(latestUpdateState.version) && needsFullInstaller(error)
   emitUpdateState({
     state: 'error',
     message: formatUpdaterError(error),
@@ -327,7 +338,6 @@ function emitUpdateState(next: AppUpdateState) {
   }
   latestUpdateState = normalized
   const targets = [
-    mainWindow,
     trayWindow,
     reportsWindow,
     settingsWindow,
@@ -345,9 +355,10 @@ function setUpdateDisabled(message: string) {
   emitUpdateState({ state: 'disabled', message })
 }
 
-async function checkForUpdatesNow() {
+async function checkForUpdatesNow(byHand = false) {
   if (updateCheckInFlight) return updateCheckInFlight
-  if (latestUpdateState.manualInstallRequired) return null
+  if (downloadStarted || latestUpdateState.state === 'downloading' || latestUpdateState.state === 'ready') return null
+  if (latestUpdateState.manualInstallRequired && !publicMacCatalog) return null
   if (!updaterConfigured || !appUpdater) {
     if (latestUpdateState.state !== 'disabled') {
       setUpdateDisabled('Updates are not configured for this build.')
@@ -355,12 +366,28 @@ async function checkForUpdatesNow() {
     return null
   }
   const operation = (async () => {
+    const prior = latestUpdateState
+    let found: ReturnType<typeof announcementFor> | null = null
+    updateCheckedAt = Date.now()
     try {
-      emitUpdateState({ state: 'checking' })
+      // The version and the news that are shown stay while GitHub is asked.
+      emitUpdateState({ ...prior, state: 'checking', message: undefined })
+      if (publicMacCatalog) {
+        const release = await publicMacCatalog.latest()
+        found = announcementFor(release, app.getVersion(), macReleaseNotes(release.body, normalizeChangelog))
+        if (!release.hasNativeChannel || found.state === 'idle' ||
+          (prior.manualInstallRequired && release.version === prior.version)) {
+          emitUpdateState(found)
+          return release.version
+        }
+      }
       return await appUpdater!.checkForUpdates()
     } catch (error) {
       logError('[updater] check failed', error)
-      emitUpdaterError(error)
+      if (found && needsFullInstaller(error)) emitUpdateState(found)
+      // Nobody knows more than before. A press on "Check now" gets its answer, but not in the place of a version that waits.
+      else if (prior.version || !byHand) emitUpdateState(prior)
+      else emitUpdateState({ state: 'error', message: formatUpdaterError(error) })
       return null
     }
   })()
@@ -384,28 +411,30 @@ async function checkForUpdatesOnOpen(source: string) {
   }
   if (updaterSetupPromise) await updaterSetupPromise
   if (!updaterConfigured || !appUpdater) return null
+  if (Math.abs(Date.now() - updateCheckedAt) < UPDATE_OPEN_INTERVAL_MS) return null
   logInfo('[updater] automatic check on open', source)
   return checkForUpdatesNow()
+}
+
+function isUpdater(value: unknown): value is UpdaterLike {
+  return isRecord(value) &&
+    typeof value.checkForUpdates === 'function' &&
+    typeof value.downloadUpdate === 'function' &&
+    typeof value.quitAndInstall === 'function' &&
+    typeof value.setFeedURL === 'function' &&
+    typeof value.on === 'function' &&
+    typeof value.autoDownload === 'boolean' &&
+    typeof value.autoInstallOnAppQuit === 'boolean'
 }
 
 async function ensureUpdaterLoaded() {
   if (appUpdater) return true
   const loadErrors: string[] = []
   const tryAttachUpdater = (mod: unknown): boolean => {
-    const candidate = mod as
-      | UpdaterLike
-      | { autoUpdater?: UpdaterLike; default?: UpdaterLike | { autoUpdater?: UpdaterLike } }
-      | null
-      | undefined
-    const updater =
-      candidate && typeof candidate === 'object'
-        ? candidate.autoUpdater ||
-          (candidate.default && typeof candidate.default === 'object'
-            ? (candidate.default as { autoUpdater?: UpdaterLike }).autoUpdater
-            : undefined) ||
-          ((candidate.default as UpdaterLike | undefined) ?? undefined)
-        : undefined
-    if (!updater || typeof updater.checkForUpdates !== 'function') return false
+    if (!isRecord(mod)) return false
+    const fallback = mod.default
+    const updater = [mod.autoUpdater, isRecord(fallback) ? fallback.autoUpdater : undefined, fallback, mod].find(isUpdater)
+    if (!updater) return false
     appUpdater = updater
     return true
   }
@@ -450,6 +479,13 @@ async function setupAutoUpdater() {
       const defaultConfigPath = path.join(process.resourcesPath, 'app-update.yml')
       if (fs.existsSync(defaultConfigPath)) {
         updaterConfigured = true
+        if (process.platform === 'darwin') {
+          try {
+            const updaterRequire = createRequire(nodeRequire.resolve('electron-updater'))
+            const config: unknown = updaterRequire('js-yaml').load(fs.readFileSync(defaultConfigPath, 'utf8'))
+            if (usesPublicMacCatalog(process.platform, config)) publicMacCatalog = new MacReleaseCatalog(process.arch)
+          } catch { logWarn('[updater] cannot identify the configured public Mac feed') }
+        }
       } else {
         // Fallback: if packaged app lacks app-update.yml, use publish config from package.json.
         try {
@@ -470,6 +506,7 @@ async function setupAutoUpdater() {
             const owner = typeof first.owner === 'string' ? first.owner : ''
             const repo = typeof first.repo === 'string' ? first.repo : ''
             if (owner && repo) {
+              if (usesPublicMacCatalog(process.platform, first)) publicMacCatalog = new MacReleaseCatalog(process.arch)
               appUpdater.setFeedURL({ provider: 'github', owner, repo })
               updaterConfigured = true
               logInfo('[updater] using GitHub publish config fallback', `${owner}/${repo}`)
@@ -488,6 +525,7 @@ async function setupAutoUpdater() {
       }
       if (!updaterConfigured) {
         // Final fallback for this app: fixed GitHub repository updater feed.
+        if (process.platform === 'darwin') publicMacCatalog = new MacReleaseCatalog(process.arch)
         appUpdater.setFeedURL({
           provider: 'github',
           owner: DEFAULT_GITHUB_UPDATE_OWNER,
@@ -511,7 +549,7 @@ async function setupAutoUpdater() {
   appUpdater.autoInstallOnAppQuit = true
 
   appUpdater.on('checking-for-update', () => {
-    emitUpdateState({ state: 'checking' })
+    emitUpdateState({ ...latestUpdateState, state: 'checking' })
   })
   appUpdater.on('update-available', (info: unknown) => {
     const typed = info as { version?: string; releaseDate?: string | Date; releaseNotes?: unknown }
@@ -553,7 +591,8 @@ async function setupAutoUpdater() {
   })
   appUpdater.on('error', error => {
     logError('[updater] runtime error', error)
-    emitUpdaterError(error)
+    // A check that failed is answered where it was asked.
+    if (!updateCheckInFlight) emitUpdaterError(error)
   })
 
   emitUpdateState({ state: 'idle', message: 'Ready to check for updates.' })
@@ -616,7 +655,7 @@ function redactLogText(input: string): string {
 
   // Redact sensitive query parameters.
   text = text.replace(
-    /([?&](?:token|password|passwd|auth|authorization|cookie|session|apikey|api_key|customauth)=)[^&\s]+/gi,
+    /([?&](?:key|token|password|passwd|auth|authorization|cookie|session|apikey|api_key|customauth)=)[^&\s]+/gi,
     '$1[REDACTED]'
   )
 
@@ -684,61 +723,6 @@ function logError(...parts: unknown[]) {
   console.error(safeLine)
 }
 
-function applyNativeLiquidGlassToWindow(window: BrowserWindow | null, label: string) {
-  if (process.platform !== 'darwin' || !window || window.isDestroyed()) return false
-  if (nativeThemeMode !== 'liquid') return false
-  return false
-
-  const contentsId = window.webContents.id
-  const existing = nativeLiquidGlassViewIds.get(contentsId)
-  if (existing !== undefined) return existing >= 0
-
-  try {
-    const liquidGlass = getLiquidGlassModule()
-    if (!liquidGlass?.addView) return false
-    const viewId = liquidGlass.addView(window.getNativeWindowHandle(), {
-      cornerRadius: 34,
-      tintColor: '#FFFFFF00',
-      opaque: false
-    })
-    nativeLiquidGlassViewIds.set(contentsId, viewId)
-
-    if (typeof viewId === 'number' && viewId >= 0) {
-      liquidGlass.unstable_setVariant?.(viewId, 19)
-    }
-
-    logInfo(
-      '[native liquid glass] applied',
-      `label=${label}`,
-      `view=${viewId}`,
-      'variant=19',
-      'cornerRadius=34',
-      'opaque=false'
-    )
-    return viewId >= 0
-  } catch (error) {
-    nativeLiquidGlassViewIds.set(contentsId, -1)
-    logWarn('[native liquid glass] apply failed', `label=${label}`, error)
-    return false
-  }
-}
-
-function applyNativeLiquidGlassToAllWindows() {
-  applyNativeLiquidGlassToWindow(mainWindow, 'main')
-  applyNativeLiquidGlassToWindow(floatingWindow, 'floating')
-  applyNativeLiquidGlassToWindow(trayWindow, 'tray')
-  applyNativeLiquidGlassToWindow(reportsWindow, 'reports')
-  applyNativeLiquidGlassToWindow(settingsWindow, 'settings')
-  applyNativeLiquidGlassToWindow(meetingsWindow, 'meetings')
-}
-
-function forgetNativeLiquidGlassForWindow(window: BrowserWindow | null) {
-  if (!window || window.isDestroyed()) return
-  try {
-    nativeLiquidGlassViewIds.delete(window.webContents.id)
-  } catch {}
-}
-
 process.on('uncaughtException', error => {
   logError('[process] uncaughtException', error)
 })
@@ -749,8 +733,8 @@ process.on('unhandledRejection', reason => {
 
 function attachRendererLogging(window: BrowserWindow, label: string) {
   const contents = window.webContents
-  contents.on('console-message', (_event, level, message, line, sourceId) => {
-    logInfo(`[renderer:${label}]`, `L${level}`, message, sourceId ? `${sourceId}:${line}` : '')
+  contents.on('console-message', ({ level, message, lineNumber, sourceId }) => {
+    logInfo(`[renderer:${label}]`, level, message, sourceId ? `${sourceId}:${lineNumber}` : '')
   })
   contents.on('did-fail-load', (_event, code, desc, url) => {
     logError(`[main] ${label} failed to load`, code, desc, url)
@@ -775,6 +759,16 @@ function attachRendererLogging(window: BrowserWindow, label: string) {
   })
   contents.on('render-process-gone', (_event, details) => {
     logError(`[main] ${label} renderer gone`, details.reason)
+    if (label !== 'tray' || window !== trayWindow || window.isDestroyed() || isQuitting) return
+    if (!trayRecoveryAttempted) {
+      trayRecoveryAttempted = true
+      // Only reload the original Tray document. Do not replay IPC writes or
+      // create a full-size window. The renderer restores its own saved draft.
+      try { contents.reload(); return } catch { /* Stop below. */ }
+    }
+    trayRecoveryStopped = true
+    window.hide()
+    tray?.setToolTip('HRS Desktop stopped responding. Quit and reopen it to recover.')
   })
 }
 
@@ -782,7 +776,7 @@ function applyDockIcon() {
   if (process.platform !== 'darwin') return
   if (!fs.existsSync(iconPath)) return
   try {
-    app.dock.setIcon(nativeImage.createFromPath(iconPath))
+    app.dock?.setIcon(nativeImage.createFromPath(iconPath))
   } catch (error) {
     logWarn('[main] failed to set dock icon', error)
   }
@@ -796,7 +790,7 @@ function applyTrayOnlyMode() {
     logWarn('[main] failed to set accessory activation policy', error)
   }
   try {
-    app.dock.hide()
+    app.dock?.hide()
   } catch (error) {
     logWarn('[main] failed to hide dock', error)
   }
@@ -841,39 +835,8 @@ function getTrayIcon() {
   return image
 }
 
-function hideMainWindowForFloating() {
-  if (!mainWindow) return
-  mainWindow.hide()
-  mainWindow.setSkipTaskbar(true)
-  if (process.platform === 'darwin') {
-    app.dock.hide()
-  }
-}
-
 function restoreMainWindowFromFloating() {
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide()
   if (tray) showTrayWindow()
-}
-
-function hideMainWindowToTray() {
-  if (!mainWindow) return
-  mainWindow.hide()
-  mainWindow.setSkipTaskbar(true)
-  if (process.platform === 'darwin') {
-    app.dock.hide()
-  }
-}
-
-function showMainWindow() {
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide()
-  if (tray) showTrayWindow()
-}
-
-function resizeMainWindowForView(size: { width: number; height: number }) {
-  if (!mainWindow || mainWindow.isDestroyed()) return
-  const fitted = fitWindowSizeToDisplay(size.width, size.height)
-  mainWindow.setSize(fitted.width, fitted.height, false)
-  mainWindow.center()
 }
 
 function getFloatingOptions() {
@@ -900,7 +863,6 @@ function getFloatingOptions() {
       sandbox: true,
       webSecurity: true,
       allowRunningInsecureContent: false,
-      enableRemoteModule: false,
       navigateOnDragDrop: false
     }
   } as const
@@ -908,11 +870,8 @@ function getFloatingOptions() {
 
 function loadRendererWindow(
   window: BrowserWindow,
-  mode: 'main' | 'floating' | 'tray' | 'reports' | 'settings' | 'meetings'
+  mode: 'floating' | 'tray' | 'reports' | 'settings' | 'meetings'
 ) {
-  window.webContents.once('did-finish-load', () => {
-    applyNativeLiquidGlassToWindow(window, mode)
-  })
   const useFile =
     app.isPackaged || process.env.E2E_USE_FILE === '1' || process.env.HRS_E2E === '1'
   const devServerUrl = !useFile
@@ -942,97 +901,6 @@ function loadRendererWindow(
   window.loadFile(indexPath, query ? { query } : undefined)
 }
 
-function createMainWindow(startHidden = false) {
-  if (startInTray) {
-    logWarn('[main] blocked creation of the retired large Main page')
-    if (tray) showTrayWindow()
-    return
-  }
-  const fittedSize = fitWindowSizeToDisplay(mainWindowSize.width, mainWindowSize.height)
-  mainWindow = new BrowserWindow({
-    width: fittedSize.width,
-    height: fittedSize.height,
-    center: true,
-    fullscreen: false,
-    fullscreenable: false,
-    maximizable: false,
-    show: !startHidden,
-    skipTaskbar: true,
-    ...macNativeGlassWindowOptions,
-    icon: fs.existsSync(iconPath) ? iconPath : undefined,
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.mjs'),
-      // SECURITY: Critical security flags
-      contextIsolation: true,              // Isolate renderer context from Node.js
-      nodeIntegration: false,               // Disable Node.js in renderer
-      nodeIntegrationInWorker: false,       // Disable Node.js in web workers
-      nodeIntegrationInSubFrames: false,    // Disable Node.js in iframes
-      sandbox: true,                        // Enable OS-level sandboxing
-      webSecurity: true,                    // Enable same-origin policy
-      allowRunningInsecureContent: false,   // Block mixed content (HTTP in HTTPS)
-      enableRemoteModule: false,            // Disable dangerous remote module
-      safeDialogs: true,                    // Prevent dialog spam attacks
-      safeDialogsMessage: 'This app is preventing additional dialogs',
-      navigateOnDragDrop: false,            // Prevent drag-and-drop navigation exploits
-      disableBlinkFeatures: 'Auxclick'      // Prevent auxiliary click attacks
-    }
-  })
-  enforceWindowedMode(mainWindow)
-  configureMacNativeGlassWindow(mainWindow, { windowButtons: true })
-  
-  attachRendererLogging(mainWindow, 'main')
-  
-  // SECURITY: Prevent navigation to external URLs
-  mainWindow.webContents.on('will-navigate', (event, url) => {
-    const allowedOrigins = [
-      'http://localhost',
-      'http://127.0.0.1',
-      'file://'
-    ]
-    
-    if (!allowedOrigins.some(origin => url.startsWith(origin))) {
-      event.preventDefault()
-      logWarn('[security] blocked navigation to external URL', url)
-    }
-  })
-  
-  // SECURITY: Prevent opening new windows
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    logWarn('[security] blocked attempt to open new window', url)
-    return { action: 'deny' }
-  })
-  
-  mainWindow.on('show', () => {
-    if (floatingWindow) {
-      hideMainWindowForFloating()
-    }
-  })
-
-  mainWindow.on('close', event => {
-    if (isQuitting || !tray) return
-    event.preventDefault()
-    hideMainWindowToTray()
-  })
-
-  mainWindow.on('closed', () => {
-    forgetNativeLiquidGlassForWindow(mainWindow)
-    mainWindow = null
-  })
-
-  if (startHidden) {
-    mainWindow.once('ready-to-show', () => {
-      if (openMainRequested || !tray) {
-        showMainWindow()
-      } else {
-        hideMainWindowToTray()
-      }
-    })
-  }
-
-  console.log('[main] loading UI')
-  loadRendererWindow(mainWindow, 'main')
-}
-
 function createFloatingWindow() {
   if (startInTray) {
     logWarn('[main] blocked detached floating window in tray-only mode')
@@ -1043,7 +911,6 @@ function createFloatingWindow() {
     floatingWindow.focus()
     return
   }
-  hideMainWindowForFloating()
   floatingWindow = new BrowserWindow(getFloatingOptions())
   enforceWindowedMode(floatingWindow)
   configureMacNativeGlassWindow(floatingWindow)
@@ -1051,16 +918,8 @@ function createFloatingWindow() {
   floatingWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
   floatingWindow.once('ready-to-show', () => {
     floatingWindow?.show()
-    hideMainWindowForFloating()
-  })
-  floatingWindow.on('show', () => {
-    hideMainWindowForFloating()
-  })
-  floatingWindow.on('focus', () => {
-    hideMainWindowForFloating()
   })
   floatingWindow.on('closed', () => {
-    forgetNativeLiquidGlassForWindow(floatingWindow)
     floatingWindow = null
     restoreMainWindowFromFloating()
   })
@@ -1093,7 +952,6 @@ function createTrayWindow() {
       sandbox: true,
       webSecurity: true,
       allowRunningInsecureContent: false,
-      enableRemoteModule: false,
       navigateOnDragDrop: false
     }
   })
@@ -1107,6 +965,7 @@ function createTrayWindow() {
     showTrayWindow()
   })
   trayWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (mayOpen(url)) { void shell.openExternal(url).catch(() => logWarn('[ai] the browser did not open')); return { action: 'deny' } }
     try { logWarn('[security] blocked secondary window from tray', new URL(url).origin) }
     catch { logWarn('[security] blocked malformed secondary window from tray') }
     return { action: 'deny' }
@@ -1141,7 +1000,6 @@ function createTrayWindow() {
     beginHideTrayWindow('blur')
   })
   trayWindow.on('closed', () => {
-    forgetNativeLiquidGlassForWindow(trayWindow)
     if (trayHideTimer) {
       clearTimeout(trayHideTimer)
       trayHideTimer = null
@@ -1186,7 +1044,6 @@ function createDetachedWindow(
       sandbox: true,
       webSecurity: true,
       allowRunningInsecureContent: false,
-      enableRemoteModule: false,
       navigateOnDragDrop: false
     }
   })
@@ -1197,7 +1054,6 @@ function createDetachedWindow(
     window.show()
   })
   window.on('closed', () => {
-    forgetNativeLiquidGlassForWindow(window)
     if (mode === 'reports') reportsWindow = null
     if (mode === 'settings') settingsWindow = null
     if (mode === 'meetings') meetingsWindow = null
@@ -1252,16 +1108,6 @@ function openMeetingsWindow() {
   if (meetingsWindow.isMinimized()) meetingsWindow.restore()
   meetingsWindow.focus()
   void checkForUpdatesOnOpen('meetings window')
-}
-
-function sendRequestedMainView() {
-  if (!mainWindow || mainWindow.isDestroyed()) return
-  mainWindow.webContents.send('app:mainViewRequested', requestedMainView)
-}
-
-function openSprintView() {
-  requestedMainView = 'default'
-  if (tray) showTrayWindow()
 }
 
 function getTrayWindowPosition() {
@@ -1321,8 +1167,8 @@ function resizeTrayWindowToContent(requestedHeight: number) {
   }
 }
 
-function showTrayWindow() {
-  if (!trayWindow) return
+function showTrayWindow(panel?: 'log') {
+  if (!trayWindow || trayRecoveryStopped || trayWindow.isDestroyed() || trayWindow.webContents.isCrashed()) return
   if (trayHideTimer) {
     clearTimeout(trayHideTimer)
     trayHideTimer = null
@@ -1335,6 +1181,7 @@ function showTrayWindow() {
   trayWindow.show()
   trayWindow.focus()
   trayWindow.webContents.send('app:trayOpened')
+  if (panel) trayWindow.webContents.send('app:showLog')
   void checkForUpdatesOnOpen('tray')
 }
 
@@ -1364,10 +1211,7 @@ function setTrayPinnedPreference(next: boolean) {
 
 function beginHideTrayWindow(reason: TrayCloseReason = 'blur') {
   if (!trayWindow || !trayWindow.isVisible()) return
-  if (reason === 'blur' && trayPinned) {
-    trayWindow.webContents.send('app:trayOpened')
-    return
-  }
+  if (reason === 'blur' && trayPinned) return
   if (trayHideTimer) {
     clearTimeout(trayHideTimer)
     trayHideTimer = null
@@ -1405,7 +1249,7 @@ function toggleTrayWindow() {
 function buildTrayMenu() {
   return Menu.buildFromTemplate([
     {
-      label: 'Keep tray open',
+      label: 'Keep the window open',
       type: 'checkbox',
       checked: trayPinned,
       click: menuItem => {
@@ -1427,13 +1271,16 @@ function createTray(): boolean {
   if (tray) return true
   try {
     const trayIcon = getTrayIcon()
-    tray = new Tray(trayIcon as Parameters<typeof Tray>[0])
+    tray = new Tray(trayIcon)
     tray.setToolTip('HRS Desktop')
     tray.on('click', () => toggleTrayWindow())
     tray.on('right-click', () => {
       tray?.popUpContextMenu(buildTrayMenu())
     })
-    tray.on('destroyed', () => {
+    // 'destroyed' is an optional lifecycle event, not a documented Tray input.
+    // Keep the existing best-effort recovery through its EventEmitter base.
+    const lifecycle: NodeJS.EventEmitter = tray
+    lifecycle.on('destroyed', () => {
       tray = null
       if (!isQuitting) {
         setTimeout(() => {
@@ -1482,11 +1329,15 @@ app.whenReady().then(() => {
   }
   const trayReady = createTray()
   logInfo('[main] tray init done', `tray=${trayReady}`, `elapsed=${Date.now() - processBootAt}ms`)
-  registerHrsIpc(openLoginWindow, closeActiveLoginWindow)
+  // Employees and employee hour reports are manager-only. hrs.ts fails closed and reports its
+  // own manager-only error instead of the Sprint Board wording.
+  registerHrsIpc(openLoginWindow, closeActiveLoginWindow, requireSupabaseManager)
+  registerSmartLogIpc(() => trayWindow?.webContents)
+  registerAiIpc(() => trayWindow?.webContents, () => showTrayWindow())
   registerJiraIpc()
   registerPreferencesIpc()
   registerExportIpc()
-  registerNotificationIpc()
+  registerNotificationIpc(() => (trayWindow ? showTrayWindow('log') : toggleTrayWindow()))
   registerMeetingsIpc()
   registerAgendaIpc()
   registerProjectManagementIpc()
@@ -1494,6 +1345,7 @@ app.whenReady().then(() => {
   registerSlackIpc()
   registerIsraeliHolidaysIpc()
   registerIntegrationAttachmentsIpc()
+  if (damagedFiles().length) logWarn('[settings] damaged files begin anew, the old ones are kept as', damagedFiles())
   updaterSetupPromise = setupAutoUpdater()
   ipcMain.handle('app:getTrayPinned', () => trayPinned)
   ipcMain.handle('app:setTrayPinned', (_event, pinned: unknown) => {
@@ -1541,14 +1393,11 @@ app.whenReady().then(() => {
   ipcMain.handle('app:openSprintWindow', () => false)
   ipcMain.handle('app:closeSprintWindow', () => {
     requestedMainView = 'default'
-    resizeMainWindowForView(mainWindowSize)
-    hideMainWindowToTray()
     return true
   })
   ipcMain.handle('app:getRequestedMainView', () => requestedMainView)
   ipcMain.handle('app:openFloatingTimer', () => {
     if (startInTray) { if (tray) showTrayWindow(); return false }
-    hideMainWindowForFloating()
     createFloatingWindow()
     return true
   })
@@ -1565,42 +1414,42 @@ app.whenReady().then(() => {
     floatingWindow.setSize(size.width, size.height, false)
     return true
   })
-  ipcMain.handle('app:setNativeThemeMode', (event, mode: ThemeMode) => {
+  ipcMain.handle('app:setNativeThemeMode', (_event, mode: ThemeMode) => {
     if (mode !== 'dark' && mode !== 'oled' && mode !== 'liquid' && mode !== 'h4c37') {
       throw new Error('Invalid app:setNativeThemeMode payload')
-    }
-    nativeThemeMode = mode
-    if (mode === 'liquid') {
-      applyNativeLiquidGlassToWindow(BrowserWindow.fromWebContents(event.sender), 'current')
-      applyNativeLiquidGlassToAllWindows()
     }
     return {
       nativeLiquidGlass: process.platform === 'darwin',
       supported:
         process.platform === 'darwin' &&
-        Boolean(getLiquidGlassModule()?.isGlassSupported?.())
+        supportsLiquidGlass()
     }
   })
   ipcMain.handle('app:getVersion', () => app.getVersion())
   ipcMain.handle('app:getUpdateState', () => latestUpdateState)
   ipcMain.handle('app:checkForUpdates', async () => {
-    const result = await checkForUpdatesNow()
+    const result = await checkForUpdatesNow(true)
     return Boolean(result)
   })
   ipcMain.handle('app:downloadUpdate', async () => {
+    if (downloadStarted || latestUpdateState.state !== 'available' || latestUpdateState.manualInstallRequired) return false
     if (!updaterConfigured || !appUpdater) {
       setUpdateDisabled('Updates are not configured for this build.')
       return false
     }
     try {
+      downloadStarted = true
       await appUpdater.downloadUpdate()
       return true
     } catch (error) {
       emitUpdaterError(error)
       return false
+    } finally {
+      downloadStarted = false
     }
   })
   ipcMain.handle('app:installUpdate', async () => {
+    if (latestUpdateState.state !== 'ready') return false
     if (!updaterConfigured || !appUpdater) {
       setUpdateDisabled('Updates are not configured for this build.')
       return false
@@ -1613,6 +1462,7 @@ app.whenReady().then(() => {
   ipcMain.handle('app:openManualUpdateInstaller', async () => {
     if (!latestUpdateState.manualInstallRequired || process.platform !== 'darwin') return false
     const url = latestUpdateState.manualInstallUrl || getManualMacInstallerUrl(latestUpdateState.version)
+    if (!safeMacReleaseLink(url, latestUpdateState.version, process.arch)) return false
     await shell.openExternal(url)
     return true
   })
@@ -1669,9 +1519,16 @@ async function openLoginWindow(options: LoginOptions = {}): Promise<boolean> {
       activeLoginWindow.show()
       activeLoginWindow.focus()
     }
-    return activeLoginPromise
+    // Somebody types in the window. Nothing is sent to the phone, so nobody is told to look there.
+    if (options.autoSubmit && !activeAutoLogin) throw new Error('absent')
+    return options.autoSubmit && activeAutoLogin ? activeAutoLogin : activeLoginPromise
   }
 
+  // A refused password ends the automatic sign-in at once, while its window stays open for signing in by hand.
+  let refuse = () => {}
+  const refused = new Promise<never>((_resolve, reject) => {
+    refuse = () => reject(new Error('refused'))
+  })
   const loginPromise = new Promise<boolean>((resolve, reject) => {
     const loginSession = session.fromPartition('persist:hrs')
 
@@ -1687,7 +1544,6 @@ async function openLoginWindow(options: LoginOptions = {}): Promise<boolean> {
       maximizable: false,
       show: !shouldAutoLogin,
       modal: !shouldAutoLogin,
-      parent: mainWindow ?? undefined,
       icon: fs.existsSync(iconPath) ? iconPath : undefined,
       webPreferences: {
         session: loginSession,
@@ -1709,8 +1565,25 @@ async function openLoginWindow(options: LoginOptions = {}): Promise<boolean> {
     let resolved = false
     let autoShowTimer: NodeJS.Timeout | null = null
     let autoLoginTimeout: NodeJS.Timeout | null = null
-    let autoSubmitAttempted = false
+    let submittedAt = 0
+    let handedOver = false
+    let pageStatus = 0
+    let isAuthenticatedAdminPage = false
     let sessionCookieCheckInFlight = false
+
+    // The tray waits for the automatic sign-in without a button of its own, so every way out of it ends here.
+    const giveUp = (reason: LoginEnd) => {
+      if (!shouldAutoLogin || resolved || loginWindow.isDestroyed()) return
+      // Once the form was sent, a request may be on the phone although HRS does not answer any more.
+      const why = reason === 'away' && submittedAt ? 'cut' : reason
+      logWarn('[auth] automatic HRS login ended:', why)
+      reject(new Error(why))
+      loginWindow.close()
+    }
+    const giveUpAfter = (ms: number, why: LoginEnd) => {
+      if (autoLoginTimeout) clearTimeout(autoLoginTimeout)
+      autoLoginTimeout = setTimeout(() => giveUp(why), ms)
+    }
 
     const showInteractiveLogin = () => {
       if (autoShowTimer) {
@@ -1755,44 +1628,77 @@ async function openLoginWindow(options: LoginOptions = {}): Promise<boolean> {
     }
 
     const tryAutoLogin = async () => {
-      if (!shouldAutoLogin) return
-      if (autoSubmitAttempted) {
-        logWarn('[auth] automatic HRS login returned to the login page; switching to manual entry')
-        showInteractiveLogin()
+      if (!shouldAutoLogin || handedOver) return
+      if (pageStatus >= 500) {
+        giveUp('away')
         return
       }
-      autoSubmitAttempted = true
+      // Noted before the form is sent, so that a page that comes back at once is never answered with a second request.
+      const sent = submittedAt > 0
+      if (!sent) {
+        submittedAt = Date.now()
+        giveUpAfter(150000, 'late')
+      }
+      let page: 'sent' | 'form' | 'other' | 'empty' = 'other'
       try {
-        const submitted = await loginWindow.webContents.executeJavaScript(
+        page = await loginWindow.webContents.executeJavaScript(
           `(() => {
+            if (location.origin !== 'https://hrs.comm-it.co.il' || !location.pathname.startsWith('/admin/login/')) return 'other';
             const userInput = document.querySelector('input[name="username"], #id_username');
             const passInput = document.querySelector('input[name="password"], #id_password');
-            if (!userInput || !passInput) return false;
+            if (!userInput || !passInput || !userInput.form || userInput.form !== passInput.form ||
+                new URL(userInput.form.action, location.href).origin !== location.origin)
+              return document.querySelector('input:not([type="hidden"]), select, textarea, button, iframe') ? 'other' : 'empty';
+            if (${sent}) return 'form';
             userInput.value = ${JSON.stringify(username ?? '')};
             passInput.value = ${JSON.stringify(password ?? '')};
             const form = userInput.form || document.querySelector('form#login-form') || document.querySelector('form');
-            if (form) {
-              form.submit();
-              return true;
-            }
-            return false;
+            form.submit();
+            return 'sent';
           })()`,
           true
         )
-        if (!submitted) {
-          logWarn('[auth] HRS login form was not found; switching to manual entry')
-          showInteractiveLogin()
-        }
+        if (!sent && page !== 'sent') submittedAt = 0
       } catch (error) {
         logWarn('[auth] automatic HRS form submission failed; switching to manual entry', error)
-        showInteractiveLogin()
       }
+      if (resolved || loginWindow.isDestroyed()) return
+      if (page === 'sent') {
+        autoShowTimer = setTimeout(() => {
+          if (!resolved) {
+            loginWindow.show()
+          }
+        }, 12000)
+        return
+      }
+      if (page === 'empty' && !submittedAt) {
+        giveUp('away')
+        return
+      }
+      if (page === 'form') {
+        // A wrong password is refused at once. Later it was the phone: the request was declined or has run out.
+        if (Date.now() - submittedAt > 20000) {
+          giveUp('late')
+          return
+        }
+        logWarn('[auth] HRS refused the saved login; switching to manual entry')
+        handedOver = true
+        showInteractiveLogin()
+        refuse()
+        return
+      }
+      logWarn('[auth] HRS needs a person to go on with the login; switching to manual entry')
+      handedOver = page !== 'empty'
+      showInteractiveLogin()
+      giveUpAfter(150000, submittedAt ? 'late' : 'closed')
     }
 
-    loginWindow.webContents.on('did-navigate', (_e, url) => {
-      logInfo('[auth] navigated', url)
+    loginWindow.webContents.on('did-navigate', (_e, url, status) => {
+      logInfo('[auth] navigated')
+      pageStatus = status
+      // HRS has answered. Everything that belongs to its page may take longer to come.
+      if (shouldAutoLogin && !submittedAt && !handedOver) giveUpAfter(150000, 'away')
 
-      let isAuthenticatedAdminPage = false
       try {
         const parsedUrl = new URL(url)
         isAuthenticatedAdminPage =
@@ -1810,30 +1716,24 @@ async function openLoginWindow(options: LoginOptions = {}): Promise<boolean> {
 
     loginWindow.webContents.on('did-finish-load', () => {
       const url = loginWindow.webContents.getURL()
-      if (url.includes('/admin/login/')) {
+      // Any other page, such as the one of the phone approval, goes on by itself once the form was sent.
+      if (url.startsWith('https://hrs.comm-it.co.il/admin/login/') ||
+          (!isAuthenticatedAdminPage && (!submittedAt || pageStatus >= 500))) {
         void tryAutoLogin()
       }
     })
 
-    if (shouldAutoLogin) {
-      autoShowTimer = setTimeout(() => {
-        if (!resolved) {
-          loginWindow.show()
-        }
-      }, 12000)
-      autoLoginTimeout = setTimeout(() => {
-        if (!resolved) {
-          reject(new Error('Auto-login timed out waiting for DUO approval'))
-          try {
-            loginWindow.close()
-          } catch {}
-        }
-      }, 150000)
-    }
+    loginWindow.webContents.on('did-fail-load', (_e, code, _text, _url, isMainFrame) => {
+      // -3: this page was left for another one before it was complete.
+      if (isMainFrame && code !== -3 && !handedOver) giveUp('away')
+    })
+
+    // Nothing was sent to the phone yet. The first page has to come before anybody is asked to look there.
+    if (shouldAutoLogin) giveUpAfter(30000, 'away')
 
     loginWindow.loadURL(
       'https://hrs.comm-it.co.il/admin/login/?next=/admin/'
-    )
+    ).catch(() => {}) // told by did-fail-load
 
     loginWindow.on('closed', () => {
       if (activeLoginWindow === loginWindow) {
@@ -1847,10 +1747,11 @@ async function openLoginWindow(options: LoginOptions = {}): Promise<boolean> {
     })
   })
   activeLoginPromise = loginPromise
+  activeAutoLogin = options.autoSubmit ? Promise.race([loginPromise, refused]) : null
   void loginPromise
     .finally(() => {
       if (activeLoginPromise === loginPromise) activeLoginPromise = null
     })
     .catch(() => {})
-  return loginPromise
+  return activeAutoLogin ?? loginPromise
 }

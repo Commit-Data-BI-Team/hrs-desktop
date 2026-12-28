@@ -1,0 +1,111 @@
+/* The controls of the component library in the tray: the same ground, fields, buttons, menus and notes as .tu-*.
+   One set of rules for every theme, made of the tokens in tray-ui.css. Loaded after index.css and tray-ui.css. */
+body.tray-mode {
+  color-scheme: dark;
+  --mantine-color-body: var(--tu-ground);
+  --mantine-color-text: var(--ink);
+  --mantine-color-bright: var(--ink);
+  --mantine-color-dimmed: var(--tu-muted);
+  --mantine-color-placeholder: var(--tu-muted);
+  --mantine-color-anchor: var(--tu-accent);
+  --mantine-color-error: var(--tu-bad);
+  --mantine-color-default: var(--tu-fill);
+  --mantine-color-default-hover: var(--tu-fill-hover);
+  --mantine-color-default-color: var(--ink);
+  --mantine-color-default-border: transparent;
+  --mantine-color-disabled: var(--tu-faint);
+  --mantine-color-disabled-color: var(--tu-muted);
+  --mantine-color-disabled-border: transparent;
+  --mantine-primary-color-filled: var(--tu-accent); --mantine-primary-color-filled-hover: color-mix(in srgb, var(--tu-accent) 90%, var(--ink));
+  --mantine-primary-color-light: var(--tu-soft); --mantine-primary-color-light-hover: var(--tu-fill-hover); --mantine-primary-color-light-color: var(--tu-accent);
+}
+/* The library's colours by name carry one of four meanings here: press, fine, look at this, wrong. */
+body.tray-mode {
+  --mantine-color-blue-filled: var(--tu-accent); --mantine-color-blue-filled-hover: color-mix(in srgb, var(--tu-accent) 90%, var(--ink));
+  --mantine-color-blue-light: var(--tu-soft); --mantine-color-blue-light-hover: var(--tu-fill-hover); --mantine-color-blue-light-color: var(--tu-accent); --mantine-color-blue-text: var(--tu-accent);
+  --mantine-color-cyan-filled: var(--tu-accent); --mantine-color-cyan-light: var(--tu-soft); --mantine-color-cyan-light-hover: var(--tu-fill-hover); --mantine-color-cyan-light-color: var(--tu-accent); --mantine-color-cyan-text: var(--tu-accent);
+  --mantine-color-teal-light: color-mix(in srgb, var(--tu-ok) 12%, transparent); --mantine-color-teal-light-color: var(--tu-ok); --mantine-color-teal-text: var(--tu-ok);
+  --mantine-color-green-light: color-mix(in srgb, var(--tu-ok) 12%, transparent); --mantine-color-green-light-color: var(--tu-ok); --mantine-color-green-text: var(--tu-ok);
+  --mantine-color-yellow-light: color-mix(in srgb, var(--tu-warn) 12%, transparent); --mantine-color-yellow-light-hover: color-mix(in srgb, var(--tu-warn) 18%, transparent); --mantine-color-yellow-light-color: var(--tu-warn); --mantine-color-yellow-text: var(--tu-warn);
+  --mantine-color-orange-light: color-mix(in srgb, var(--tu-warn) 12%, transparent); --mantine-color-orange-light-hover: color-mix(in srgb, var(--tu-warn) 18%, transparent); --mantine-color-orange-light-color: var(--tu-warn); --mantine-color-orange-text: var(--tu-warn);
+  --mantine-color-red-light: color-mix(in srgb, var(--tu-bad) 12%, transparent); --mantine-color-red-light-hover: color-mix(in srgb, var(--tu-bad) 18%, transparent); --mantine-color-red-light-color: var(--tu-bad); --mantine-color-red-text: var(--tu-bad);
+  --mantine-color-gray-light: var(--tu-fill); --mantine-color-gray-light-hover: var(--tu-fill-hover); --mantine-color-gray-light-color: var(--ink); --mantine-color-gray-text: var(--tu-muted);
+}
+body.tray-mode .tray-shell { background: var(--tu-ground); backdrop-filter: none; }
+/* The old layer of H4C37 lies behind the ground: nobody sees it, and it never stops moving. */
+html[data-theme-mode='h4c37'] body.tray-mode { text-shadow: none; }
+html[data-theme-mode='h4c37'] body.tray-mode::before, html[data-theme-mode='h4c37'] body.tray-mode::after { content: none; }
+
+/* Fields */
+body.tray-mode .mantine-Input-wrapper {
+  --input-bg: var(--tu-field); --input-bd: transparent; --input-bd-focus: var(--tu-accent); --input-color: var(--ink); --input-placeholder-color: var(--tu-muted);
+  --input-section-color: var(--tu-muted); --input-radius: 8px; --input-fz: 12.5px;
+}
+body.tray-mode .mantine-Input-input:focus-visible { outline: none; }
+body.tray-mode .mantine-InputWrapper-label { margin-bottom: 4px; color: var(--tu-muted); font-size: 11px; font-weight: 400; line-height: 1.35; }
+body.tray-mode .mantine-InputWrapper-description { color: var(--tu-muted); font-size: 11px; line-height: 1.45; }
+body.tray-mode .mantine-InputWrapper-error { color: var(--tu-bad); font-size: 11px; line-height: 1.45; }
+
+/* Buttons: filled is the main action, everything else is quiet. */
+body.tray-mode .mantine-Button-root {
+  height: auto; min-height: 28px; padding: 4px 11px; border: 0; border-radius: 8px; box-shadow: none; font-size: 12px; font-weight: 400; line-height: 1.45; letter-spacing: 0; text-transform: none;
+}
+body.tray-mode .mantine-Button-root:is([data-variant='light'], [data-variant='default'], [data-variant='outline']) { background: var(--tu-fill); color: var(--button-color, var(--ink)); }
+body.tray-mode .mantine-Button-root:is([data-variant='light'], [data-variant='default'], [data-variant='outline']):is([style*='blue'], [style*='primary'], [style*='gray'], [style*='cyan']) { color: var(--ink); }
+body.tray-mode .mantine-Button-root:is([data-variant='light'], [data-variant='default'], [data-variant='outline']):hover:not(:disabled, [data-disabled], [data-loading]) { background: var(--tu-fill-hover); }
+body.tray-mode .mantine-Button-root[data-variant='subtle'] { padding-inline: 6px; background: none; }
+body.tray-mode .mantine-Button-root[data-variant='subtle']:hover:not(:disabled, [data-disabled], [data-loading]) { background: var(--tu-hover); }
+body.tray-mode .mantine-Button-root:is([data-variant='filled'], :not([data-variant])) { font-weight: 600; }
+body.tray-mode .mantine-Button-root:is([data-variant='filled'], :not([data-variant])):not(:disabled, [data-disabled]) { background: var(--tu-accent); color: var(--tu-on-accent); }
+body.tray-mode .mantine-Button-root:is(:disabled, [data-disabled]) { background: var(--tu-field); color: var(--tu-muted); opacity: 0.7; }
+body.tray-mode .mantine-Button-root[data-variant='subtle']:is(:disabled, [data-disabled]) { background: none; }
+body.tray-mode .mantine-ActionIcon-root { border: 0; border-radius: 8px; box-shadow: none; }
+body.tray-mode .mantine-ActionIcon-root[data-variant='subtle'] { background: none; }
+body.tray-mode .mantine-ActionIcon-root[data-variant='subtle']:hover:not(:disabled, [data-disabled]) { background: var(--tu-hover); }
+body.tray-mode :is(.mantine-Button-root, .mantine-ActionIcon-root):focus-visible { outline: 2px solid var(--tu-accent); outline-offset: 1px; }
+
+/* Menus and lists that drop down float above everything and look the same everywhere. */
+body.tray-mode :is(.mantine-Select-dropdown, .mantine-MultiSelect-dropdown, .mantine-Autocomplete-dropdown, .mantine-Combobox-dropdown, .mantine-Menu-dropdown, .mantine-Popover-dropdown) {
+  padding: 4px; border: 1px solid var(--tu-line); border-radius: 10px; background: var(--tu-float); color: var(--ink); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+body.tray-mode :is(.mantine-Select-option, .mantine-MultiSelect-option, .mantine-Autocomplete-option, .mantine-Combobox-option, .mantine-Menu-item) {
+  padding: 6px 8px; border-radius: 6px; background: none; color: var(--ink); font-size: 12.5px; line-height: 1.4;
+}
+body.tray-mode :is(.mantine-Select-option, .mantine-MultiSelect-option, .mantine-Autocomplete-option, .mantine-Combobox-option):is(:hover, [data-combobox-selected]) { background: var(--tu-fill); color: var(--ink); }
+body.tray-mode .mantine-Menu-item:is(:hover, :focus) { background: var(--tu-fill); }
+body.tray-mode :is(.mantine-Select-groupLabel, .mantine-Combobox-groupLabel) { padding: 8px 8px 4px; color: var(--tu-muted); font-size: 11px; font-weight: 400; }
+body.tray-mode :is(.mantine-Select-empty, .mantine-Combobox-empty) { padding: 8px; color: var(--tu-muted); font-size: 12px; }
+body.tray-mode .mantine-Tooltip-tooltip { padding: 4px 8px; border: 1px solid var(--tu-line); border-radius: 6px; background: var(--tu-float); color: var(--ink); font-size: 11px; line-height: 1.45; }
+body.tray-mode .mantine-Tooltip-arrow { background: var(--tu-float); }
+
+/* Switch, checkbox and choices on one track */
+body.tray-mode .mantine-Switch-root { --switch-height: 19px; --switch-width: 32px; --switch-thumb-size: 15px; --switch-color: var(--tu-accent); }
+body.tray-mode .mantine-Switch-track { --switch-bg: var(--tu-track); border: 0; }
+body.tray-mode .mantine-Switch-input:checked + .mantine-Switch-track { --switch-bg: var(--tu-accent); }
+body.tray-mode .mantine-Switch-thumb { border: 0; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); }
+body.tray-mode .mantine-Switch-thumb::before { display: none; }
+body.tray-mode .mantine-Switch-input:checked + .mantine-Switch-track .mantine-Switch-thumb { background: var(--tu-on-accent); }
+body.tray-mode .mantine-Switch-label { color: var(--ink); font-size: 12px; }
+body.tray-mode .mantine-Checkbox-input { border-color: var(--tu-track); border-radius: 4px; background: var(--tu-field); }
+body.tray-mode .mantine-Checkbox-input:checked { border-color: var(--tu-accent); background: var(--tu-accent); }
+body.tray-mode .mantine-Checkbox-icon { color: var(--tu-on-accent); }
+body.tray-mode .mantine-Checkbox-label { color: var(--ink); font-size: 12px; }
+body.tray-mode .mantine-SegmentedControl-root { padding: 2px; border-radius: 9px; background: var(--tu-field); }
+body.tray-mode .mantine-SegmentedControl-control { border: 0; }
+body.tray-mode .mantine-SegmentedControl-control::before { display: none; }
+body.tray-mode .mantine-SegmentedControl-indicator { border: 0; border-radius: 7px; background: var(--tu-soft); box-shadow: none; }
+body.tray-mode .mantine-SegmentedControl-label { min-height: 26px; padding: 4px 8px; color: var(--tu-muted); font-size: 12px; font-weight: 400; line-height: 1.45; }
+body.tray-mode .mantine-SegmentedControl-label:hover { color: var(--ink); }
+body.tray-mode .mantine-SegmentedControl-label[data-active] { color: var(--tu-accent); }
+
+/* Boxes, notes and marks */
+body.tray-mode :is(.mantine-Card-root, .mantine-Paper-root:not(.mantine-Modal-content, .mantine-Popover-dropdown)) { border: 0; border-radius: 12px; background: var(--tu-card); color: var(--ink); box-shadow: none; }
+body.tray-mode .mantine-Alert-root { padding: 9px 11px; border: 0; border-radius: 8px; }
+body.tray-mode .mantine-Alert-message { color: var(--alert-color, inherit); font-size: 12px; line-height: 1.5; }
+body.tray-mode .mantine-Alert-message .mantine-Text-root { font-size: 12px; }
+body.tray-mode .mantine-Badge-root {
+  height: auto; max-width: 100%; padding: 0; border: 0; border-radius: 0; background: none; color: var(--tu-muted); font-size: 11px; font-weight: 400; line-height: 1.45; letter-spacing: 0; text-transform: none;
+}
+body.tray-mode .mantine-Badge-root:is([style*='orange'], [style*='yellow']) { color: var(--tu-warn); }
+body.tray-mode .mantine-Badge-root[style*='red'] { color: var(--tu-bad); }
+body.tray-mode .mantine-Loader-root { --loader-color: var(--tu-accent); }

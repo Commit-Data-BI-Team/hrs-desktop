@@ -1,0 +1,8 @@
+/* A day or a time: the text is shown until the field is used, then the input of the system lies over it. */
+.tu .when { position: relative; cursor: pointer; }
+.when > span { display: block; min-height: 20px; padding: 1px 0; overflow: hidden; font-size: 12.5px; white-space: nowrap; }
+.tu .when > input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 22px 7px 6px 9px; opacity: 0; cursor: pointer; }
+.tu .when:focus-within > input { opacity: 1; }
+.when:focus-within > span { visibility: hidden; }
+.tu .when > input:disabled { opacity: 0; cursor: default; }
+.when:has(> input:disabled) > span { opacity: 0.6; }

@@ -958,19 +958,6 @@ def priority_for_row(row: dict) -> str:
 
 def infer_project_label(row: dict) -> str:
     subject = clean_subject(row.get("Title"))
-    blob = f"{subject} {row.get('Preview') or ''}".lower()
-    known_projects = [
-        ("VRPathways", ["vrpathways", "vr pathways", "vr-pathways"]),
-        ("Geotwins", ["geotwins", "geo twins", "geo-twins"]),
-        ("CBS", ["cbs price", "cbs"]),
-        ("Weizmann", ["weizmann"]),
-        ("Valinor", ["valinor"]),
-        ("AGMA", ["agma"]),
-        ("Exponet", ["exponet"]),
-    ]
-    for label, terms in known_projects:
-        if any(term in blob for term in terms):
-            return label
     owner_email = clean_text(row.get("Owner Email"), 120)
     if "|" in subject:
         return clean_text(subject.split("|", 1)[0], 120)
@@ -1413,7 +1400,7 @@ def build_ai_prompt(
             "For every item, summarize the current state after reading messages chronologically. Use latest unresolved messages over older requests.",
             "For every item, fill sourceRole, directAskEvidence when present, latestAt, and a 2-3 entry threadTimeline with chronological current-state milestones.",
             "Need Reply: include only threads with directAskToIdentity=true and directAskEvidence showing an unresolved ask to the configured person. Exclude CC-only threads, team-wide discussion, FYI, product/data updates, and unrelated people.",
-            "For Need Reply, reason must cite the actual ask evidence. Do not write 'Direct ask to Dror' unless the message text actually asks Dror/configured identity to do something.",
+            "For Need Reply, reason must cite the actual ask evidence. Do not write 'Direct ask to you' unless the message text actually asks the configured person to do something.",
             "If latestMessageFromIdentity=true or the newest chronological message is Sent, the configured person already answered. Do not classify that thread as a Task or Need Reply unless a newer inbound direct ask exists. Use Follow ups only when waiting on someone else; otherwise use Project signals.",
             "Brief: write 1-2 practical sentences about the most important project actions/decisions/replies. Do not say 'agenda brief' or describe analysis counts.",
             "Focus: 2-3 bullets with concrete next actions, project names, owners, blockers, or decisions. No generic prioritization advice.",

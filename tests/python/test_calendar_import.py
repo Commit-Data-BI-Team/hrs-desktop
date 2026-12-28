@@ -1,7 +1,12 @@
+import contextlib
+import io
+import json
 import os
 import sys
 import unittest
+from unittest.mock import patch
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..','..','scripts')))
+import meetings_fetch
 from meetings_fetch import fetch_events, normalize_calendar_events
 
 ROOT='https://graph.microsoft.com/v1.0/me/calendarView'
@@ -41,3 +46,40 @@ class CalendarImportTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 fetch_events(ROOT,{},get=get,sleep=lambda _: self.fail('unexpected retry'))
             self.assertEqual(calls,[ROOT])
+
+    def test_cancelled_and_declined_meetings_are_left_out(self):
+        def event(subject,**more):
+            return {'subject':subject,'start':{'dateTime':'2026-12-22T08:00:00Z'},'end':{'dateTime':'2026-12-22T09:00:00Z'},**more}
+        answer=lambda response:{'responseStatus':{'response':response,'time':'2026-12-20T08:00:00Z'}}
+        off=[event('בוטל: סטטוס שבועי',isCancelled=True,**answer('accepted')),event('Planning',isCancelled=False,**answer('declined'))]
+        on=[event('Own',isCancelled=False,**answer('organizer')),event('Review',isCancelled=False,**answer('accepted')),event('Maybe',**answer('tentativelyAccepted')),
+            event('Open',**answer('notResponded')),event('Old list',responseStatus=None)]
+        with contextlib.redirect_stderr(io.StringIO()):
+            left=normalize_calendar_events(off+on,'Asia/Jerusalem')
+            self.assertEqual([item['subject'] for item in left],['Own','Review','Maybe','Open','Old list'])
+            # A month in which nothing took place is an empty month and not a failed import. Unreadable dates still are one.
+            self.assertEqual(normalize_calendar_events(off,'Asia/Jerusalem'),[])
+            with self.assertRaisesRegex(ValueError,'usable dates'):
+                normalize_calendar_events(off+[{'subject':'Broken'}],'Asia/Jerusalem')
+
+    def test_a_comma_inside_a_name_does_not_make_two_people(self):
+        def people(*names):
+            event={'subject':'Planning','start':{'dateTime':'2026-12-22T08:00:00Z'},'end':{'dateTime':'2026-12-22T09:00:00Z'},
+                   'attendees':[{'emailAddress':{'name':name,'address':f'guest{index}@example.invalid'}} for index,name in enumerate(names)]}
+            return normalize_calendar_events([event],'Asia/Jerusalem')[0]['participants']
+        self.assertEqual(people('Example, Dana','נועה הדגמה','Room; second floor'),'Example, Dana; נועה הדגמה; Room, second floor')
+        self.assertEqual(people('Example, Dana'),'Example, Dana')
+
+    def test_microsoft_is_asked_whether_a_meeting_was_cancelled_or_declined(self):
+        asked=[]
+        def fetch(url,headers):
+            asked.append(url)
+            return [{'subject':'Planning','isCancelled':True}]
+        printed=io.StringIO()
+        with patch.object(meetings_fetch,'obtain_graph_token_via_browser',return_value='token'),patch.object(meetings_fetch,'fetch_events',fetch), \
+             patch.object(sys,'argv',['meetings_fetch','--month','2026-12']),contextlib.redirect_stdout(printed),contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(meetings_fetch.main(),0)
+        fields=asked[0].split('$select=')[1].split('&')[0].split(',')
+        self.assertIn('isCancelled',fields)
+        self.assertIn('responseStatus',fields)
+        self.assertEqual(json.loads(printed.getvalue()),{'month':'2026-12','count':0,'meetings':[]})

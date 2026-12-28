@@ -2,12 +2,15 @@
 
 ## What is implemented
 
-- In-app update controls in Settings and Tray Settings:
+- In-app update controls in Settings. A version that waits stands on top of the screen:
   - `Check now`
   - `Download`
-  - `Restart & install`
+  - `Restart and install`
 - Main process updater events are pushed to renderer via IPC (`app:updateState`).
-- Automatic background check every 6 hours (packaged builds only).
+- Automatic background check every 6 hours, and when the window opens at most once an hour (packaged builds only).
+  `Check now` always asks.
+- When the list of versions cannot be read, what was known before stays. The full installer is offered only for a version
+  that was found and is newer than the installed one.
 
 ## Feed configuration
 

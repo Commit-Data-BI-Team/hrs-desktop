@@ -148,6 +148,21 @@ function hourMinutes(value?: string): number {
   return (counts[amount] ?? Number(amount)) * 60
 }
 
+// What a number counts: "at three customer sites", "from one team", "ב-5 אתרי לקוח". Any other word behind it is the work that began at that hour: "at 5 status meeting", "ב-17 דוחות".
+const PLACES = 'site|office|location|store|shop|plant|school|clinic|hospital|bank|station|warehouse|venue|building|floor|hotel|cent(?:er|re)|customer|client|vendor|partner|supplier|department|organi[sz]ation|team|place|region'
+export const ITS_KIND = String.raw`(?:(?!(?:with|and|or|for|to|on|in|at|by|of|about|across|after|among|around|before|between|during|over|since|through|until|till|then|plus|via|per|from|the|an?|[a-z]+(?:ing|ed))\s)[a-z]+(?:['’]s)?\s+)?`, OF_THEM = String.raw`of\s+(?:the|our|their|my|its|these|those)\s+[a-z]{2,}`
+const placed = (words: string) => String.raw`${ITS_KIND}(?:${words})(?!\s+(?:meet|train|brief)ings?\b|\s+(?:call|sync|chat|visit|review|workshop|session|demo|interview|update|support)s?\b)`
+const MANY_PLACES = String.raw`(?:${PLACES})s|branches|campuses|factories|companies|cities|countries`, ONE_PLACE = String.raw`${PLACES}|branch|campus|factory|company|city|country`
+export const HE_THINGS = 'סביבות|אתרים|סניפים|לקוחות|חברות|ארגונים|מפעלים|מרפאות|תחנות|חנויות|מחסנים|משרדים|קומות|חדרים|ערים|מדינות|אזורים|מקומות|מוקדים|ענפים|בניינים|קבצים|טבלאות|מערכות|שרתים|מחשבים|מכונות|מסכים|משתמשים|אנשים|איש|נפש|משתתפים|תלמידים|סטודנטים|חניכים|מועמדים|אורחים|עובדים|צוותים|קבוצות|מחלקות|' +
+  'יחידות|פרויי?קטים|תהליכים|סקריפטים|מקורות|מאגרים|מודולים|רכיבים|אפליקציות|יישומים|ממשקים|שדות|עמודות|רשומות|שורות|עמודים|דפים|שלבים|חלקים|פריטים|ספקים|דשבורדים'
+/** "אתרי לקוח", "חברי צוות", "מהסביבות". */
+export const HE_COUNTED = String.raw`(?:אתר|סניפ|קבצ|שרת|מסכ|מחשב|משתמש|אנש|עובד|צוות|פרויי?קט|תהליכ|סקריפט|מאגר|מודול|רכיב|יישומ|ממשק|עמוד|דפ|שלב|חלק|פריט|ספק|דשבורד|חבר|מנהל|מפתח|נציג|בת|בסיס|מרכז|מתקנ|מסמכ|מפעל|מחסנ|משרד|אזור|מוקד|מקור)י\s+[א-ת]{2,}|מ(?:ה|תוך\s+ה)[א-ת]{2,}(?:ים|ות)`
+/** Behind words of the work: "feedback from 3 people", "data from 5 source systems". */
+export const EN_COUNTED = String.raw`people|${OF_THEM}|${placed(MANY_PLACES)}|${ITS_KIND}(?:users|members|participants|attendees|students|trainees|candidates|guests|persons|managers|developers|engineers|analysts|employees|colleagues|systems|sources|servers|machines|devices|environments|tables|files|sheets|reports|pipelines|databases|projects|accounts|tickets|items|records|rows|columns|fields|pages|screens|jobs|modules|components|services|apps|documents|invoices|orders|queries|versions)`
+const counted = (one: boolean, ...more: string[]) => new RegExp(String.raw`^\s+(?:${OF_THEM}|${placed(one ? ONE_PLACE : MANY_PLACES)}|${HE_COUNTED}|ה?(?:${[HE_THINGS, ...more].join('|')}))(?![\p{L}\p{N}'’])`, 'iu')
+// "ב-5 דוחות" are five, "ב-17 דוחות" and "ב-8 דוחות" begin at that hour.
+const ONE = counted(true), MANY = counted(false), FEW = counted(false, 'דו["״]?חות', 'משימות|באגים|תקלות|טיקטים|כרטיסים|מסמכים|נושאים|שירותים|גרסאות|מוצרים|קריאות|בקשות|שאילתות|מקרים|תרחישים|נקודות|תחומים')
+
 export function parseSmartTime(text: string, today: string): SmartTime {
   const warnings: string[] = []
   const dates = new Set<string | null>()
@@ -161,6 +176,11 @@ export function parseSmartTime(text: string, today: string): SmartTime {
     starts.push(parseClock(a))
     ends.push(parseClock(b))
     return '\u0001'
+  }
+  // Beside a length: as an hour it would bring the report out of the day, and it counts what stands behind it.
+  const howMany = (value: string, behind: string) => {
+    const at = parseClock(value), few = at >= 60 && at < 360, start = few ? at + 720 : at
+    return durations.length === 1 && (start < dayStart || start + durations[0] > dayEnd) && !value.includes(':') && (/^one$/i.test(value) ? ONE : few ? FEW : MANY).test(behind)
   }
   let fullDay = false
   const intervals = text.replace(workday, (_, offset, input) => {
@@ -202,14 +222,16 @@ export function parseSmartTime(text: string, today: string): SmartTime {
     return gap
   }).replace(englishStart, (matched, value, offset, input) => {
     // Avoid interpreting notes such as "migrated from one team" as 01:00.
-    if (!durations.length && input.slice(offset + matched.length).trim()) return matched
+    const behind = input.slice(offset + matched.length)
+    if ((!durations.length && behind.trim()) || howMany(value, behind)) return matched
     starts.push(parseClock(value))
     return gap
-  }).replace(point, (matched, isStart, value) => {
+  }).replace(point, (matched, isStart, value, offset, input) => {
     // ב-5 משימות is a count, not a start. A bare ב needs a duration
     // or an explicit clock; complete ranges were already handled above.
     if (isStart?.startsWith('ב') && !isStart.startsWith('בשעה') && !value.includes(':') &&
         (!durations.length || starts.length)) return matched
+    if (isStart && !/שעה|starting/i.test(isStart) && howMany(value, input.slice(offset + matched.length))) return matched
     const points = isStart ? starts : ends
     points.push(parseClock(value))
     return gap

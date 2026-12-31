@@ -6,7 +6,7 @@ import { aliasKey, aliasProposal, type AliasBook } from './smartCustomerAliases'
 import { namesCustomer, type Route } from './smartLog'
 import { DEFAULT_WORK_NOTE, entryDirection, workComment } from './smartNote'
 import { freeSlot, type ListRow } from './smartRequest'
-import { hrsClash, placeSlots, type SmartDay } from './smartSlots'
+import { better, heldBy, hrsClash, inTheWay, placeSlots, type SmartDay, type Span } from './smartSlots'
 import { niceDate, niceDates, niceRange } from './niceDates'
 
 // The list of reports under review: what a row is, which days accept it and what still keeps it from being logged.
@@ -52,7 +52,7 @@ export const routeText = (route: Route) => routeParts(route)
   .map((part) => (entryDirection(part) === 'rtl' ? '\u2067' : '\u2066') + part + '\u2069').join(' · ')
 
 const seed = (r: ListRow, kind?: Batch['kind']): Item => {
-  const it: Item = { ...r, from: pad(r.from), to: pad(r.to), on: true, flex: !pad(r.to) && (r.durationMinutes || 0) > 0,
+  const it: Item = { ...r, ...(!r.from && !r.to && r.durationMinutes ? { loose: true } : {}), from: pad(r.from), to: pad(r.to), on: true, flex: !pad(r.to) && (r.durationMinutes || 0) > 0,
     // A typed but unknown name (aliasSource) is answered on its own row, which teaches it.
     ask: !r.aliasSource && !r.customerName && !r.candidateIds?.length && (!!kind || !r.routeId) }
   const end = mins(it.from) + Math.round(it.durationMinutes || 0)
@@ -133,19 +133,41 @@ const alreadyReported = (day: SmartDay | undefined, it: Item, route?: Route) => 
   if (!route) return false
   if (day.absence && leaveTask(route.name)) return true
   if (it.meeting && day.occupied.some(o => o.from === it.from && o.to === it.to && o.comment?.trim() === it.comment.trim())) return true
-  return !!it.suggested && day.occupied.some(o => o.taskId === route.taskId &&
+  // Several shared tasks can stand on one HRS task. A report of another one of them is not this one.
+  return !!it.suggested && !it.more && day.occupied.some(o => o.taskId === route.taskId && (!o.mission || route.taskValue === 'pm-mission:' + o.mission) &&
     o.minutes === len(it) && o.comment?.trim() === it.comment.trim())
+}
+const spanOf = (it: Item, routes: Route[]): Span => [mins(it.from), mins(it.to), routes.find((r) => r.id === it.routeId)?.taskId]
+/** What else stands on the day of this row, in HRS and in the list. */
+const beside = ({ items, days }: Batch, i: number, routes: Route[]): Span[] =>
+  [...heldBy(days?.[items[i].date]), ...items.filter((o, j) => j !== i && o.date === items[i].date && mins(o.from) < mins(o.to)).map((o) => spanOf(o, routes))]
+/** Whether a row may lie over its own task: when nobody named its hours. Typed ones may as well, as long as the day has no other place for them. */
+const may = (batch: Batch, i: number, routes: Route[]) => {
+  const it = batch.items[i]
+  return !!it.loose && !(it.fixed && inTheWay(spanOf(it, routes), beside(batch, i, routes)))
 }
 // A day that already has reports keeps a row ticked only when it is proven clear:
 // known task, valid times, and no same-task or unverified HRS entry in the way.
-const clear = (day: SmartDay | undefined, it: Item, route?: Route) => day === 'free' ||
-  (!!day && typeof day === 'object' && !!route && !alreadyReported(day, it, route) && mins(it.from) < mins(it.to) && !hrsClash(day, route.taskId, it.from, it.to))
+function clear(batch: Batch, i: number, routes: Route[]) {
+  const it = batch.items[i], day = batch.days?.[it.date], route = routes.find((r) => r.id === it.routeId)
+  return day === 'free' || (!!day && typeof day === 'object' && !!route && !alreadyReported(day, it, route) && mins(it.from) < mins(it.to) && !hrsClash(day, route.taskId, it.from, it.to, may(batch, i, routes)))
+}
 
-// Which meetings are reported depends on the calendar too, and that is not HRS.
-const inHrs = (day: SmartDay) => JSON.stringify(typeof day === 'object' ? { ...day, reported: undefined } : day)
+// Which meetings are reported depends on the calendar too, and the shared task on the team data. That is not HRS.
+const inHrs = (day: SmartDay) => JSON.stringify(typeof day === 'object' ? { ...day, reported: undefined, occupied: day.occupied.map((o) => ({ ...o, mission: undefined })) } : day)
 /** HRS holds something else on this day than when it was reviewed. A day that cannot be read says nothing. */
 export const differs = (was: SmartDay | undefined, now: SmartDay | undefined) =>
   !!was && !!now && now !== 'unknown' && inHrs(was) !== inHrs(now)
+/** Hours that the app or an engine chose lie over a report of their own task only when the day has nothing better. */
+export function settled(batch: Batch, routes: Route[]): Batch {
+  const items = [...batch.items]
+  batch.items.forEach((it, i) => {
+    if (!it.loose || it.fixed || !(mins(it.from) < mins(it.to)) || blockedDay(batch.days?.[it.date])) return
+    const start = better(spanOf(it, routes), beside({ ...batch, items }, i, routes))
+    if (start !== undefined) items[i] = { ...it, from: hhmm(start), to: hhmm(start + len(it)) }
+  })
+  return { ...batch, items }
+}
 /** The draft once HRS answered about its days: times for the rows that have none, and what starts ticked. */
 export function checked(batch: Batch, answer: Record<string, SmartDay> | null, routes: Route[], random?: () => number): Batch {
   const days = answer ?? {}, base = batch.items
@@ -155,30 +177,30 @@ export function checked(batch: Batch, answer: Record<string, SmartDay> | null, r
   if (answer && (batch.kind !== 'fill' || base.some((it) => 'turn' in it))) {
     // Slots are drawn once per preview, from the pristine rows (editing is locked until now).
     try {
-      // What is missing stands beside the reports of the day, and never on one of another task.
-      const drawn = placeSlots(base, days, random, batch.kind === 'fill' ? {} : Object.fromEntries(routes.map((r) => [r.id, r.taskId] as const)))
+      const drawn = placeSlots(base, days, random, Object.fromEntries(routes.map((r) => [r.id, r.taskId] as const)))
       if (drawn.length === base.length) placed = drawn
     } catch { /* times stay manual */ }
   }
   if (batch.kind === 'fill') {
     // Exactly the missing minutes, from nine o'clock or after the last report, one behind the other. Every row counts until it is unticked.
-    const timed = placed.filter((it) => it.from || it.to)
+    const timed = placed.filter((it) => it.from || it.to), taskOf = (it: Item) => routeOf(it)?.taskId
     placed = placed.map((it) => {
       if (it.from || it.to) return it
-      const day = days[it.date], mine = timed.filter((o) => o.date === it.date)
-      const at = freeSlot(mine.length && (day === 'free' || typeof day === 'object') ? { occupied: [...day === 'free' ? [] : day.occupied, ...mine] } : day, Math.round(it.durationMinutes || 0))
+      const day = days[it.date], mine = timed.filter((o) => o.date === it.date).map((o) => ({ from: o.from, to: o.to, taskId: taskOf(o) }))
+      const at = freeSlot(mine.length && (day === 'free' || typeof day === 'object') ? { occupied: [...day === 'free' ? [] : day.occupied, ...mine] } : day, Math.round(it.durationMinutes || 0), taskOf(it))
       if (!at) return { ...it, noSlot: true }
       timed.push({ ...it, ...at })
       return { ...it, ...at, noSlot: false }
     })
   }
-  const items = placed.map((it): Item => {
-    const row = { ...it, from: pad(it.from), to: pad(it.to) }, day = days[it.date], route = routeOf(row)
+  const ready = settled({ ...batch, items: placed.map((it) => ({ ...it, from: pad(it.from), to: pad(it.to) })), days }, routes)
+  const items = ready.items.map((row, i): Item => {
+    const day = days[row.date], route = routeOf(row)
     // Reported another way since the list was reviewed: it is not added on top of that without a new tick.
-    if (differs(batch.was?.[it.date], day)) return { ...row, on: false }
+    if (differs(batch.was?.[row.date], day)) return { ...row, on: false }
     // The user asked for exactly these rows, so they start ticked. A clash shows as soon as the task is known.
     if (batch.kind) return { ...row, on: !alreadyReported(day, row, route) }
-    const on = clear(day, row, route) && !row.noSlot
+    const on = clear(ready, i, routes) && !row.noSlot
     return { ...row, on, held: !on && !route && !row.noSlot && !!day && typeof day === 'object' }
   })
   // Open a row only when it needs something the shared pickers cannot give.
@@ -203,13 +225,13 @@ export function pickers(batch: Batch, routes: Route[]) {
 }
 /** One answer for all rows of a picker. */
 export function pickTask(batch: Batch, key: string, id: string, routes: Route[]): Batch {
-  const route = routes.find((r) => r.id === id)
-  return change(batch, (it) => (shares(it, key) ? withTask(batch, it, id, route) : it))
+  return tasked(batch, (it) => (shares(it, key) ? withTask(it, id) : it), routes)
 }
-// A row that waited only for its task is ticked when its day is clear for it.
-function withTask(batch: Batch, it: Item, routeId: string, route: Route | undefined, more: Partial<Item> = {}): Item {
-  const next = sure({ ...it, routeId, ...more }, 'task')
-  return it.held && route && clear(batch.days?.[it.date], next, route) ? { ...next, on: true, held: false } : next
+const withTask = (it: Item, routeId: string, more: Partial<Item> = {}): Item => sure({ ...it, routeId, ...more }, 'task')
+/** Every choice of a task. A row that waited only for it is ticked when its day is clear for it. */
+function tasked(batch: Batch, each: (it: Item, i: number) => Item, routes: Route[]): Batch {
+  const next = settled(change(batch, each), routes)
+  return { ...next, items: next.items.map((it, i) => it.held && it.routeId && it.routeId !== batch.items[i].routeId && clear(next, i, routes) ? { ...it, on: true, held: false } : it) }
 }
 /** What the person set by hand is no guess of an engine any more. */
 export const sure = (it: Item, what: Guess): Item => it.guessed?.includes(what) ? { ...it, guessed: it.guessed.filter((g) => g !== what) } : it
@@ -247,34 +269,42 @@ export function chooseTask(batch: Batch, i: number, id: string, routes: Route[],
   const alias = book?.ready && unknown ? aliasProposal(source) : ''
   const taught = teach(book, alias, it.taught, route?.customerName)
   const twin = (x: Item) => !!source && x.aliasSource === source && (!it.routeId || !!it.picked)
-  if (taught === it.taught) return change(batch, (x, j) => (j === i ? withTask(batch, x, id, route, { picked: !!id })
-    : twin(x) && !x.picked && x.routeId === it.routeId ? withTask(batch, x, id, route) : x))
+  if (taught === it.taught) return tasked(batch, (x, j) => (j === i ? withTask(x, id, { picked: !!id })
+    : twin(x) && !x.picked && x.routeId === it.routeId ? withTask(x, id) : x), routes)
   const mine = routes.filter((r) => taught && r.customerName === taught)
   const known = taught && route ? [{ ...route, learnedAliases: [...(route.learnedAliases ?? []), alias] }] : []
   const comment = (x: Item) => (x.noted ? x.comment : workComment(x.aliasSource ?? '', known, undefined).trim() || DEFAULT_WORK_NOTE)
-  return change(batch, (x, j) => {
-    if (j === i) return withTask(batch, x, id, route, { picked: !!id, taught, comment: comment(x) })
+  return tasked(batch, (x, j) => {
+    if (j === i) return withTask(x, id, { picked: !!id, taught, comment: comment(x) })
     if (x.picked || !x.aliasSource || aliasKey(aliasProposal(x.aliasSource)) !== aliasKey(alias)) return x
     const task = twin(x) ? route : mine.length === 1 ? mine[0] : undefined
-    return withTask(batch, x, task?.id ?? '', task, { customerName: taught, candidateIds: taught ? mine.map((r) => r.id) : undefined, comment: comment(x) })
-  })
+    return withTask(x, task?.id ?? '', { customerName: taught, candidateIds: taught ? mine.map((r) => r.id) : undefined, comment: comment(x) })
+  }, routes)
 }
 /** A new start moves the end along while the length came from the request. */
 export function startAt(it: Item, from: string): Item {
   const length = Math.round(it.durationMinutes || 0), end = mins(from) + length
   const to = (it.flex || !it.to) && length > 0 && !Number.isNaN(end) ? (end < 1440 ? hhmm(end) : '') : it.to
-  return sure({ ...it, from, to, defaultHours: false, suggested: false, noSlot: false }, 'hours')
+  return sure({ ...it, from, to, defaultHours: false, suggested: false, fixed: true, noSlot: false }, 'hours')
 }
-export const endAt = (it: Item, to: string): Item => sure({ ...it, to, defaultHours: false, suggested: false, noSlot: false, flex: false }, 'hours')
+export const endAt = (it: Item, to: string): Item => sure({ ...it, to, defaultHours: false, suggested: false, fixed: true, noSlot: false, flex: false }, 'hours')
 
 const NO_TASK = 'choose task', REPORTED = 'already in HRS'
-/** bad = what keeps a ticked row from being logged. asked = only its task, and the shared question above the list asks for it. */
-export type RowView = { it: Item; i: number; day: Kind | 'pending'; blocked: boolean; bad: string; off: string; asked: boolean; route?: Route; over: boolean }
+/** A click on its box. The same task, length and comment once more is no mistake when somebody ticks it. */
+export const ticked = ({ it, off }: RowView, on: boolean): Item => ({ ...it, on, held: false, ...(on && off === REPORTED ? { suggested: false } : {}) })
+/**
+ * bad = what keeps a ticked row from being logged. asked = only its task, and the shared question above the list asks for it.
+ * over = it lies over another report. twice = its own task has other hours there, which is fine because nobody named the hours of one of the two.
+ */
+export type RowView = { it: Item; i: number; day: Kind | 'pending'; blocked: boolean; bad: string; off: string; asked: boolean; route?: Route; over: boolean; twice: boolean }
 /** Everything the panel shows and the save needs, from one place: rows, questions, what is ticked, the total and the first problem. */
 export function review(batch: Batch, routes: Route[]) {
   const { items, days } = batch, groups = pickers(batch, routes)
   const by = new Map(routes.map((r) => [r.id, r] as const))
   const taskOf = (o: Item) => by.get(o.routeId)?.taskId
+  const under = (it: Item, i: number) => items.filter((o, j) => j !== i && o.on && o.date === it.date && mins(o.from) < mins(it.to) && mins(it.from) < mins(o.to))
+  // Only the same HRS task collides in time (two route IDs may name one task). A row whose task is unknown can be any of them.
+  const own = (it: Item, i: number) => under(it, i).filter((o) => taskOf(o) === undefined || taskOf(o) === taskOf(it))
   const problem = (it: Item, i: number) => {
     const a = mins(it.from), b = mins(it.to), route = by.get(it.routeId)
     if (!route) return alreadyReported(days?.[it.date], it) ? REPORTED : NO_TASK
@@ -282,23 +312,22 @@ export function review(batch: Batch, routes: Route[]) {
     if (it.comment.trim().length < 3) return it.comment.trim() ? 'comment too short' : 'add a comment'
     if (longComment(it)) return 'comment too long'
     if (/HRS-PM/i.test(it.comment)) return 'remove [HRS-PM…]'
-    // Only the same HRS task collides in time (two route IDs may name one task). A row whose task is unknown shares nothing.
     if (alreadyReported(days?.[it.date], it, route)) return REPORTED
-    const clash = items.find((o, j) => j !== i && o.on && o.date === it.date && mins(o.from) < b && a < mins(o.to) && (taskOf(o) === undefined || taskOf(o) === route.taskId))
+    const loose = may(batch, i, routes), clash = own(it, i).find((o) => !(loose || may(batch, items.indexOf(o), routes)) || (o.from === it.from && o.to === it.to))
     if (clash) return taskOf(clash) === route.taskId ? 'overlaps same task' : 'overlaps'
-    const hit = hrsClash(days?.[it.date], route.taskId, it.from, it.to)
+    const hit = hrsClash(days?.[it.date], route.taskId, it.from, it.to, loose)
     return hit === 'same' ? 'overlaps same task in HRS' : hit ? 'overlaps a report in HRS' : ''
   }
   const view = items.map((it, i): RowView => {
     const raw = days ? days[it.date] ?? 'unknown' : 'pending'
     const day: Kind | 'pending' = typeof raw === 'object' ? 'occupied' : raw
     const blocked = day !== 'free' && day !== 'occupied'
-    // Hours next to another task's hours are allowed, but they are worth a look: a meeting may already be inside a full day.
-    const over = it.on && typeof raw === 'object' && raw.occupied.some((o) => mins(o.from) < mins(it.to) && mins(it.from) < mins(o.to))
-    const bad = it.on && !blocked ? problem(it, i) : ''
+    // Hours over other hours are allowed, but they are worth a look: a meeting may already be inside a full day.
+    const over = it.on && (under(it, i).length > 0 || (typeof raw === 'object' && raw.occupied.some((o) => mins(o.from) < mins(it.to) && mins(it.from) < mins(o.to))))
+    const bad = it.on && !blocked ? problem(it, i) : '', twice = it.on && !blocked && !bad && (own(it, i).length > 0 || !!hrsClash(days?.[it.date], taskOf(it), it.from, it.to))
     // Why a row is not ticked: the same words as after a click on its box.
     const off = !it.on && !blocked && (it.routeId || alreadyReported(days?.[it.date], it)) ? problem(it, i) : ''
-    return { it, i, day, blocked, bad, off, asked: bad === NO_TASK && groups.some((g) => shares(it, g.key)), route: by.get(it.routeId), over }
+    return { it, i, day, blocked, bad, off, asked: bad === NO_TASK && groups.some((g) => shares(it, g.key)), route: by.get(it.routeId), over, twice }
   })
   const chosen = view.filter((v) => v.it.on && !v.blocked)
   const minutes = chosen.reduce((sum, v) => sum + len(v.it), 0)
@@ -320,6 +349,9 @@ const plainRow = (it: Item): ListRow => {
   if (it.candidateIds?.length) row.candidateIds = [...it.candidateIds]
   if (it.aliasSource) row.aliasSource = it.aliasSource
   if (it.meeting) row.meeting = it.meeting
+  if (it.loose) row.loose = true
+  if (it.loose && it.fixed) row.fixed = true
+  if (it.more) row.more = true
   if (it.guessed?.length) row.guessed = it.guessed
   if (it.moved) row.moved = it.moved
   return row

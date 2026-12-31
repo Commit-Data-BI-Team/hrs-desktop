@@ -60,6 +60,17 @@ const REPORTS: [string, ...string[]][] = [
   ['לביא 9-12 הכנה לדמו של מחר', '24 9-12 לביא הכנה לדמו של מחר'], ['Acme today 9-12 fixing the bug from yesterday', '24 9-12 Acme fixing the bug from yesterday'],
   ['לביא היום 9-12 דוח מתחילת החודש', '24 9-12 לביא דוח מתחילת החודש'], ['Acme yesterday 9-12 upgrade 3.11 to 3.12', '23 9-12 Acme upgrade 3.11 to 3.12'],
   ['לביא אתמול 3 שעות הטעינה של 06:00', '23 180m לביא הטעינה של 06:00'],
+  // A number that counts something beside a length brings no report into the evening. In front of a meeting it is an hour.
+  ['Acme yesterday 5 hours at 3 sites', '23 300m Acme 3 sites'], ['Acme yesterday 5 hours at three sites', '23 300m Acme three sites'], ['Acme yesterday 3 hours migrated users from 6 teams', '23 180m Acme migrated users from 6 teams'],
+  ['Acme yesterday 6 hours migrated users from one team', '23 360m Acme migrated users from one team'], ['לביא אתמול 3 שעות ב-5 סביבות', '23 180m לביא 5 סביבות'], ['לביא אתמול 3 שעות טיפול ב-6 תקלות', '23 180m לביא טיפול ב-6 תקלות'],
+  ['לביא אתמול 3 שעות ב-20 קבצים', '23 180m לביא 20 קבצים'], ['Acme yesterday 2 hours at 19 meetings with the team', '23 19-21 Acme meetings with the team'], ['לביא אתמול שעתיים ב-19 פגישות צוות', '23 19-21 לביא פגישות צוות'],
+  ['Acme yesterday 2 hours at 3 meetings with the team', '23 15-17 Acme meetings with the team'], ['לביא אתמול שעתיים ב-3 פגישות צוות', '23 15-17 לביא פגישות צוות'], ['Acme yesterday 2 hours from 10 design', '23 10-12 Acme design'],
+  ['Acme yesterday 3 hours rollout at 5 customer sites', '23 180m Acme rollout at 5 customer sites'], ['Acme yesterday 6 hours at one of the sites', '23 360m Acme one of the sites'], ['Acme yesterday 4 hours feedback from 3 people', '23 240m Acme feedback from 3 people'],
+  ['לביא אתמול 3 שעות תמיכה ב-5 אתרי לקוח', '23 180m לביא תמיכה ב-5 אתרי לקוח'], ['לביא אתמול 3 שעות ב-6 סביבות', '23 180m לביא 6 סביבות'], ['Acme yesterday 3 hours at 7 sites', '23 180m Acme 7 sites'], ['לביא אתמול 3 שעות ב-5 דוחות', '23 180m לביא 5 דוחות'],
+  // Any other word behind it is the work that began at that hour.
+  ['Acme yesterday 3 hours at 5 status meeting', '23 17-20 Acme status meeting'], ['Acme yesterday 3 hours at 5 across teams', '23 17-20 Acme across teams'], ['Acme yesterday 6 hours at one customer meeting', '23 13-19 Acme customer meeting'],
+  ['לביא אתמול 3 שעות ב-17 דוחות', '23 17-20 לביא דוחות'], ['לביא אתמול 3 שעות ב-17 היכרות עם הצוות', '23 17-20 לביא היכרות עם הצוות'], ['Acme yesterday 3 hours at 8 design', '23 8-11 Acme design'],
+  ['לביא אתמול 3 שעות ב-10 אפיון', '23 10-13 לביא אפיון'], ['Acme yesterday 2 hours at 10:00 sites', '23 10-12 Acme sites'],
   // One day.
   ["לביא ב-ד' 9-12 אפיון", '23 9-12 לביא אפיון'], ["לביא יום ד' 23.12 9-12 אפיון", '23 9-12 לביא אפיון'], ['Acme Wednesday 23 Dec 9-12 design', '23 9-12 Acme design'],
   ['לביא ב-23 9-12 אפיון', '23 9-12 לביא אפיון'], ['לביא 23-12-26 9-12 אפיון', '23 9-12 לביא אפיון'], ['לביא 23,12 9-12 אפיון', '23 9-12 לביא אפיון'],
@@ -75,6 +86,13 @@ const REPORTS: [string, ...string[]][] = [
   ['לביא אתמול 9-12 והיום מרגנית 13-17', '23 9-12 לביא שוטף', '24 13-17 מרגנית שוטף']
 ]
 for (const [text, ...want] of REPORTS) test(`"${text}"`, async () => { expect(show(await rows(text))).toEqual(want) })
+
+test('"two more hours" is no repeat of a report that is there, and "more" in a comment says nothing about that', async () => {
+  const more = async (text: string) => (await rows(text) as (Row & { more?: boolean })[]).map(row => !!row.more)
+  for (const text of ['another 2 hours Acme yesterday, standup', 'עוד שעתיים Acme', 'לביא אתמול עוד 3 שעות אפיון', 'Acme 2 שעות נוספות', 'עוד חצי שעה לביא אפיון']) expect(await more(text), text).toEqual([true])
+  for (const text of ['Acme 2 hours, one more test', 'Acme 2 hours, note: 2 more hours of tests', 'Acme 2 hours, עוד בדיקות', 'לביא שעתיים, עוד שתי בדיקות', 'Acme 2 hours, moreover']) expect(await more(text), text).toEqual([false])
+  expect(await more('Acme yesterday 2 hours design\nלביא אתמול עוד שעתיים אפיון')).toEqual([false, true])
+})
 
 for (const text of ['Acme workdays this week 9-17', 'Acme daily this week 9-17', 'לביא כל ימי השבוע 9-17', 'לביא ימי עבודה השבוע 9-17', 'לביא כל השבוע 9-17 חוץ מסוף שבוע'])
   test(`"${text}" is every workday of the week`, async () => { expect((await rows(text)).map(row => Number(row.date.slice(8)))).toEqual([20, 21, 22, 23, 24]) })
@@ -105,7 +123,7 @@ const CHANGES: [string, [string, ...string[]][]][] = [
     ['Monday - 3 hours', '20 9-17 Acme שוטף', '21 9-12 Acme שוטף', '22 9-17 Acme שוטף'], ['Tuesday an hour less', '20 9-17 Acme שוטף', '21 9-17 Acme שוטף', '22 9-16 Acme שוטף'],
  ['move to Orchid', '20 9-17 Orchid שוטף', '21 9-17 Orchid שוטף', '22 9-17 Orchid שוטף'], ['all of them 8-16', '20 8-16 Acme שוטף', '21 8-16 Acme שוטף', '22 8-16 Acme שוטף'],
     ['Monday and Tuesday 9-12', '20 9-17 Acme שוטף', '21 9-12 Acme שוטף', '22 9-12 Acme שוטף'], ['Tuesday 10-14, note: call with Ron', '20 9-17 Acme שוטף', '21 9-17 Acme שוטף', '22 10-14 Acme call with Ron'],
-    ['not Tuesday', '20 9-17 Acme שוטף', '21 9-17 Acme שוטף'], ['30 hours in total', '20 9-19 Acme שוטף', '21 9-19 Acme שוטף', '22 9-19 Acme שוטף'], ['add an hour to Monday', '20 9-17 Acme שוטף', '21 9-18 Acme שוטף', '22 9-17 Acme שוטף'],
+    ['not Tuesday', '20 9-17 Acme שוטף', '21 9-17 Acme שוטף'], ['30 hours in total', '20 8-18 Acme שוטף', '21 8-18 Acme שוטף', '22 8-18 Acme שוטף'], ['add an hour to Monday', '20 9-17 Acme שוטף', '21 9-18 Acme שוטף', '22 9-17 Acme שוטף'],
     ['from Monday 9-13', '20 9-17 Acme שוטף', '21 9-13 Acme שוטף', '22 9-13 Acme שוטף']
   ]]
 ]

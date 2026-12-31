@@ -1,4 +1,4 @@
-# Smart Log · HRS Desktop 1.0.35
+# Smart Log · HRS Desktop 1.0.36
 
 Smart Log turns a sentence into an editable preview in the tray and saves it
 from there. Check the date, project, task, time range, comment and Jira
@@ -94,10 +94,14 @@ does.
   list instead. Untick rows to leave them out and click a row to change its
   times, task or note. Times marked **Suggested** are placed at random in free
   time, on a quarter of an hour between 09:00 and 18:00, so review or adjust
-  them. A time that you write stays. A holiday or a day that cannot be verified
-  is excluded. Holidays come from HRS and from a public list. While the public
-  list cannot be loaded, reports are saved all the same, only the holidays of HRS
-  are left out, and a line above the days says so.
+  them. On a day without enough free time they overlap the reports that are
+  there, as little as possible, and never go past 18:00. A time that you write
+  stays. A report that you make longer (`add an hour`) ends by 18:00 and
+  begins earlier, unless you name the hour or it was in the evening before. A
+  holiday or a day that cannot be verified is excluded. Holidays come from HRS
+  and from a public list. While the public list cannot be loaded, reports are
+  saved all the same, only the holidays of HRS are left out, and a line above
+  the days says so.
 - A report on a shared task goes to its original task in HRS. In the app it
   counts in the shared task, in its cap and in its Jira item. This also holds for
   a day before you created the task: the first day of the task moves back. In a
@@ -108,12 +112,15 @@ does.
   **Change cap** beside it changes the cap for everybody. The same button is in
   **My projects**, in the details of a project. The person who set the cap and
   managers have it.
-- Only reports on the same HRS task conflict in time. Different HRS tasks may
-  overlap, and one task may have several separate blocks in a day, including
-  back-to-back ones. A row that overlaps or duplicates a report already in
-  HRS for the same task starts unticked and cannot be sent until its times or
-  task change. When a day has no free time left, a suggested time may overlap
-  a different task, never the same task or an entry whose task is unknown.
+- Different HRS tasks may overlap, and one task may have several separate blocks
+  in a day, including back-to-back ones. When you write the times yourself, a
+  row that overlaps a report of the same HRS task starts unticked and cannot be
+  sent until its times or task change. A suggested time may overlap the same
+  task when the day has no other place for it, also after you changed it, and
+  the row says **overlaps the same task**. A row like a report that HRS already
+  has on that day, with the same task, length and comment, starts unticked and
+  says **already in HRS**. Tick it to add it all the same. `another 2 hours of
+  Acme` starts ticked.
 - Sending several rows asks for one confirmation showing the number of
   reports and the total hours. Rows are sent one at a time. Sending stops at
   the first problem and nothing is retried automatically. A day that was
@@ -135,11 +142,12 @@ does.
   logged is removed and a line on the Log screen says so.
 - **Fill** and the unreported meetings on the Log screen open the same review
   list. Fill lists every past workday of the month that is below its HRS
-  minimum, with exactly the missing hours; today, holidays and future days are
-  never in it. The task is asked once for the whole list. Text that was not
-  saved yet is replaced only after you confirm it. Typed as a sentence it takes
-  its own days: `fill my missing hours with Acme until the 15th` begins on the
-  1st of that month, and `except the 13th` leaves that day out.
+  minimum, with exactly the missing hours, by 18:00; today, holidays and
+  future days are never in it. The task is asked once for the whole list. Text
+  that was not saved yet is replaced only after you confirm it. Typed as a
+  sentence it takes its own days: `fill my missing hours with Acme until the
+  15th` begins on the 1st of that month, and `except the 13th` leaves that day
+  out.
 - **Manual report** remains available for the full form and is independent of
   Smart Log.
 

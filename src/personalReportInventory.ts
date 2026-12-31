@@ -97,12 +97,14 @@ function restoreAttribution<T extends Incoming>(rows:T[], existing:Saved[], acto
     // A restored catalog may name the *base* task's project. That isn't
     // evidence that a verified Jira-backed route should be removed.
     const same = sameAs(row,peers)
-    const slots = row.from_time ? peers.filter(old=>old.from_time === row.from_time) : []
+    // Two reports of one task can begin at the same time. One that is still there as it was says nothing about this one.
+    const slots = row.from_time ? peers.filter(old=>old.from_time === row.from_time && !rows.some(r=>scope(r)===scope(row) && exact(old,r))) : []
     if (!fallback && !same.length && !slots.length && (row.from_time || !timed(row))) {
       // A different slot is an addition only if each old linked row is still
-      // represented. A move vs. a delete-and-add needs explicit attribution.
+      // represented, and not by another one that begins at the same time.
+      // A move vs. a delete-and-add needs explicit attribution.
       const day = rows.filter(r=>scope(r)===scope(row))
-      if (linked.every(old=>row.from_time && old.from_time ? day.some(r=>r.from_time===old.from_time)
+      if (linked.every(old=>row.from_time && old.from_time ? day.some(r=>r.from_time===old.from_time && (exact(old,r) || !found(r)))
         : day.filter(r=>equal(r,old)).length >= linked.filter(o=>equal(o,old)).length)) return payload
     }
     const old = same.length === 1 ? same[0] : !fallback && slots.length === 1 ? slots[0] : null
@@ -118,7 +120,7 @@ function restoreAttribution<T extends Incoming>(rows:T[], existing:Saved[], acto
       const prefix = ['hrs',row.employee_id,row.report_date,row.task_id].join('|') + '|'
       const route = (r:Incoming) => prefix + folded(r.customer).slice(0,80)+'|'+folded(r.project).slice(0,80)+'|'
       if (!row.id.startsWith(route(row)) || !old.id.startsWith(route(old)) ||
-          rows.filter(r=>scope(r)===scope(row) && r.from_time===old.from_time).length!==1) {
+          rows.filter(r=>scope(r)===scope(row) && r.from_time===old.from_time && !found(r)).length!==1) {
         review.add(scope(row))
         return payload
       }

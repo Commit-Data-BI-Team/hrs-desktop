@@ -14,6 +14,8 @@ export type ExactEdit = {
   from:string; to:string; minutes:number; comment:string
   /** The value of its new task in the form. */
   option:string
+  /** Nobody named these hours. */
+  loose?:boolean
 }
 // A Smart Log sentence classified as a change to an existing report. exact = what an engine read in it: one or several reports of this day.
 export type EditRequest = {date:string; instruction:string; selector:string; note?:string; exact?:ExactEdit[]}

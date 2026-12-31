@@ -6,7 +6,8 @@ export type DayRow = {
   reporting_mode?: string
 }
 type Timed = { from: string; to: string }
-export type DayGuard = { before: (DayRow & Timed)[]; session: string }
+/** overlap: nobody named the hours of what is new on this day, so on a full day they may lie over a report of the same task. */
+export type DayGuard = { before: (DayRow & Timed)[]; session: string; overlap?: boolean }
 export const DAY_CHANGED = 'HRS_DAY_CHANGED: This day changed in HRS. Look at it again and repeat the step.'
 export const DAY_OTHER = 'HRS_DIFFERENT: This day was not saved as you sent it. HRS has other hours for it now, so look at them first.'
 const BAD_TIME = 'HRS did not send the times of this report. Open the day again.'
@@ -147,8 +148,8 @@ export function withTimes<T extends DayRow>(rows: T[], details: unknown[]): T[] 
 }
 // before: the day as HRS holds it. What overlaps there already can only be repaired when the day may be written,
 // so only a report whose task or times are not in it is refused.
-export function assertValidDay(rows: DayRow[], before: DayRow[] = []) {
-  const held = before.map(slotKey)
+export function assertValidDay(rows: DayRow[], before: DayRow[] = [], overlap = false) {
+  const held = before.map(row => ({ row, key: slotKey(row) }))
   const slots = rows.flatMap(row => {
     if (!Number.isSafeInteger(row.taskId) || row.taskId < 1) throw Error(BAD_TIME)
     if (durationOnly(row)) {
@@ -158,13 +159,17 @@ export function assertValidDay(rows: DayRow[], before: DayRow[] = []) {
     }
     if (!row.from || !row.to ||
         !validRange(row, {from: row.from, to: row.to})) throw Error(BAD_TIME)
-    const i = held.indexOf(slotKey(row))
+    const key = slotKey(row), i = held.findIndex(old => old.key === key)
     if (i >= 0) held.splice(i, 1)
     return [{ taskId: row.taskId, from: minutes(row.from), to: end(row.to), added: i < 0 }]
   })
+  type Slot = typeof slots[number]
+  // A report that only became shorter takes no time that it did not have.
+  const shorter = (a: Slot) => held.some(({ row }) => row.taskId === a.taskId && !durationOnly(row) && minutes(row.from) <= a.from && a.to <= end(row.to))
   // Different HRS tasks may share or overlap a range. Only the same task
   // collides, and an exact duplicate is the plainest same-task overlap.
-  if (slots.some((a, i) => slots.some((b, j) => i !== j && a.added && a.taskId === b.taskId && a.from < b.to && b.from < a.to)))
+  if (slots.some(a => a.added && slots.some(b => b !== a && a.taskId === b.taskId && a.from < b.to && b.from < a.to &&
+    ((a.from === b.from && a.to === b.to) || !(overlap || shorter(a))))))
     throw Error('This time overlaps another report.')
 }
 // HRS lets people write more on its website. A day is sent back whole, so what stands there goes back as it is.

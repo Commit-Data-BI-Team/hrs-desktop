@@ -41,10 +41,10 @@ test('two entries share one day without wasting the gap',()=>{
     expect(out.map(r=>r.suggested)).toEqual([true,true])
     valid(out)
   }
+  // Twelve hours are more than the day has. The third one lies over the others instead of behind them in the evening.
   const three = placeSlots([row(D[0],240),row(D[0],240),row(D[0],240)],days('free'),seeded(3))
-  expect(three.filter(r=>r.suggested)).toHaveLength(2)
-  expect(three.filter(r=>r.noSlot)).toEqual([{...row(D[0],240),noSlot:true}])
-  valid(three)
+  expect(three.every(r=>r.suggested && !r.noSlot)).toBe(true)
+  three.forEach(r=>valid([r]))
 })
 
 test('explicit rows stay fixed and are placed around, even when later in input',()=>{
@@ -60,12 +60,61 @@ test('occupied entries are avoided and exact remainders kept',()=>{
   expect(placeSlots([row(D[0],75)],days('free'),()=>0.999)[0]).toMatchObject({from:'16:45',to:'18:00',suggested:true})
 })
 
-test('blocked, unavailable or invalid days flag noSlot and invent nothing',()=>{
-  flagged([row(D[0],60),row(D[0],540,'09:00','18:00')],days('free'))
+test('unavailable or invalid days flag noSlot and invent nothing',()=>{
   flagged([row(D[0],60)],days('occupied'))
   flagged([row(D[0],60)],{[D[0]]:{occupied:[{from:'12:00',to:'11:00'}]}})
-  flagged([row(D[0],60)],{[D[0]]:{occupied:[{from:'09:00',to:'17:15'}]}})
-  flagged([row(D[0],600)],days('free'))
+  flagged([row(D[0],0)],days('free'))
+  // More than eighteen hours do not end at six in any way.
+  flagged([row(D[0],1095)],days('free'))
+})
+
+test('what the app chooses ends at six, however full the day is and whoever it is for',()=>{
+  const other = [{taskId:202,from:'09:00',to:'18:00'}], own = [{taskId:101,from:'09:00',to:'18:00'}], open = [{from:'09:00',to:'18:00'}]
+  const split = [{taskId:101,from:'09:00',to:'12:00'},{taskId:202,from:'12:00',to:'15:30'},{taskId:101,from:'15:30',to:'18:00'}], late = [{taskId:101,from:'09:00',to:'17:15'},{taskId:202,from:'17:15',to:'21:00'}]
+  for (const occupied of [other,own,open,split,late]) for (const minutes of [60,180,190,475]) for (const tasks of [TASK_OF,{}]) for (const random of [()=>0,()=>0.999,seeded(5)]) {
+    const [r] = placeSlots([row(D[0],minutes)],{[D[0]]:{occupied}},random,tasks)
+    expect(r, JSON.stringify([occupied,minutes])).toMatchObject({suggested:true})
+    valid([r])
+  }
+  // The same for several reports, which stand one behind the other as long as the day is long enough for them.
+  for (const occupied of [other,own,open,split,late]) for (const turn of [undefined,0]) {
+    const out = placeSlots([180,120,120].map((minutes,i)=>({...row(D[0],minutes),routeId:['r1','r2','zz'][i],turn})),{[D[0]]:{occupied}},seeded(9),TASK_OF)
+    expect(out.every(r=>r.suggested), JSON.stringify([occupied,turn])).toBe(true)
+    turn === undefined ? out.forEach(r=>valid([r])) : valid(out)
+  }
+})
+
+test('several reports on a full day keep their order, and lie over as little as possible',()=>{
+  const turns = (minutes:number[],occupied:object[],turn:number[] = [])=>placeSlots(minutes.map((d,i)=>({...row(D[0],d),routeId:i ? 'r2' : 'r1',turn:turn[i] ?? 0})),{[D[0]]:{occupied}} as Record<string,SmartDay>,()=>0,TASK_OF).map(r=>`${r.from}-${r.to}`)
+  const at = (from:string,to:string,taskId = 303)=>({taskId,from,to})
+  expect(turns([180,120],[at('09:00','18:00')])).toEqual(['09:00-12:00','12:00-14:00'])
+  // Three free hours for four: one hour is over the report before them.
+  expect(turns([120,120],[at('09:00','15:00')])).toEqual(['14:00-16:00','16:00-18:00'])
+  // The free hours in the morning and in the evening are used, too.
+  expect(turns([60,60,60],[at('10:00','17:00')])).toEqual(['09:00-10:00','10:00-11:00','17:00-18:00'])
+  // The second half of the day stays the second half.
+  expect(turns([270],[at('09:00','18:00')],[270])).toEqual(['13:30-18:00'])
+  expect(turns([270,270],[at('09:00','12:00')],[0,270])).toEqual(['09:00-13:30','13:30-18:00'])
+  // Its own task is left alone while there is any other place.
+  expect(turns([180],[at('09:00','12:00',101),at('12:00','18:00')])).toEqual(['12:00-15:00'])
+})
+
+test('its own task is overlapped only when nothing else is left, and never at the very same time',()=>{
+  const place = (minutes:number,occupied:object[],random = ()=>0)=>{ const [r] = placeSlots([row(D[0],minutes)],{[D[0]]:{occupied}} as Record<string,SmartDay>,random,TASK_OF); return r.noSlot ? 'none' : `${r.from}-${r.to}` }
+  // Two free hours for three: one hour is over its own task.
+  expect(place(180,[{taskId:101,from:'09:00',to:'16:00'}])).toBe('15:00-18:00')
+  // Rather all three hours over another task than one minute over its own.
+  for (const random of [()=>0,()=>0.999]) expect(place(180,[{taskId:101,from:'09:00',to:'13:00'},{taskId:202,from:'13:00',to:'16:00'},{taskId:101,from:'17:00',to:'18:00'}],random)).toMatch(/^1[34]:/)
+  // The same task from nine to six is there already.
+  expect(place(540,[{taskId:101,from:'09:00',to:'18:00'}])).toBe('none')
+  for (const random of [()=>0,()=>0.3,()=>0.6,()=>0.999]) expect(place(180,[{taskId:101,from:'09:00',to:'12:00'},{taskId:101,from:'12:00',to:'15:00'},{taskId:101,from:'15:00',to:'18:00'}],random)).not.toMatch(/^(09|12|15):00/)
+})
+
+test('more than nine hours end at six and begin earlier',()=>{
+  const first = (minutes:number,day:SmartDay)=>{ const [r] = placeSlots([row(D[0],minutes)],{[D[0]]:day},()=>0.5,TASK_OF); return `${r.from}-${r.to}` }
+  expect(first(600,'free')).toBe('08:00-18:00')
+  expect(first(605,'free')).toBe('07:45-17:50')
+  expect(first(720,{occupied:[{taskId:202,from:'10:00',to:'19:00'}]})).toBe('06:00-18:00')
 })
 
 test('holiday, unknown and missing days are left untouched',()=>{
@@ -86,7 +135,7 @@ test('free time is still preferred when HRS tasks are known',()=>{
   expect(placeSlots([row(D[0],190)],busy,()=>0,TASK_OF)[0]).toMatchObject({from:'13:15',to:'16:25',suggested:true})
 })
 
-test('a full day may overlap a different known HRS task, never the same or an unknown one',()=>{
+test('a full day may overlap a different known HRS task, and its own reports stand beside each other',()=>{
   const [a,b] = placeSlots([row(D[0],240),via(row(D[0],240),'r1b')],full(202),seeded(3),TASK_OF)
   for (const r of [a,b]) {
     expect(r.suggested).toBe(true)
@@ -96,10 +145,6 @@ test('a full day may overlap a different known HRS task, never the same or an un
   }
   // Two routes of HRS task 101 still never overlap each other.
   expect(mins(a.to) <= mins(b.from) || mins(b.to) <= mins(a.from)).toBe(true)
-  expect(placeSlots([row(D[0],60)],full(101),()=>0,TASK_OF)).toEqual([{...row(D[0],60),noSlot:true}])
-  expect(placeSlots([row(D[0],60)],full(),()=>0,TASK_OF)).toEqual([{...row(D[0],60),noSlot:true}])
-  expect(placeSlots([via(row(D[0],60),'zz')],full(202),()=>0,TASK_OF)).toEqual([{...via(row(D[0],60),'zz'),noSlot:true}])
-  expect(placeSlots([row(D[0],60)],full(202),()=>0)).toEqual([{...row(D[0],60),noSlot:true}])
 })
 
 test('an explicit row of another task can be overlapped only when nothing is free',()=>{
@@ -107,8 +152,6 @@ test('an explicit row of another task can be overlapped only when nothing is fre
   const out = placeSlots([row(D[0],60),fixed],days('free'),()=>0,TASK_OF)
   expect(out[0]).toMatchObject({from:'09:00',to:'10:00',suggested:true})
   expect(out[1]).toEqual(fixed)
-  // The same HRS task reached through another route id stays blocked.
-  expect(placeSlots([row(D[0],60),via(fixed,'r1b')],days('free'),()=>0,TASK_OF)[0]).toEqual({...row(D[0],60),noSlot:true})
 })
 
 test('an unavoidable overlap with another task is kept as small as possible',()=>{

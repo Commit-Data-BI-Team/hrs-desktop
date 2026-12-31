@@ -214,6 +214,48 @@ for (const place of ['on the Log screen', 'on another tab', 'in a hidden window'
   }))
 }
 
+test('three hours on full days are saved inside the day, over the same customer and over another one', async () => run(async ({ page, fake, set }) => {
+  const held = (taskId: number, from: string, to: string, hours_HHMM: string) => ({ taskId, from, to, hours_HHMM, comment: 'earlier work' })
+  const full = [[held(101, '09:00', '18:00', '09:00')], [held(102, '09:00', '18:00', '09:00')], [held(101, '09:00', '13:00', '04:00'), held(102, '13:00', '17:00', '04:00')]]
+  await set({ saved: Object.fromEntries(full.map((reports, i) => [days[i], reports])) })
+  await preview(page, `Acme 3 hours each day from ${days[0]} to ${days[2]}, slides`)
+  await expect(page.locator('.sbp-row')).toHaveCount(3)
+  await expect(page.locator('.sbp-tag')).toHaveText(['overlaps the same task', 'overlaps other work', 'overlaps other work'])
+  await tab(page, 'Log 3 reports').click()
+  await expect(page.getByText('All 3 reports saved.', { exact: true })).toBeVisible({ timeout: 20_000 })
+  const { saved, sent } = await fake(), hour = (time: string) => Number(time.slice(0, 2)) + Number(time.slice(3)) / 60
+  expect(sent).toEqual(days.slice(0, 3))
+  full.forEach((reports, i) => {
+    const rows = saved[days[i]].map(({ taskId, from, to, comment }) => ({ taskId: Number(taskId), from, to, comment }))
+    // What was there is still there, and the new report is three hours of the working day.
+    for (const { taskId, from, to, comment } of reports) expect(rows).toContainEqual({ taskId, from, to, comment })
+    const [added, ...none] = rows.filter(row => row.comment === 'slides')
+    expect([added.taskId, hour(added.to) - hour(added.from), none.length, rows.length]).toEqual([101, 3, 0, reports.length + 1])
+    expect(hour(added.from)).toBeGreaterThanOrEqual(9)
+    expect(hour(added.to)).toBeLessThanOrEqual(18)
+  })
+  // Rather over another customer than over its own report.
+  expect(saved[days[2]].find(row => row.comment === 'slides')).toMatchObject({ from: '15:00', to: '18:00' })
+}))
+
+test('one hour more for a report until six is saved inside the day, and not over the other report of its task', async () => run(async ({ page, fake, set }) => {
+  const earlier = { taskId: 101, from: '14:00', to: '15:00', hours_HHMM: '01:00', comment: 'earlier work' }
+  await set({ saved: { [days[0]]: [earlier] } })
+  await preview(page, `${days[0]} Acme 15-18, slides`)
+  await expect(panel(page).getByLabel('End', { exact: true })).toHaveValue('18:00')
+  const change = panel(page).getByLabel('Change it')
+  await change.fill('add an hour')
+  await change.press('Enter')
+  await expect(page.locator('.sbp-row')).toHaveCount(1)
+  await expect(page.locator('.sbp-tag')).toHaveText(['has reports'])
+  await panel(page).getByRole('button', { name: 'Log work', exact: true }).click()
+  await expect(page.getByText('1 report saved.', { exact: true })).toBeVisible({ timeout: 20_000 })
+  const [added] = (await fake()).saved[days[0]].filter(row => row.comment === 'slides')
+  // Four free hours are left in front of the other one.
+  expect(added.from >= '09:00' && added.to <= '14:00', JSON.stringify(added)).toBe(true)
+  expect(dayjs(`${days[0]}T${added.to}`).diff(`${days[0]}T${added.from}`, 'minute')).toBe(240)
+}))
+
 test('text and draft survive another tab, a hidden window, a calendar day and the manual report', async () => run(async ({ app, page, fake }) => {
   const sentence = `${days[1]} Acme 9-11, prepared slides`
   const kept = async () => {

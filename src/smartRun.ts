@@ -1,4 +1,4 @@
-import { checked, differs, following, heldOn, joinDays, len, niceDate, review, savedCount, type Batch, type RowStat } from './smartBatch'
+import { checked, differs, following, heldOn, joinDays, len, niceDate, review, savedCount, settled, type Batch, type Item, type RowStat } from './smartBatch'
 import type { Route, SmartFill } from './smartLog'
 import { DEFAULT_WORK_NOTE } from './smartNote'
 import { REPORT_SAVED, saveProblem, unconfirmedText } from './reportEditRow'
@@ -9,8 +9,11 @@ import type { SmartStore } from './smartStore'
 // hidden window, with the tasks that were reviewed, and leaves its result in the store. Going on never depends on a
 // timer or an animation frame, because a hidden window slows both down.
 
-/** due = the lengths of the reports that the day holds just before this one, as reviewed and saved by the list itself. */
-export type SmartRowFill = SmartFill & { meeting?: string; due?: number[] }
+/**
+ * due = the lengths of the reports that the day holds just before this one, as reviewed and saved by the list itself.
+ * overlap = it lies over a report of its own task, because the day had no free place for hours that nobody named.
+ */
+export type SmartRowFill = SmartFill & { meeting?: string; due?: number[]; overlap?: boolean }
 /** wait = nothing was sent, because the app is busy with something that ends by itself. The same report may be asked again. */
 export type SaveAnswer = { saved: boolean; warning?: string; wait?: boolean }
 export type SmartApi = {
@@ -103,7 +106,9 @@ export async function saveBatch(store: SmartStore, api: SmartApi, routes: Route[
   if (store.get().busy || !start || start.phase !== 'edit') return
   const { chosen, hint } = review(start, routes)
   // The reviewed task travels with its row. Lists that change later cannot redirect or lose it.
-  const rows = chosen.flatMap(({ i, it, route }) => (route ? [{ i, it, route }] : []))
+  // On each day the named hours come first: after a stop the others still find a place beside them, and not the other way round.
+  const day = (it: Item) => chosen.findIndex((v) => v.it.date === it.date), open = (it: Item) => Number(!!it.loose && !it.fixed)
+  const rows = chosen.flatMap(({ i, it, route, twice }) => (route ? [{ i, it, route, twice }] : [])).sort((a, b) => day(a.it) - day(b.it) || open(a.it) - open(b.it))
   if (hint || !rows.length || rows.length !== chosen.length) return
   const account = api.account()
   let stat: Record<number, RowStat> = Object.fromEntries(rows.map(({ i }) => [i, 'not sent']))
@@ -121,17 +126,17 @@ export async function saveBatch(store: SmartStore, api: SmartApi, routes: Route[
   const moved = asked.filter((date) => differs(start.days?.[date], fresh?.[date]))
   if (moved.length && api.account() === account) return store.set({
     busy: '', error: `${moved.map(niceDate).join(', ')} changed in HRS after this list was made. Nothing was sent. Rows of ${moved.length === 1 ? 'that day are' : 'those days are'} unticked: check them, then log the rest.`,
-    batch: { ...start, days: { ...start.days, ...fresh }, items: start.items.map((it) => (moved.includes(it.date) ? { ...it, on: false } : it)), touched: true }
+    batch: settled({ ...start, days: { ...start.days, ...fresh }, items: start.items.map((it) => (moved.includes(it.date) ? { ...it, on: false } : it)), touched: true }, routes)
   })
   // The list takes its time, and a day can be reported elsewhere before its turn comes.
   const due = Object.fromEntries(asked.map((date) => [date, heldOn(start.days?.[date])]))
-  for (const { i, it, route } of rows) {
+  for (const { i, it, route, twice } of rows) {
     await api.settle()
     gone = api.account() !== account
     if (gone) break
     stat = { ...stat, [i]: 'saving…' }
     show()
-    const fill: SmartRowFill = { route, date: it.date, from: it.from, to: it.to, comment: it.comment.trim(), suggestedTime: !!it.suggested, due: due[it.date] }
+    const fill: SmartRowFill = { route, date: it.date, from: it.from, to: it.to, comment: it.comment.trim(), suggestedTime: !!it.suggested && !it.more, due: due[it.date], ...(twice ? { overlap: true } : {}) }
     const answer = await send(api, it.meeting ? { ...fill, meeting: it.meeting } : fill, account), raw = tidy(answer.raw)
     stat = { ...stat, [i]: answer.stat }
     due[it.date] = due[it.date]?.concat(len(it))

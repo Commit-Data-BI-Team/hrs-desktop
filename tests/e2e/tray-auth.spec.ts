@@ -610,6 +610,8 @@ test('a sign-in that HRS ends while the app runs is renewed at once, in plain wo
     expect((await mock()).calls.autoLogin).toBe(2)
 
     await release('autoLogin')
+    // On the last days of a month the week of the same day in the next one has no reports.
+    await page.getByRole('button', { name: 'Whole month', exact: true }).click()
     await expect(page.locator('.tray-day-button.has-reports').first()).toBeVisible()
     await expect(page.getByText(/AUTH_REQUIRED|remote method|Session expired/)).toHaveCount(0)
     await expect(page.getByLabel('Describe work')).toHaveValue('a sentence that is not finished')

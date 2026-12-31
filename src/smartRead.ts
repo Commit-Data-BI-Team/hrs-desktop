@@ -10,7 +10,7 @@ import { DAY_WORD, EN, HE, isLeftOut, leavesOut, monthRuns, namesDays, unclearOu
 import { leftDays, loneDay, lostAbsence, openLines, openStart, saidRun, theRest, twoWays } from './smartEntries'
 import { holdWords, takesBreak, wholeRun } from './smartHold'
 import { openLength, writeHours } from './smartHours'
-import { LIST_MAX, ONE_MORE, type ListRow } from './smartRequest'
+import { LIST_MAX, oneMore, type ListRow } from './smartRequest'
 import { customerRoutes, namesCustomer, suggestDraft, type Route } from './smartLog'
 import { LINE_LIMIT, SENTENCE_LIMIT, type DraftHints } from './smartLogContract'
 import { cutNote, DEFAULT_WORK_NOTE, plainText } from './smartNote'
@@ -166,9 +166,9 @@ export async function readSentence(typed: string, reader: Reader, current: () =>
   const split = openHours(typed, line => cutNote(line).body, reader.routes) ? null : readShares(typed, reader.ctx.today, reader.routes)
   if (split && !('text' in split)) return 'error' in split ? no(split.error) : { kind: 'ask', ask: { mode: 'plan', base: typed, ...split } }
   const shared = split && await readParts(typed, split.text, split.shares, reader, current), got = shared || !current() ? shared : await readWhole(typed, reader, current)
-  if (got?.kind !== 'rows' || !ONE_MORE.test(typed)) return got
+  if (got?.kind !== 'rows' || !oneMore(typed, '')) return got
   const about = wordsFor(typed, reader.routes)
-  return { ...got, rows: got.rows.map(row => ONE_MORE.test(about(row)) ? { ...row, more: true } : row) }
+  return { ...got, rows: got.rows.map(row => oneMore(about(row), row.comment) ? { ...row, more: true } : row) }
 }
 /** What the text says about each report. Its comments say nothing about the hours. */
 function wordsFor(typed: string, routes: Route[]) {
@@ -364,7 +364,7 @@ function inTheDay(next: PlanRow[], rows: ListRow[], typed: string, { ctx, days, 
     // Its report before the change. Two of them can begin or end at the same time, so the one that is most like it.
     const like = (o: ListRow) => 3 * Number(o.routeId === row.routeId) + 2 * (Number(o.date === row.date) + Number(o.from === row.from) + Number(o.to === row.to))
     const old = rows.filter(o => o.from && (o.from === row.from || o.to === row.to)).sort((a, b) => like(b) - like(a))[0] as ListRow | undefined
-    const { suggested, loose, fixed } = old ?? {}, words = about(row), more = old ? !!old.more : ONE_MORE.test(words), stays = old?.from === row.from && old.to === row.to
+    const { suggested, loose, fixed } = old ?? {}, words = about(row), more = old ? !!old.more : oneMore(words, row.comment), stays = old?.from === row.from && old.to === row.to
     if (!row.from) return more ? { ...row, more } : row
     if (!stays && namesHours(row, words, !!old && old.date !== row.date)) return row
     // The report of a meeting begins when the meeting began, however long it took.

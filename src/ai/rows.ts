@@ -5,7 +5,7 @@ import { aliasKey } from '../smartCustomerAliases'
 import { customerRoutes, type Route } from '../smartLog'
 import { DEFAULT_WORK_NOTE, plainText } from '../smartNote'
 import { shift } from '../smartPlan'
-import { LIST_MAX, ONE_MORE, type ListRow } from '../smartRequest'
+import { LIST_MAX, oneMore, type ListRow } from '../smartRequest'
 import type { VMeeting, VReport } from '../smartV2Types'
 import type { Guess, Step, StepEdit, StepRow, Table } from './contract'
 import { byNumber, type Facts } from './facts'
@@ -198,7 +198,7 @@ export function rowsOf(step: Step, facts: Facts, said: string, { lately = said, 
     return {
       date: row.date, from: times.from, to: times.to, comment: wholeOf(row.comment, facts) || meeting?.subject.trim() || DEFAULT_WORK_NOTE, routeId: route?.id ?? '', defaultHours: false,
       ...(!times.from ? { durationMinutes: times.minutes, ...drawn } : times.chosen ? { suggested: true, loose: true } : {}),
-      ...(ONE_MORE.test(row.said) ? { more: true } : {}),
+      ...(oneMore(row.said, row.comment) ? { more: true } : {}),
       // The tasks of this customer are offered above the list as long as it is not certain which one is meant.
       ...(open && customer ? { customerName: customer, candidateIds: own.map(({ id }) => id) } : {}),
       ...(!customer && row.customer.trim() ? { aliasSource: row.customer.trim() } : {}),

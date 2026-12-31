@@ -51,9 +51,17 @@ const OTHER_NUMBERS = new RegExp([
 ].join('|'), 'giu')
 const CLOCK = new RegExp(String.raw`(?<![\d.:/a-z_])([01]?\d|2[0-4])(?:([:.]?)([0-5]\d)(?::[0-5]\d(?!\d))?)?(?:\s+ו(חצי|רבע))?(?![\d%/]|[:.]\d|(?!\s*[ap]\.?m\b)[a-z])|(?<!\p{L})[ומבלכ]{0,2}(${SPOKEN_HOUR})(?!\p{L})`, 'giu')
 // Before or behind a number that can only be a time of the day. "Search 7, prices 19" is a length, or anything else.
-const FROM = /(?:(?<!\p{L})(?:ו?בין(?:\s+ה?שעות)?|ו?מ(?:ה?שעה)?|ו?אחרי(?:\s+ה?שעה)?|החל\s+מ(?:ה?שעה)?|(?:ו?(?:התחלתי|התחלנו|התחיל[הו]?|מתחיל[א-ת]*|תתחיל[יו]?)|ה?התחלה)(?:\s+ב(?:שעה)?)?)|\b(?:between|from|after|since|(?:start(?:s|ed|ing)?|beg[aiu]n(?:s|ning)?)(?:\s+(?:at|from|around|about))?))\s*[-־:]?\s*$/iu
-const UNTIL = /(?:(?<!\p{L})(?:ו?(?:עד|לפני)(?:\s+ל?ה?שעה)?|ו?(?:סיימתי|סיימנו|סיי[םמ][הו]?|מסיי[םמ][א-ת]*|תסיי[םמ][יו]?|נגמרה?|הסתיי[םמ][הו]?|ה?סיום)(?:\s+ב(?:שעה)?)?)|\b(?:before|(?:until|till|to|by)(?:\s+(?:about|around))?|(?:finish(?:ed|es|ing)?|end(?:s|ed|ing)?|stop(?:s|ped)?)(?:\s+(?:at|by|around|about))?))\s*[-־:]?\s*$|\d\s*[-–—]\s*$/iu
-const AT = /(?:(?<!\p{L})[ובלמכ]{0,2}(?:ה?שעה|סביב(?:ות)?(?:\s+ה?שעה)?|לקראת(?:\s+ה?שעה)?|(?:רבע|עשרה|חמישה|עשרים)\s+ל)|\b(?:at|around|past|about))\s*[-־]?\s*$/iu, QUARTER = /(?:(?<!\p{L})[ובמלכ]{0,2}רבע\s+ל|\bquarter\s+to)\s*[-־]?\s*$/iu
+const FROM = /(?:(?<!\p{L})(?:ו?בין(?:\s+ה?שעות)?|ו?מ(?:ה?שעה)?|ו?אחרי(?:\s+ה?שעה)?|החל\s+מ(?:ה?שעה)?|(?:ו?(?:התחלתי|התחלנו|התחיל[הו]?|מתחיל[א-ת]*|תתחיל[יו]?)|ה?התחלה)(?:\s+ב(?:שעה)?)?)|\b(?:between|from|after|since|as\s+of|(?:scheduled|planned|booked|set)\s+(?:for|at|to)|(?:start(?:s|ed|ing)?|beg[aiu]n(?:s|ning)?)(?:\s+(?:at|from|around|about|time))?))\s*[-־:]?\s*$/iu
+const UNTIL = /(?:(?<!\p{L})(?:ו?(?:עד|לפני)(?:\s+ל?ה?שעה)?|ו?(?:סיימתי|סיימנו|סיי[םמ][הו]?|מסיי[םמ][א-ת]*|תסיי[םמ][יו]?|נגמרה?|הסתיי[םמ][הו]?|ה?סיום)(?:\s+ב(?:שעה)?)?)|\b(?:before|(?:until|till?|to|by)(?:\s+(?:about|around))?|(?:finish(?:ed|es|ing)?|end(?:s|ed|ing)?|stop(?:s|ped)?)(?:\s+(?:at|by|around|about|time))?))\s*[-־:]?\s*$|\d\s*[-–—]\s*$/iu
+const AT = /(?:(?<!\p{L})[ובלמכ]{0,2}(?:ה?שעה|סביב(?:ות)?(?:\s+ה?שעה)?|לקראת(?:\s+ה?שעה)?|(?:רבע|עשרה|חמישה|עשרים)\s+ל)|\b(?:at|around|past|about)|@)\s*[-־]?\s*$/iu, QUARTER = /(?:(?<!\p{L})[ובמלכ]{0,2}רבע\s+ל|\bquarter\s+to)\s*[-־]?\s*$/iu
+/** "Until 8 meetings with the team" is an hour as well, where "at 8" would be one. */
+const ENDS = /(?:(?<!\p{L})ו?(?:עד|לפני)(?:\s+ל?ה?שעה)?|\b(?:until|till?|before|by))\s*[-־]?\s*$/iu
+/** "עד בערך 8", "until almost 8", "from just before 6": how exact an hour is says nothing about what it is. */
+const ROUGHLY = ['', '(?:(?:just|shortly|right|soon|slightly|some\\s*time|a\\s+(?:bit|little))\\s+)?(?:after|before|past)|'].map(more => new RegExp(String.raw`(?<!\p{L})([ובלמכ]{0,2})[-־]?(?:(?:${more}בערך|כמעט|לערך|אולי|נגיד|לפחות|בדיוק|about|around|almost|nearly|roughly|approx(?:imately|\.)?|circa|maybe|perhaps|probably|exactly|at\s+least|like|say)\s+)+(?=[ובלמכ]{0,2}[-־]?\s*$)`, 'iu'))
+/** ב-7, מ-5. */
+const BESIDE = /(?<!\p{L})[ובלמכ]{1,2}[-־]?\s*$/u
+/** The words in front of an hour, without those. "About 5" and "before 9" stay as they are. */
+const leading = (before: string) => [before, ...ROUGHLY.map(words => before.replace(words, '$1'))].reduce((lead, words) => [FROM, UNTIL, AT, BESIDE].some(what => what.test(words)) ? words : lead)
 /** Its minutes in words: "half past six", "six thirty", "מעשרים לשבע", "שש ועשרים". */
 const PAST = /\b(?:(?:half|quarter|five|ten|twenty(?:[\s-]five)?)\s+(?:past|after|to|before)|\d{1,2}\s+past)\s*$|(?<!\p{L})[ובלמכ]{0,2}(?:רבע|עשרה|חמישה|עשרים)\s+(?:ל|אחרי)\s*[-־]?\s*$/iu
 const AND_MINUTES = /^[\s-]*(?:fifteen|twenty|thirty|forty|fifty)\b|^\s+ו(?:עשרה|עשרים|שלושים|ארבעים|חמישים|חמישה)(?!\p{L})/iu
@@ -61,11 +69,11 @@ const RANGE = /^\s*(?:[ap]\.?m\.?\s*)?(?:[-–—]\s*\d|(?:to|until|till|עד)\s
 /** Between the two hours of "between 18 and 22", "בין 18 ל-22". */
 const PAIR = /^\s*(?:[ap]\.?m\.?\s*)?(?:[-–—]|and|to|until|till|ו?עד|[ול])\s*[-־]?\s*$/iu
 /** "Between 2 systems", "מ-3 מקורות", "one of the tables": something is counted. */
-const COUNTED = new RegExp(String.raw`^\s+(?!שעתיים|ו(?:עשרים|שלושים|ארבעים|חמישים))(?:[א-ת]{2,}(?:ים|ות)|of|${ITS_KIND}(?!(?:this|his|its|is|was|has|does|status|always|across|process|access|business|analysis|focus|less|plus|towards)\b)[a-z]{2,}s|people|${HE_COUNTED}|איש|נפש)(?!\p{L})`, 'iu')
+const COUNTED = new RegExp(String.raw`^[^\S\n]+(?!שעתיים|ו(?:עשרים|שלושים|ארבעים|חמישים))(?:[א-ת]{2,}(?:ים|ות)|of|${ITS_KIND}(?!(?:this|his|its|is|was|has|does|status|always|across|process|access|business|analysis|focus|less|plus|towards)\b)[a-z]{2,}s|people|${HE_COUNTED}|איש|נפש)(?!\p{L})`, 'iu')
 /** Surely counted, also behind "at": "at 6 sites". "At 6 status call" and "ב-6 פגישות" are hours. */
-const LISTED = new RegExp(String.raw`^\s+(?:${EN_COUNTED}|of|${HE_COUNTED}|ה?(?:${HE_THINGS}))(?!\p{L})`, 'iu'), AT_EN = /\b(?:at|from|after|since|around|past)\s*$/i, MEET = /^\s+(?:פגישות|ישיבות|שיחות|הדרכות|ראיונות|דיונים)(?!\p{L})/u
-/** "בשעה 5 פגישות", "עד השעה 8": the word in front says that it is an hour. */
-const AN_HOUR = /(?<!\p{L})(?:[ובלמכ]{1,2}ה?שעה|(?:עד|אחרי|לפני|סביבות|לקראת)\s+ל?ה?שעה|השעה)\s*[-־]?\s*$/u
+const LISTED = new RegExp(String.raw`^[^\S\n]+(?:${EN_COUNTED}|of|${HE_COUNTED}|ה?(?:${HE_THINGS}))(?!\p{L})`, 'iu'), AT_EN = /\b(?:at|from|after|since|around|past)\s*$/i, MEET = /^[^\S\n]+(?:פגישות|ישיבות|שיחות|הדרכות|ראיונות|דיונים)(?!\p{L})/u
+/** "בשעה 5 פגישות", "עד השעה 8", "start time: 5": the word in front says that it is an hour. */
+const AN_HOUR = /(?:(?<!\p{L})(?:[ובלמכ]{1,2}ה?שעה|(?:עד|אחרי|לפני|סביבות|לקראת)\s+ל?ה?שעה|השעה)\s*[-־]?|\b(?:start|end)(?:ing)?\s+time\s*:?|\b(?:start|end):|@)\s*$/iu
 /** The part of the day right behind an hour, "6 in the morning", "4 אחה"צ". */
 const MORNING = /^\s*(?:in\s+the\s+morning|this\s+morning|ב?בוקר|הבוקר|לפנות\s+בוקר)(?!\p{L})/iu, AT_NIGHT = /^\s*(?:at\s+night|tonight|ב?לילה)(?!\p{L})/iu
 const EVENING = /^\s*(?:(?:in\s+the|this)\s+(?:afternoon|evening)|[בה]?ערב|אחה["״]?צ|אחרי?\s+ה?צו?הרי?ים|ב?צו?הרי?ים)(?!\p{L})/iu
@@ -110,7 +118,7 @@ const MOVED_BY = new RegExp(String.raw`(?:${MOVED.source})(?:(?:\s+(?!and\b|ו)[
 /** To an earlier hour, also when nobody says by how much. */
 const EARLIER = /\b(?:earlier|sooner)\b|(?<!\p{L})(?:מוקדם\s+יותר|יותר\s+מוקדם|קודם|ל?הקדים|הקד(?:ם|ימי)|ת?קדימ[יו]|תקדים)(?!\p{L})/iu
 /** "Move it to 17:00", "מ-9 ל-17": the hour is the new start. */
-const MOVES = new RegExp(String.raw`${MOVED.source}|\b(?:moved|chang(?:e[ds]?|ing)|set|put|start(?:s|ed|ing)?|begin(?:s|ning)?|resched\w*)\b|(?<!\p{L})(?:ל?העבי?ר[יו]?|תעביר[יו]?|הועברה?|ת?שנ[היו]|לשנות|תתחיל[יו]?|ל?התחיל|ה?התחלה|נדח(?:ה|תה)|זזה?)(?!\p{L})`, 'iu')
+const MOVES = new RegExp(String.raw`${MOVED.source}|\b(?:mov(?:e[ds]|ing)|shift(?:s|ed|ing)|push(?:es|ed|ing)|chang(?:e[ds]?|ing)|set|put|start(?:s|ed|ing)?|begin(?:s|ning)?|resched\w*)\b|(?<!\p{L})(?:ל?העבי?ר[יו]?|תעביר[יו]?|הועברה?|ת?שנ[היו]|לשנות|תתחיל[יו]?|ל?התחיל|ה?התחלה|נדח(?:ה|תה)|זזה?)(?!\p{L})`, 'iu')
 /** On both sides of a customer. */
 const NAME = ['\u0002', '\u0003']
 /** "Sprint 18", "Postgres 18", "גרסה 21": the number belongs to the word in front of it. "Meeting with Dana 18" is an hour. */
@@ -125,23 +133,27 @@ const JOB = /^\s*(?:[ap]\.?m\.?\s+)?(?:jobs?|batch(?:es)?|cron|backups?|builds?|
  * part: it counts something or belongs to the word in front of it, "sprint 7". bare: that, or a number of which nobody means the evening.
  */
 function clocksIn(words: string) {
-  const text = words.replace(NOON, '12:00').replace(OTHER_NUMBERS, ' ')
+  const parts = words.replace(NOON, '12:00').replace(/(?<=\d)[\s-]?ish\b/gi, '').replace(OTHER_NUMBERS, '\u0001'), text = parts.replaceAll('\u0001', ' ')
   let end = 0, open = false
   return [...text.matchAll(CLOCK)].map(({ 0: all, 1: h, 2: mark, 3: m, 4: more, 5: spoken, index }) => {
-    const lead = spoken ? all.slice(0, all.length - spoken.length) : '', before = text.slice(Math.max(0, index - 24), index) + lead, after = text.slice(index + all.length, index + all.length + 40)
+    const lead = spoken ? all.slice(0, all.length - spoken.length) : '', before = leading(text.slice(Math.max(0, index - 40), index) + lead), after = text.slice(index + all.length, index + all.length + 40)
+    // The words right behind it, up to a length, a date or the end of the line: in "until 8 3 hours of Acme" nothing is counted.
+    const things = parts.slice(index + all.length, index + all.length + 40)
     const quarter = QUARTER.test(before), hour = spoken ? parseClock(spoken)! / 60 : Number(h)
     const half = /^\s*([ap])\.?m\b/i.exec(after)?.[1].toLowerCase() ?? (hour > 12 ? undefined : MORNING.test(after) ? 'a' : EVENING.test(after) ? 'p' : AT_NIGHT.test(after) ? hour >= 6 && hour < 12 ? 'p' : 'a' : undefined)
     const at = (spoken ? parseClock(spoken)! : Number(h) * 60 + Number(m ?? (more ? more === 'חצי' ? 30 : 15 : 0))) - (quarter ? 15 : 0)
-    const at19 = /(?<!\p{L})[ובלמכ]{1,2}[-־]?\s*$/u.test(before) || AT.test(before)
-    const alone = /(?:^|\n)\s*$/.test(before) && /^\s*(?:\n|$)/.test(after), counted = mark !== ':' && !half && !AN_HOUR.test(before) && !OCLOCK.test(after) && (AT_EN.test(before) ? LISTED : COUNTED).test(after) && !(at19 && MEET.test(after)), past = !counted && PAST.test(before), until = !counted && !quarter && !past && (UNTIL.test(before) || (open && PAIR.test(text.slice(end, index) + lead)))
+    const at19 = BESIDE.test(before) || AT.test(before), ends = ENDS.test(before)
+    const alone = /(?:^|\n)\s*$/.test(before) && /^\s*(?:\n|$)/.test(after), counted = mark !== ':' && !half && !AN_HOUR.test(before) && !OCLOCK.test(after) && (ends || AT_EN.test(before) ? LISTED : COUNTED).test(things) && !((at19 || ends) && MEET.test(things)), past = !counted && PAST.test(before), until = !counted && !quarter && !past && (UNTIL.test(before) || (open && PAIR.test(text.slice(end, index) + lead)))
     open = !counted && !until && (FROM.test(before) || RANGE.test(after))
     end = index + all.length
     // "Three tables" and "error 500" are no hours, "at three" and 5:00 are.
     const plain = spoken ? /[במל]$/.test(lead) || /\s/.test(spoken) : !!mark || !!more
     const exact = !!half || at >= 780, sure = !counted && (plain || quarter || past || until || open || alone || !!half || AT.test(before) || OCLOCK.test(after))
-    const owned = !at19 && (JOB.test(after) || (!sure && !mark && !more && OWNER.test(before))), part = counted ? at < 780 || !at19 || LISTED.test(after) : owned
+    // "ב-8 דוחות" can be both. When an engine begins right there, it is the hour.
+    const early = at19 && at >= 420 && at < OPEN && !LISTED.test(things), few = counted && at < 780
+    const owned = !at19 && ((!open && !until && JOB.test(things)) || (!sure && !mark && !more && OWNER.test(before))), part = counted ? !early && (few || !at19 || LISTED.test(things)) : owned
     // "4 tickets", "ב-6 תקלות" and "sprint 7" can be an hour of the day, but nobody means the evening with that. "ב-19 פגישות" does.
-    return { at: half === 'p' && at < 720 ? at + 720 : half === 'a' && at >= 720 ? at - 720 : at, exact, side: until ? 'to' : open ? 'from' : '', goal: until && /(?:\bto|(?<!\p{L})ל)\s*[-־]?\s*$/iu.test(before), sure, part, bare: part || (!counted && !exact && !sure && !at19), by: past || AND_MINUTES.test(after) ? 45 : sure ? STEP : 0 }
+    return { at: half === 'p' && at < 720 ? at + 720 : half === 'a' && at >= 720 ? at - 720 : at, exact, side: until ? 'to' : open ? 'from' : '', goal: until && /(?:\bto|(?<!\p{L})ל)\s*[-־]?\s*$/iu.test(before), sure, part, bare: few || part || (!counted && !exact && !sure && !at19), by: past || AND_MINUTES.test(after) ? 45 : sure ? STEP : 0 }
   })
 }
 type Clocks = ReturnType<typeof clocksIn>
@@ -173,12 +185,12 @@ const OF_WORK = new RegExp(String.raw`\b[Ll]ater\b|(?<!\b(?:[Ww]ork(?:ed|ing)?|[
   String.raw`\b(?:[Oo]vernight|[Oo]vertime|[Ee]nd[\s-]of[\s-](?:the\s+|my\s+)?day|[Nn]ight(?:ly)?|[Mm]idnight|[Ee]vening|[Mm]orning)\s+(?:jobs?|runs?|batch(?:es)?|builds?|loads?|process(?:es|ing)?|backups?|scripts?|etl|ETL|refresh(?:es)?|pipelines?|cron|` +
   String.raw`reports?|calculations?|rules?|polic(?:y|ies)|rates?|pay(?:ments?)?|modules?|logic|requests?|approvals?|tables?|dashboards?|data|tracking|balances?|reconciliations?|clos(?:e|ing)|files?|settlements?|summar(?:y|ies)|e?mails?|exports?|imports?|failures?|errors?|alerts?)\b)|` +
   String.raw`(?<!\p{L})(?:מערב|(?<!(?:לקראת|עד)\s)סוף\s+ה?יום|מאוחר\s+יותר|יותר\s+מאוחר|ה?(?:תהליך|תהליכי|ג['׳]?ובי?|גיבויי?|באצ['׳]?|סקריפטי?|עיבודי?)\s+ה?(?:לילה|ערב))(?!\p{L})`, 'gu')
-/** What the words of the person say about these times. */
-function heard(times: Times, words: string, clocks = clocksIn(words)): Said {
+/** What the words of the person say about these times. start: "to 17:00" is where it begins, whatever the word for the change is. */
+function heard(times: Times, words: string, clocks = clocksIn(words), start = MOVES.test(words)): Said {
   if (sideBySide(times, words)) return 'theirs'
   const said = inDay(times) ? words : words.replace(OF_WORK, ' ')
   const sure = clocks.filter(clock => clock.sure), parts = PARTS.filter(({ from, to, words: named }) => mins(times.from) < to && mins(times.to) > from && named.test(said))
-  const then = !parts.length ? '' : (late(times) ? parts.every(({ to }) => to <= CLOSE) : mins(times.from) < OPEN && parts.every(({ from }) => from > 0)) ? 'six' : 'near', start = MOVES.test(words), its = (clock: Clocks[number], by = 0) => ((clock.side !== 'to' || (clock.goal && start)) && hits(times.from, clock, by)) || (clock.side !== 'from' && hits(times.to, clock, by))
+  const then = !parts.length ? '' : (late(times) ? parts.every(({ to }) => to <= CLOSE) : mins(times.from) < OPEN && parts.every(({ from }) => from > 0)) ? 'six' : 'near', its = (clock: Clocks[number], by = 0) => ((clock.side !== 'to' || (clock.goal && start)) && hits(times.from, clock, by)) || (clock.side !== 'from' && hits(times.to, clock, by))
   if (asksRandom(words)) return sure.some(clock => its(clock)) ? 'theirs' : (sure.length && inDay(times)) || between(times, clocks) ? 'near' : then
   // Before nine and after six only an hour that was named counts, not one of something else.
   if (!inDay(times)) return clocks.some(clock => !(late(times) ? clock.bare : clock.part) && its(clock, clock.by)) ? 'theirs' : between(times, clocks) ? 'near' : then
@@ -193,6 +205,39 @@ function marked(routes: Route[], known: Iterable<string> = []) {
   const names = [...new Set([...full, ...words])].sort((a, b) => b.length - a.length)
   const NAMES = names.length ? new RegExp(String.raw`(?<![\p{L}\p{N}])([ובלמשהכ]{0,3})(${names.map(name => name.replace(/[^\p{L}\p{N}\s]/gu, '\\$&').replace(/\s+/g, '\\s+')).join('|')})(?![\p{L}\p{N}])`, 'giu') : null
   return (text: string) => NAMES ? text.replace(NAMES, `$1${NAME[0]}$2${NAME[1]}`) : text
+}
+/** The customers in some words, also by a part of their name. */
+function customersIn(routes: Route[]) {
+  const known = new Map<string, string[]>()
+  return (text: string) => {
+    const words = text.replace(/[\u0002\u0003]/g, ''), names = known.get(words) ?? [...new Set(customerRoutes(words, routes).map(route => route.customerName))]
+    known.set(words, names)
+    return names
+  }
+}
+const AND = /(\s+(?:and|&|plus)\s+|\s+ו[-־]?(?=\S))/iu
+/**
+ * The words in parts, each with the customers that it is about. "Extend Acme, Northwind and גלים until 19:00": a customer without
+ * an hour or a length of its own shares the ones of the next. ands: an "and" with a customer on both sides divides them as a comma does.
+ */
+function partsOf(words: string, who: (text: string) => string[], ands = false) {
+  const divided = (part: string) => {
+    const [first, ...more] = part.split(AND), out = [first]
+    for (let i = 0; i < more.length; i += 2) {
+      if (who(more[i + 1]).length && who(out[out.length - 1]).length) out.push(more[i + 1])
+      else out[out.length - 1] += more[i] + more[i + 1]
+    }
+    return out
+  }
+  return words.split(/[\n;]/).flatMap(line => {
+    let alone: string[] = []
+    return line.split(/,(?!\d)/).flatMap(part => ands ? divided(part) : [part]).map(part => {
+      const whose = new Set(who(part))
+      if (whose.size) for (const name of alone) whose.add(name)
+      alone = LENGTH.test(part) || clocksIn(part).length || PARTS.some(({ words }) => words.test(part)) ? [] : whose.size ? [...whose] : alone
+      return { part, whose }
+    })
+  })
 }
 /** The same length inside of the day: what goes on after six ends there, what begins before nine begins then. */
 const within = ({ from, to }: Range) => { const minutes = mins(to) - mins(from); return mins(from) < OPEN && minutes <= CLOSE - OPEN ? { from: hhmm(OPEN), to: hhmm(OPEN + minutes) } : bySix(minutes) }
@@ -214,13 +259,14 @@ const ONCE_MORE = /\b(?:same|like|as\s+(?:on|in|i)|again|once\s+more|copy|duplic
 const ALSO = /\b(?:also|too|as\s+well)\b|(?<!\p{L})ו?גם(?!\p{L})/iu
 /** Another report of the same hours, whatever its length is: "the same, but 3 hours", "on Monday only 3 hours". */
 const SAME_ONE = /\bsame\s*(?:$|[,.;]|(?:thing|hours|times?|again|as|but|on|for|today|yesterday|[a-z]+day)\b)|\b(?:only|just)\b|(?<!\p{L})(?:אותו\s+ה?דבר|אותן\s+ה?שעות|כנ["״]ל|ו?רק)(?!\p{L})/iu
+const SAME_HOURS = /\bsame\s+(?:hours|times?)\b|(?<!\p{L})[בל]?אות(?:ן|ם)\s+ה?(?:שעות|זמנים)(?!\p{L})/iu
 const LENGTH = new RegExp(String.raw`(?<![\p{L}\d])${MUCH}`, 'iu')
 /** What was done after another report: "then Acme", "continued with Acme", "next: 2 hours", "Acme 2 hours after that". "Continued the migration" and "the next sprint" are words of the work. */
 const LIGHT = String.raw`(?:i|we|did|had|was|were|went|moved|work(?:ed|ing)?|on|to|with|for|at|another|an?|the|some|more|also|עם|על|את|עוד|גם|היה|היו|יש|של|אצל|עבדתי|עשיתי|הייתי|לעבוד|לעבודה)`
 const LEADS = new RegExp(String.raw`(?:${NEXT.source})(?:[\s,:;–-]+${LIGHT}(?!\p{L}))*[\s,:;–-]*(?:[ובלמשהכ]{0,3}${NAME[0]}|${MUCH})|^(?:and\s+|ו)?(?!(?:next|breaks?|lunch|pause)\b)(?:${NEXT.source})|(?:${NEXT.source})[\s.!]*$|(?:\bafter|(?<!\p{L})ו?(?:אחרי|לאחר))\s+(?:the\s+)?[ובלמשהכ]{0,3}${NAME[0]}`, 'iu')
 const PARALLEL = /(?<!\p{L})(?:במקביל|חופפ\p{L}*|בו[-\s]?זמנית|באותו\s+ה?זמן|תוך\s+כדי)(?!\p{L})|\b(?:(?:in\s+)?parallel|at\s+the\s+same\s+time|simultaneous(?:ly)?|meanwhile|alongside|overlap\w*)\b/iu
-/** "Then" right in front of the words of a report. */
-const THEN = new RegExp(`(?:${NEXT.source})[\\s,;:–-]*$`, 'iu')
+/** "Then" right in front of the words of a report, also as a break of an hour. */
+const THEN = new RegExp(`(?:${NEXT.source})(?:\\s+(?:של|of|for))?(?:\\s*${MUCH})?[\\s,;:–-]*$`, 'iu')
 /** Which of these times the words name. "The same for Dec 4" means them later on. */
 export function namedIn(rows: Pick<StepRow, 'from' | 'to' | 'minutes'>[], words: string): Range[] {
   const clocks = clocksIn(words), like = AS_BEFORE.test(words)
@@ -240,7 +286,7 @@ export type Words = { said: string; now?: string; tables?: Table[]; earlier?: Ra
 /** The times of every row, as the app takes them. */
 export function timesOfRows({ kind, rows }: Pick<Step, 'kind' | 'rows'>, meetings: (VMeeting | undefined)[], facts: Facts, { said, now, tables = [], earlier = [] }: Words): (Times | null)[] {
   const mark = marked(facts.routes, facts.customers.keys()), flat = (text: string) => mark(plainText(text).replace(/\s+/g, ' ').trim()), lines = said.split('\n').map(flat), latest = now === undefined ? lines.slice(-1) : now.split('\n').map(flat), all = lines.join('\n'), clocks = clocksIn(all), next = NEXT.test(all)
-  const reports = [...facts.reports.values()].filter(report => report.from), known = [...facts.draft, ...listed(tables), ...earlier]
+  const reports = [...facts.reports.values()].filter(report => report.from), known: (Range & { suggested?: boolean })[] = [...facts.draft, ...listed(tables), ...earlier]
   const names = (times: Times, words: string) => ['theirs', 'near'].includes(heard(times, words))
   const out = rows.map((row, i) => {
     const times = timesOf(row, meetings[i]), meeting = meetings[i]
@@ -253,52 +299,72 @@ export function timesOfRows({ kind, rows }: Pick<Step, 'kind' | 'rows'>, meeting
   // A report of the draft that is gone, with one of its task and its length at another time: it was moved, whatever the word for that was.
   // Nobody moves it to 17:42 without saying so.
   const gone = kind !== 'change' || asksRandom(latest.join('\n')) ? [] : facts.draft.filter(old => old.from && !rows.some(({ date }, i) => date === old.date && out[i] && same(old, out[i]!)))
-  const moved = rows.map(({ task }, i) => {
-    const at = gone.findIndex(old => out[i]?.from && (even(out[i]!) || (mins(out[i]!.from) - mins(old.from)) % STEP === 0) && mins(old.to) - mins(old.from) === out[i]!.minutes && old.routeId === (byNumber(facts.tasks, 't', task)?.id ?? ''))
+  const routeOf = (i: number) => byNumber(facts.tasks, 't', rows[i].task)?.id ?? '', changed = rows.map((_, i) => gone.some(old => old.routeId === routeOf(i)))
+  const moved = rows.map((_, i) => {
+    const at = gone.findIndex(old => out[i]?.from && (even(out[i]!) || (mins(out[i]!.from) - mins(old.from)) % STEP === 0) && mins(old.to) - mins(old.from) === out[i]!.minutes && old.routeId === routeOf(i))
     return at >= 0 ? gone.splice(at, 1)[0] : undefined
   })
-  /** What the person wrote, without the words of the other reports. In a change, what was said before is in the draft. */
-  const texts = rows.map(row => {
+  const who = customersIn(facts.routes), whose = rows.map(({ task, customer }) => byNumber(facts.tasks, 't', task)?.customerName || customer.trim())
+  /** What the person wrote, without the words of the other reports, also where an engine copied the whole text for each of them. In a change, what was said before is in the draft. */
+  const parts = rows.map((row, i) => {
     const own = flat(row.said), others = rows.map(other => flat(other.said)).filter(other => other && !other.includes(own) && !own.includes(other))
-    return others.reduce((text, other) => text.split(other).join(' '), (kind === 'change' ? [own, ...latest] : lines).join('\n'))
-  })
+    const text = others.reduce((text, other) => text.split(other).join(' '), (kind === 'change' ? [own, ...latest] : lines).join('\n')), rest = whose.filter(name => name && name !== whose[i])
+    const divided = whose[i] && rest.length ? partsOf(text, who, true) : []
+    // An engine knows a customer by other names, too. Then nobody can say which of these words are about it.
+    return !divided.some(({ whose: named }) => named.has(whose[i])) ? [{ part: text, whose: new Set<string>() }] : divided.filter(({ whose: named }) => !named.size || named.has(whose[i]) || [...named].some(name => !rest.includes(name)))
+  }), texts = parts.map(own => own.map(({ part }) => part).join('\n'))
   /** After six the hours of another report count only when these words mean them. One with a length of its own has hours of its own. */
   const measured = (i: number) => { const own = flat(rows[i].said) || latest.join('\n'); return LENGTH.test(own) && !SAME_ONE.test(own) }
   const meant = (i: number) => !late(out[i]!) || (!measured(i) && (ONCE_MORE.test(texts[i]) || ALSO.test(texts[i])))
   /** It lies over a report that HRS has. Then it is no matter that a report of another day has the same hours. */
   const onTop = (i: number) => reports.some(({ date, from, to }) => date === rows[i].date && from < out[i]!.to && out[i]!.from < to)
+  /** "The same for Dec 4": the app or an engine chose these hours for the other day, and here something is there already. */
+  const again = (old: Range & { suggested?: boolean }, i: number) => !!old.suggested && !named(old) && onTop(i) && !SAME_HOURS.test(texts[i]), free = rows.map(({ date }, i) => !!out[i]?.from && facts.draft.some(old => old.date !== date && same(old, out[i]!) && again(old, i)))
   // first: a report that goes on behind this one belongs to what was named as well. stood: it was there before, and nobody spoke of its hours now.
   const first = rows.map(() => false), stood = rows.map(() => false), about = rows.map((row, i): Said => {
     const times = out[i], words = texts[i]
     if (!times?.from) return 'theirs'
     // What stays in the draft, goes from there to another day, and "like yesterday". That another report was in the evening is no reason for this one.
-    if (meetings[i] || facts.draft.some(old => same(old, times) && (old.date === row.date || meant(i) || moved[i] === old || gone.includes(old))) || (meant(i) && known.some(other => same(other, times))) || reports.some(other => other.date !== row.date && same(other, times) && ((inDay(other) && !onTop(i)) || (ONCE_MORE.test(words) && meant(i))))) {
+    if (meetings[i] || facts.draft.some(old => same(old, times) && (old.date === row.date || (meant(i) && !again(old, i)) || moved[i] === old || gone.includes(old))) || (meant(i) && known.some(other => same(other, times) && !again(other, i))) || reports.some(other => other.date !== row.date && same(other, times) && ((inDay(other) && !onTop(i)) || (ONCE_MORE.test(words) && meant(i))))) {
       first[i] = named(times)
       stood[i] = !names(times, latest.join('\n'))
       return 'theirs'
     }
     // A longer, a shorter or a divided report keeps the start that was named or set in the draft. So does "the same for Dec 4, an hour less". After six it goes on only when that one did.
     const kept = [...earlier.filter(old => meant(i) && (old.from === times.from || old.to === times.to)), ...facts.draft.filter(old => (old.date === row.date ? partOf(times, old) : gone.includes(old) && old.from === times.from) && (!old.suggested || named(old)))]
-    const usual = AS_BEFORE.test(words) && (!late(times) || [...known, ...reports].some(old => late(old) && partOf(times, old)))
-    const theirs = (moved[i] && (!late(times) || late(moved[i]!))) || usual || (kind === 'change' && moves(times, words)) || kept.some(old => !late(times) || late(old)) ? 'theirs' : heard(times, words) || (kept.length ? 'six' : '')
+    const usual = !free[i] && AS_BEFORE.test(words) && (!late(times) || [...known, ...reports].some(old => late(old) && partOf(times, old)))
+    const stays = (old: Range) => (!late(times) || late(old)) && (mins(times.from) >= OPEN || mins(old.from) < OPEN)
+    const theirs = (moved[i] && (!late(times) || late(moved[i]!))) || usual || (kind === 'change' && moves(times, words)) || kept.some(stays) ? 'theirs' : heard(times, words, undefined, changed[i] || undefined) || (kept.length ? 'six' : '')
     first[i] = theirs === 'theirs' || theirs === 'near'
     return theirs
   })
   /** It says "then", or that stands right in front of it. In the evening nothing else in the text does. */
   const follows = (i: number) => {
     const own = flat(rows[i].said), at = own ? all.lastIndexOf(own) : -1
-    return !late(out[i]!) ? next : LEADS.test(own) || (at > 0 && THEN.test(all.slice(Math.max(0, at - 30), at)))
+    return !late(out[i]!) ? next : LEADS.test(own) || (at > 0 && THEN.test(all.slice(Math.max(0, at - 50), at))) || parts[i].some(({ part, whose: named }) => named.has(whose[i]) && LEADS.test(part.trim()))
   }
   /** The evening of another day is the one of this report, too: the same task, or "the same". */
   const alike = (i: number, j: number) => meant(i) || (!measured(i) && (rows[i].task || rows[i].customer) === (rows[j].task || rows[j].customer))
   /** The words of this report name an hour, or the evening. */
   const evening = (i: number) => clocksIn(texts[i]).some(({ sure }) => sure) || PARTS.some(({ to, words }) => to > CLOSE && words.test(texts[i]))
+  /**
+   * The words in front of the first customer. "From 17 Acme 3 hours and Globex 3 hours" names a row of both, and in
+   * "Acme from 17 for 3 hours, Globex 3 hours" nobody named the hours of Globex.
+   */
+  let front: string | undefined
+  const ofAll = (times: Times) => {
+    if (front === undefined) {
+      const every = partsOf(all, who, true), first = every.findIndex(({ whose }) => whose.size), words = every[first]?.part.split(/(?<=\s)/) ?? []
+      front = first < 0 ? all : [...every.slice(0, first).map(({ part }) => part), words.slice(0, Math.max(0, words.findIndex((_, i) => who(words.slice(0, i + 1).join('')).length))).join('')].join(', ')
+    }
+    return names(times, front)
+  }
   // "Yesterday 19-21 Globex, same today", "8-17, on Tuesday only 6 hours", and "from 19:00 Northwind 2 hours, then Globex".
   for (let more = true; more;) {
     more = false
     rows.forEach(({ date }, i) => {
-      if (about[i]) return
-      const then = follows(i), lead = rows.findIndex((row, j) => about[j] && out[j]?.from && (row.date === date || alike(i, j)) && (same(out[i]!, out[j]!) ||
+      if (about[i] || free[i]) return
+      const then = follows(i), lead = rows.findIndex((row, j) => about[j] && out[j]?.from && (row.date === date ? then || !late(out[i]!) || ofAll(out[j]!) : alike(i, j)) && (same(out[i]!, out[j]!) ||
         (first[j] && (row.date === date ? !(stood[j] && late(out[i]!) && !then) && goesOn(out[i]!, out[j]!, then, clocks) : out[i]!.from === out[j]!.from || out[i]!.to === out[j]!.to))))
       // "Then" names no hour, so behind a report of HRS it goes on until six. Neither does the start of another day, nor the afternoon.
       if (lead < 0 && (late(out[i]!) || !(next && reports.some(report => report.date === date && goesOn(out[i]!, report, next, clocks))))) return
@@ -341,16 +407,17 @@ const plainly = (said: string) => said.split('\n').map(line => plainer(line)).jo
 /** Whether the words of a change name these hours: with a clock, a part of the day, "like yesterday", or because the report moves. day: to another day, which says nothing about its hours. */
 export function namesHours(times: Range, said: string, day = false) {
   const words = plainly(said)
-  return AS_BEFORE.test(words) || moves(times, words, day || !inDay(times)) || ['theirs', 'near'].includes(heard({ ...times, minutes: mins(times.to) - mins(times.from) }, words))
+  return AS_BEFORE.test(words) || moves(times, words, day || !inDay(times)) || ['theirs', 'near'].includes(heard({ ...times, minutes: mins(times.to) - mins(times.from) }, words, undefined, true))
 }
-/** What these words say about a report of these customers. A part that names only others says nothing about it. */
+/** What these words say about a report of these customers. A part that names only others says nothing about it, as long as they are named somewhere else. */
 export function saidAbout(words: string, routes: Route[]) {
-  let parts: { part: string; whose: Set<string> }[] | undefined
-  const mark = marked(routes)
+  let parts: ReturnType<typeof partsOf> | undefined
+  const mark = marked(routes), who = customersIn(routes)
   return (...customers: string[]) => {
     if (!customers.length) return mark(words)
-    parts ??= words.split(/[\n;]|,(?!\d)/).map(part => ({ part: mark(part), whose: new Set(customerRoutes(part, routes).map(route => route.customerName)) }))
-    return parts.flatMap(({ part, whose }) => !whose.size || customers.some(customer => whose.has(customer)) ? [part] : []).join('\n')
+    parts ??= partsOf(words, who)
+    const about = ({ whose }: { whose: Set<string> }) => customers.some(customer => whose.has(customer))
+    return parts.some(about) ? parts.flatMap(one => !one.whose.size || about(one) ? [mark(one.part)] : []).join('\n') : mark(words)
   }
 }
 

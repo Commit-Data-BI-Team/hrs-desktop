@@ -41,3 +41,37 @@ test('hours that nobody named are between nine and six, whatever the work is cal
   })
   expect(late).toEqual([])
 })
+
+/** The words in front of a start and of an end, how exact it is, and the hour itself. */
+const LEAD = {
+  he: { start: ['מ-', 'ב-', 'החל מ-', 'משעה ', 'בשעה ', 'התחלתי ב-', 'התחלתי ', 'נכנסתי ב-', 'אחרי ', 'לקראת '], end: ['עד ', 'עד השעה ', 'סיימתי ב-', 'סיימתי ', 'יצאתי ב-', 'הסתיים ב-', 'נשארתי עד ', 'עבדתי עד '] },
+  en: { start: ['from ', 'at ', 'since ', 'starting at ', 'started at ', 'started ', 'began at ', 'arrived at ', 'start: ', 'start time ', 'scheduled for ', 'as of ', '@'], end: ['until ', 'till ', 'til ', 'to ', 'up to ', 'by ', 'finished at ', 'finished ', 'ended at ', 'stopped at ', 'left at ', 'end: ', 'end time ', 'stayed until '] }
+}
+const NEAR = { he: ['', 'בערך ', 'כמעט ', 'לערך ', 'סביבות ', 'אולי ', 'לפחות '], en: ['', 'about ', 'around ', 'almost ', 'nearly ', 'roughly ', 'approximately ', 'maybe ', 'at least ', 'just before ', 'just after ', 'some time after '] }
+const HOURS = { late: { he: { start: ['5', '17', '17:00', 'חמש', '5 בערב'], end: ['8', '20', '20:00', 'שמונה', '8 בערב'] }, en: { start: ['5', '17', '17:00', '5pm', 'five', '5ish'], end: ['8', '20', '20:00', '8pm', 'eight', '8ish'] } },
+  early: { he: { start: ['6', '06:00', 'שש', '6 בבוקר'], end: ['9', '09:00', 'תשע', '9 בבוקר'] }, en: { start: ['6', '06:00', '6am', 'six'], end: ['9', '09:00', '9am', 'nine'] } } }
+
+test('an hour stays with every word in front of it', () => {
+  const lost: string[] = []
+  for (const [part, at] of [['late', '17:00-20:00'], ['early', '06:00-09:00']] as const) for (const [lang, name, task, length] of [['he', 'גלים', 't3', '3 שעות'], ['en', 'Acme', 't1', '3 hours']] as const) for (const side of ['start', 'end'] as const)
+    for (const lead of LEAD[lang][side]) for (const near of NEAR[lang]) for (const hour of HOURS[part][lang][side]) {
+      // "After almost five" and "by just after eight" are no words of anybody.
+      if (/\b(?:before|after) $/.test(near) && /\b(?:by|after) $/.test(lead)) continue
+      for (const said of [`${name} ${length} ${lead}${near}${hour}`, `${name} ${lead}${near}${hour}, ${length}`]) if (made(said, task, at) !== at) lost.push(`${said} · ${made(said, task, at)}`)
+    }
+  expect(lost).toEqual([])
+})
+
+test('of two reports in one text each has only its own hours', () => {
+  const wrong: string[] = [], pair = (text: string, first: string, second: string, task: string) => {
+    const rows = [[first, 't1', '17:00', '20:00'], [second, task, '20:00', '23:00']].map(([said, task, from, to]) => ({ date: '2026-12-23', from, to, minutes: 0, task, customer: '', comment: 'work', meeting: '', said, guessed: [] }))
+    return rowsOf({ kind: 'report', text: '', choices: [], table: 0, look: [], edits: [], rows }, facts, text).map(row => row.from ? `${row.from}-${row.to}` : row.durationMinutes).join(' ')
+  }
+  for (const day of DAYS) for (const words of ['', ', meeting with Dana', ', דוחות חודשיים', ' (support)', ', 17 קבצים']) for (const phrase of EVENING.filter(phrase => /^\{N\}/.test(phrase) && !/tonight|לילה/.test(phrase))) for (const [other, task] of [['גלים 3 שעות', 't3'], ['3 hours of גלים', 't3'], ['northwind 3 hours', 't2'], ['אורנים 3 שעות', 't4']])
+    for (const joint of [', ', '\n', ' and ', ' ו']) {
+      if (joint === ' ו' && !/^[א-ת]/.test(other)) continue
+      const own = day + phrase.replace('{N}', 'Acme') + words, text = own + joint + other
+      for (const got of [pair(text, own, other, task), pair(text, text, text, task)]) if (got !== '180 17:00-20:00') wrong.push(`${text} · ${got}`)
+    }
+  expect(wrong).toEqual([])
+})

@@ -65,13 +65,14 @@ const least = (all:number[],d:number,task:number|undefined,busy:Span[]) => {
 }
 /** Where a report of this length stands on a day that has no free place for it. */
 export const overOthers = (minutes:number,taken:Span[],task?:number):number|undefined => least(places(minutes),minutes,task,taken)[0]
-/** Another start for a report that lies over one of its own task, when the day has a better place. Its task can be known later than its time. */
-export function better([from,to,task]:Span,taken:Span[]):number|undefined {
-  const d = to-from, now = over(from,d,task,taken), start = now < OWN ? undefined : overOthers(d,taken,task)
+/** Another start for a report that lies over one of its own task, when the day has a better place. Its task can be known later than its time. near: the one that is closest to its present start. */
+export function better([from,to,task]:Span,taken:Span[],near = false):number|undefined {
+  const d = to-from, now = over(from,d,task,taken), all = now < OWN ? [] : least(places(d),d,task,taken)
+  const start = near ? all.reduce<number|undefined>((a,b)=>a !== undefined && Math.abs(a-from) <= Math.abs(b-from) ? a : b,undefined) : all[0]
   return start !== undefined && over(start,d,task,taken) < now ? start : undefined
 }
-/** Whether a report of this length has a place in the day that is not over its own task. */
-export const hasRoom = (minutes:number,taken:Span[],task?:number) => places(minutes).some(s=>over(s,minutes,task,taken) < OWN)
+/** Whether a report lies over one of its own task although the day has a place for it where it does not. */
+export const inTheWay = ([from,to,task]:Span,taken:Span[]) => over(from,to-from,task,taken) >= OWN && places(to-from).some(s=>over(s,to-from,task,taken) < OWN)
 /** What a day holds already, as far as its times are known. */
 export const heldBy = (day:SmartDay|undefined):Span[] => day && typeof day === 'object' ? day.occupied.flatMap(o=>{
   const s = span(o?.from,o?.to,o?.taskId)

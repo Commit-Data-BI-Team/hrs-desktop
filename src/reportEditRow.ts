@@ -4,7 +4,7 @@ import { SIGN_IN_AGAIN } from './hrsErrors'
 import { failed } from './plainWords'
 import type { ExactEdit } from './reportEditDraft'
 import { niceDate } from './smartBatch'
-import { bySix, CLOSE } from './smartSlots'
+import { better, bySix, CLOSE, inTheWay, OPEN, type Span } from './smartSlots'
 
 // Pure rules of the edit form: which tasks can be chosen, what is sent to HRS for
 // the changed row, what is still missing and what will happen in Jira.
@@ -194,6 +194,13 @@ export function retimed(was: { from: string; to: string }, now: { from: string; 
   const back = chosen && evening(to) && !evening(was.to) ? bySix(minutes(to) - minutes(from)) : null
   return { from, to, ...back, chosen }
 }
+/** The other reports of this day. */
+const beside = (rows: ReportRow[], index: number) => rows.flatMap((row, i): Span[] => i !== index && row.from && row.to ? [[minutes(row.from), minutes(row.to) || 1440, row.taskId]] : [])
+/** Hours that the app chose leave the other reports of this HRS task alone as long as the day has a place for that. The nearest one is taken. */
+export function apart<T extends { from: string; to: string }>(times: T, rows: ReportRow[], index: number, taskId: number): T {
+  const from = minutes(times.from), to = minutes(times.to), start = from >= OPEN && to <= CLOSE ? better([from, to, taskId], beside(rows, index), true) : undefined
+  return start === undefined ? times : { ...times, from: clock(start), to: clock(start + to - from) }
+}
 const oneLine = (comment: string) => shownComment(comment).replace(/\s+/g, ' ').trim()
 /** Where a report stands that was read before: in its old place, or wherever one looks like it when the day has changed since. */
 export function sameReports(rows: ReportRow[], was: ExactEdit['was']): number[] {
@@ -204,7 +211,7 @@ export function sameReports(rows: ReportRow[], was: ExactEdit['was']): number[] 
 export type EditField = keyof EditForm
 export type EditCheck = { change: RowChange | null; problem: string; field: EditField | '' }
 // The very checks that guard the save run here too, so Save is only offered for a day HRS can take.
-// chosen: nobody named the times of the form.
+// chosen: nobody named the times of the form. They may lie over a report of the same task when the day has no other place.
 export function checkEdit(date: string, rows: ReportRow[], index: number, form: EditForm, task: EditTask | null, chosen = false): EditCheck {
   const row = rows[index]
   const first = formOf(row, form.option)
@@ -229,7 +236,7 @@ export function checkEdit(date: string, rows: ReportRow[], index: number, form: 
   try {
     const after = editedDay(rows, new Map([[index, change]]))
     try { assertValidDay(after, rows) } catch (error) {
-      if (!chosen) throw error
+      if (!chosen || inTheWay([minutes(form.from), minutes(form.to), task?.taskId ?? row.taskId], beside(rows, index))) throw error
       assertValidDay(after, rows, true)
       change.overlap = true
     }

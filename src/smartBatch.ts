@@ -6,7 +6,7 @@ import { aliasKey, aliasProposal, type AliasBook } from './smartCustomerAliases'
 import { namesCustomer, type Route } from './smartLog'
 import { DEFAULT_WORK_NOTE, entryDirection, workComment } from './smartNote'
 import { freeSlot, type ListRow } from './smartRequest'
-import { better, hasRoom, heldBy, hrsClash, placeSlots, type SmartDay, type Span } from './smartSlots'
+import { better, heldBy, hrsClash, inTheWay, placeSlots, type SmartDay, type Span } from './smartSlots'
 import { niceDate, niceDates, niceRange } from './niceDates'
 
 // The list of reports under review: what a row is, which days accept it and what still keeps it from being logged.
@@ -144,7 +144,7 @@ const beside = ({ items, days }: Batch, i: number, routes: Route[]): Span[] =>
 /** Whether a row may lie over its own task: when nobody named its hours. Typed ones may as well, as long as the day has no other place for them. */
 const may = (batch: Batch, i: number, routes: Route[]) => {
   const it = batch.items[i]
-  return !!it.loose && !(it.fixed && hasRoom(len(it), beside(batch, i, routes), spanOf(it, routes)[2]))
+  return !!it.loose && !(it.fixed && inTheWay(spanOf(it, routes), beside(batch, i, routes)))
 }
 // A day that already has reports keeps a row ticked only when it is proven clear:
 // known task, valid times, and no same-task or unverified HRS entry in the way.

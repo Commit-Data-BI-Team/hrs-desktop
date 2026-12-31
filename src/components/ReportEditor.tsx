@@ -8,7 +8,7 @@ import { commentLength, durationOnly } from '../dayIntegrity'
 import { readable } from '../plainWords'
 import { readEdit, type EditReading, type ExactEdit } from '../reportEditDraft'
 import {
-  checkEdit, editSummary, exactForm, formOf, HOURS_ONLY, lengthOf, retimed, searchOptions, shortLength,
+  apart, checkEdit, editSummary, exactForm, formOf, HOURS_ONLY, lengthOf, retimed, searchOptions, shortLength,
   type EditForm, type EditOption, type ReportRow, type RowChange
 } from '../reportEditRow'
 import { LINE_LIMIT, MODEL_LIMIT } from '../smartLogContract'
@@ -156,8 +156,9 @@ function Form({ date, index, rows, row, options, current, request, ai, saving, b
     date, today: dayjs().format('YYYY-MM-DD'), choices: options, current: value, noteHint,
     base: { from: fields.from, to: fields.to, comment: fields.comment, ...(only ? { hours: fields.hours } : {}) }
   })
+  const taskOf = (option: string) => option !== current.value && options.find(o => o.value === option)?.hrs.taskId || row.taskId
   function fill(words: string, next: EditReading) {
-    const { chosen, ...times } = retimed(fields, next, namesHours(next, cutNote(words).body))
+    const { chosen, ...said } = retimed(fields, next, namesHours(next, cutNote(words).body)), times = chosen && rows ? apart(said, rows, index, taskOf(next.option || value)) : said
     setFields(now => ({ ...times, hours: next.hours ?? now.hours, comment: next.comment }))
     if (chosen) setOwn(times.from + times.to)
     if (next.option) setPicked(next.option === current.value ? null : next.option)
@@ -172,9 +173,9 @@ function Form({ date, index, rows, row, options, current, request, ai, saving, b
     started.current = true
     const words = request.instruction.trim(), { exact } = request
     if (exact) {
-      const next = exactForm(row, exact)
+      const chosen = !!exact.loose || !!(exact.minutes && !exact.from && !exact.to), said = exactForm(row, exact), next = chosen ? apart(said, rows, index, taskOf(exact.option)) : said
       setFields(next)
-      if (exact.loose || (exact.minutes && !exact.from && !exact.to)) setOwn(next.from + next.to)
+      if (chosen) setOwn(next.from + next.to)
       setUsed(words)
       if (options.some(o => o.value === exact.option)) setPicked(exact.option === current.value ? null : exact.option)
       else if (exact.option) setMessage('The new task is not in this list. Choose it yourself.')

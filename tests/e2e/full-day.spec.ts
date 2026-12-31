@@ -3,7 +3,7 @@
 // proposes can be saved. Hours that somebody names stay as they are. All names are invented.
 import { expect, test } from '@playwright/test'
 import { assertValidDay } from '../../src/dayIntegrity'
-import { checkEdit, exactForm, formOf, retimed } from '../../src/reportEditRow'
+import { apart, checkEdit, exactForm, formOf, retimed } from '../../src/reportEditRow'
 import { chooseTask, checked, draftRows, endAt, hhmm, mins, newBatch, pickTask, restOf, review, startAt, ticked, type Batch } from '../../src/smartBatch'
 import type { Route } from '../../src/smartLog'
 import type { ListRow } from '../../src/smartRequest'
@@ -131,6 +131,13 @@ test('hours that somebody names stay as they are, and never lie over the same ta
   expect(await sent(busy([102, '09:00', '18:00']), [want('acme', 3, named)])).toEqual(['acme 10:00-13:00'])
 })
 
+test('hours that are typed into a row are taken also beside a report that HRS keeps without times', () => {
+  const typed = (day: SmartDay, from: string) => { const batch = list(day, [want('acme', 3)]); return seen({ ...batch, items: [startAt(batch.items[0], from)] }) }
+  expect(typed(busy([101, '', '', { minutes: 120 }]), '10:00')).toEqual(['10:00-13:00'])
+  expect(typed(busy([101, '', '', { minutes: 120 }], [101, '09:00', '11:00']), '10:00')).toEqual(['10:00-13:00 overlaps same task in HRS'])
+  expect(typed(busy([101, '', '', { minutes: 120 }], [101, '09:00', '11:00']), '11:00')).toEqual(['11:00-14:00'])
+})
+
 test('two shared tasks of one HRS task are no repeat, and an equal report is logged once more only after a tick', async () => {
   expect(await sent('free', [want('launch', 3), want('intake', 3)])).toEqual(['launch 09:00-12:00 chosen', 'intake 12:00-15:00 chosen'])
   const day = (more: Partial<Entry>) => busy([101, '09:00', '12:00', { comment: 'שוטף', ...more }])
@@ -212,6 +219,19 @@ test('a saved report that becomes longer ends at six and begins earlier', () => 
   expect(checkEdit(DAY, rows, 1, form, null)).toMatchObject({ change: null, problem: 'This time overlaps another report of the same HRS task (12:00–15:00).' })
   expect(checkEdit(DAY, rows, 1, form, null, true)).toMatchObject({ problem: '', change: { from: '14:00', hours: '04:00', overlap: true } })
   expect(checkEdit(DAY, rows, 1, { ...form, from: '12:00', to: '15:00' }, null, true).change).toBeNull()
+  // As long as the day has a place for it, it leaves its own task alone: the nearest one, never a report over another.
+  const free = [row(101, '09:00', '11:00'), row(101, '11:00', '13:00', 'call')], longer = exactForm(free[0], { ...exact, was: { ...exact.was, at: 0, of: 2, minutes: 120 }, minutes: 180 })
+  expect(longer).toMatchObject(at('09:00', '12:00'))
+  expect(checkEdit(DAY, free, 0, { ...longer, option: 'hrs:101' }, null, true)).toMatchObject({ change: null, problem: 'This time overlaps another report of the same HRS task (11:00–13:00).' })
+  const moved = apart(longer, free, 0, 101)
+  expect(moved).toMatchObject(at('13:00', '16:00'))
+  expect(checkEdit(DAY, free, 0, { ...moved, option: 'hrs:101' }, null, true).change).toMatchObject({ from: '13:00', hours: '03:00' })
+  expect(checkEdit(DAY, free, 0, { ...moved, option: 'hrs:101' }, null, true).change).not.toHaveProperty('overlap')
+  expect(apart(at('14:00', '17:00'), [row(101, '14:00', '16:00'), row(101, '16:00', '18:00', 'call'), row(102, '09:00', '11:00')], 0, 101)).toEqual(at('13:00', '16:00'))
+  // Beside another customer, on a day without another place, and in the evening nothing moves.
+  expect(apart(at('09:00', '12:00'), free, 0, 102)).toEqual(at('09:00', '12:00'))
+  expect(apart(at('14:00', '18:00'), rows, 1, 101)).toEqual(at('14:00', '18:00'))
+  expect(apart(at('19:00', '22:00'), [row(101, '19:00', '21:00'), row(101, '21:00', '22:00', 'call')], 0, 101)).toEqual(at('19:00', '22:00'))
   // Without an overlap nothing is marked.
   expect(checkEdit(DAY, rows.slice(1), 0, form, null, true).change).toEqual({ hours: '04:00', comment: 'design', from: '14:00' })
   // Two reports that lie over each other can be made shorter.

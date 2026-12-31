@@ -20,10 +20,11 @@ import type { VMeeting } from './smartV2Types'
  * moved = the report that HRS has on another day. This row takes its place, so it is removed there once the row is saved.
  */
 export type ListRow = PlanRow & { meeting?: string; suggested?: boolean; loose?: boolean; fixed?: boolean; more?: boolean; guessed?: Guess[]; moved?: { date: string; was: ExactEdit['was'] } }
-/** "3 more hours of Acme", "עוד שעתיים": a second report on purpose, also when it is the same as one that HRS has. */
 const HE_COUNT = String.raw`(?:\d+(?:[.,:]\d+)?|שתי|שלוש|ארבע|חמש|שש|שבע|שמונה)\s+`, EN_COUNT = String.raw`(?:\d+(?:[.,:]\d+)?|an?|half(?:\s+an?)?|one|two|three|four|five|six|seven|eight)\s+`, SPAN = String.raw`(?:h(?:ou)?rs?|h|min(?:ute)?s?|reports?)\b`
-export const ONE_MORE = new RegExp(String.raw`(?<!\p{L})ו?עוד\s+(?:${HE_COUNT}(?:שעות|דקות|דיווחים)|(?:(?:חצי|רבע)\s+)?שעה|שעתיים|דיווח|פעם)(?!\p{L})|(?<!\p{L})(?:שעה|שעתיים|שעות|דקות|דיווח)\s+נוספ(?:ת|ות)?(?!\p{L})|(?<!\p{L})דיווח\s+נוסף(?!\p{L})|` +
-  String.raw`\b${EN_COUNT}(?:more|extra|additional)\s+${SPAN}|\b(?:h(?:ou)?rs?|h|minutes?|mins?)\s+(?:more|extra)\b|\banother\s+(?:${EN_COUNT})?${SPAN}`, 'iu')
+const ONE_MORE = new RegExp(String.raw`(?<!\p{L})ו?עוד\s+(?:${HE_COUNT}(?:שעות|דקות|דיווחים)|(?:(?:חצי|רבע)\s+)?שעה|שעתיים|דיווח|פעם)(?!\p{L})|(?<!\p{L})(?:${HE_COUNT}(?:שעות|דקות)|שעה|שעתיים)\s+נוספ(?:ת|ות)(?!\p{L})|(?<!\p{L})דיווח\s+נוסף(?!\p{L})|` +
+  String.raw`\b${EN_COUNT}(?:more|extra|additional)\s+${SPAN}|\b(?:h(?:ou)?rs?|h|minutes?|mins?)\s+(?:more|extra)\b|\banother\s+(?:${EN_COUNT})?${SPAN}`, 'giu')
+/** "3 more hours of Acme", "עוד שעתיים": a second report on purpose, also when it is the same as one that HRS has. "Checked the dashboard once more" stands in its comment. */
+export const oneMore = (said: string, comment: string) => [...said.matchAll(ONE_MORE)].some(([words]) => !comment.toLowerCase().includes(words.toLowerCase()))
 
 export const LIST_MAX = 124
 

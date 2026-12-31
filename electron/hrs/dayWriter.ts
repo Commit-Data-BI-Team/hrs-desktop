@@ -32,14 +32,14 @@ const writes = new Map<string, Promise<boolean>>()
 /** Until nothing of this day is being saved any more. Whoever reads the day then sees what became of it, also from another window. */
 export const written = async (date: string) => { await writes.get(date)?.catch(() => {}) }
 export async function writeDay(date: string, after: DayRow[], guard: unknown, io: DayIO) {
-  const { before, session } = validateExactObject<{before: DayRow[]; session: string}>(
-    guard, ['before', 'session'], 'HRS snapshot'
+  const { before, session, overlap } = validateExactObject<{before: DayRow[]; session: string; overlap?: unknown}>(
+    guard, ['before', 'session', 'overlap'], 'HRS snapshot'
   )
   if (!Array.isArray(before) || before.length > 200 || typeof session !== 'string' || !session) {
     throw new Error('This day is not loaded yet. Open it again, then save.')
   }
   assertValidDay(before, before)
-  assertValidDay(after, before)
+  assertValidDay(after, before, overlap === true)
   assertComments(after, before)
   const checkSession = async () => {
     if (session !== await io.currentSession()) throw new Error('The HRS sign-in changed. Open the day again.')

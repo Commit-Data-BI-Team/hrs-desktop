@@ -1,5 +1,11 @@
 # HRS Desktop Changelog
 
+## 1.0.36
+
+- Hours that you do not name never go past 18:00, also on a day that is already full. They overlap the reports that are there, of the same customer or of another one, as little as possible. Hours that you name stay as you wrote them.
+- A report that you make longer, for example with "add an hour", ends by 18:00 and begins earlier.
+- A report that HRS already has on that day comes unticked, marked **already in HRS**. Tick it to add it all the same.
+
 ## 1.0.35
 
 - A report on a shared task counts in that task, in its cap and in its Jira item, also on days before you created the task. HRS gets the original task, as always. Reports that 1.0.34 saved on such days join the task by themselves, without a second report in HRS. For older ones, or when a day is still missing, press **Copy…** in **Settings, Team data** and choose the month.

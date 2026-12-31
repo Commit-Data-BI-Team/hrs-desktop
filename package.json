@@ -2,7 +2,7 @@
   "name": "hrs-desktop",
   "description": "HRS Desktop time logging app",
   "private": true,
-  "version": "1.0.35",
+  "version": "1.0.36",
   "author": "b4db1r3",
   "type": "module",
   "scripts": {

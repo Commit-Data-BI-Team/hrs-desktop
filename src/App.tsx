@@ -9579,6 +9579,7 @@ export default function App() {
       onError?: (message: string) => void
       batch?: boolean
       suggestedTime?: boolean
+      overlap?: boolean
       due?: number[]
       session?: string
       onWarning?: (message: string) => void
@@ -9684,16 +9685,17 @@ export default function App() {
       // whoever is signed in now, also when somebody else signs in meanwhile.
       const session = overrides?.session ?? reportSession.current
       const jiraReady = !shouldLogToJira || await jiraIsReady()
-	      const guard = await readTimedDay(date, undefined, session)
+	      const guard = { ...await readTimedDay(date, undefined, session), ...(overrides?.overlap ? { overlap: true } : {}) }
       const existingReports = guard.before
-      if (overrides?.suggestedTime && existingReports.some(row => row.taskId === taskId &&
+      // The list compared its reports with this day, also by their shared task. As long as the day is the same, that is settled.
+      if (overrides?.suggestedTime && !overrides.due && existingReports.some(row => row.taskId === taskId &&
         parseHoursHHMMToMinutes(row.hours_HHMM) === duration.minutes &&
         stripMissionCommentMarkers(row.comment || '').trim() === apiComment.trim()))
         throw Error(niceDate(date) + ' already has this task with the same hours and comment. Choose other times if it is a second one.')
       if (leaveTask(effectiveTask?.taskName || '') && existingReports.some(row =>
         leaveTask(row.taskName || taskMetaById.get(row.taskId)?.taskName || '')))
         throw Error(absenceProblem(date))
-      if (overrides?.batch && smartOverlap(existingReports, effectiveFromTime, effectiveToTime, taskId))
+      if (overrides?.batch && smartOverlap(existingReports, effectiveFromTime, effectiveToTime, taskId, overrides.overlap))
         throw Error(`${niceDate(date)} ${effectiveFromTime}–${effectiveToTime} overlaps an existing report for the same HRS task. Nothing was saved.`)
       if (changedSince(overrides?.due, existingReports.map(row => parseHoursHHMMToMinutes(row.hours_HHMM))))
         throw Error('The day changed in HRS after this list was made. This report was not sent.')
@@ -10032,7 +10034,7 @@ export default function App() {
   }
 
   async function replaceDay(date: string, guard: DayGuard, workLogs: LogWorkItem[]) {
-    assertValidDay(workLogs, guard.before)
+    assertValidDay(workLogs, guard.before, guard.overlap)
     let done = false
     try {
       const ok = workLogs.length
@@ -10153,7 +10155,7 @@ export default function App() {
 
   async function saveWithCapacity(date: string, guard: DayGuard, workLogs: LogWorkItem[], changes: Addition[]) {
     await settleUnconfirmed(date)
-    assertValidDay(workLogs, guard.before)
+    assertValidDay(workLogs, guard.before, guard.overlap)
     assertDurationChanges(guard.before,workLogs)
     // Only a day that the team does not have yet still needs its hold.
     await heldFor(supabaseStatus?.profile?.id,day => !outstanding(localStorage,guard.session,day) && !pendingReportSyncMonthsRef.current.some(key => waitingDay(key) === day))()
@@ -10432,14 +10434,15 @@ export default function App() {
   }
 
   // target: the report goes to another task. Its mission is null for a plain HRS task.
-  type EditChange = { hours?:string; comment:string; from?:string; target?:{task:WorkLog; mission:ProjectMission|null} }
+  // overlap: nobody named its new times, so they may lie over another report of the same task.
+  type EditChange = { hours?:string; comment:string; from?:string; overlap?:boolean; target?:{task:WorkLog; mission:ProjectMission|null} }
   async function editPersonalDay(date:string, shown:WorkReportEntry[], changes: Map<number,EditChange>,
       previousMap:Record<string,string>, session:string) {
     if (reportSource !== 'hrs' || !session || !changes.size) throw Error(DAY_CHANGED)
-    const guard = await readTimedDay(date,shown,session)
+    const guard = {...await readTimedDay(date,shown,session), ...([...changes.values()].some(change => change.overlap) ? {overlap:true} : {})}
     const original = guard.before
     const revised = editedDay(original,new Map([...changes].map(([i,{target,...change}]) => [i,{...change,task:target?.task}])))
-    assertValidDay(revised, original)
+    assertValidDay(revised, original, guard.overlap)
     const map = {...previousMap}
     const additions: Addition[] = []
     // issue: where the worklog belongs after the edit. A new one is added there when it is not the issue of the old one.
@@ -13654,8 +13657,9 @@ export default function App() {
 
   // A time conflict exists only inside one HRS task. A missing or invalid task
   // id on either side is unknown, and unknown collides with every overlap.
+  // overlap: nobody named this range, so only the very same one is a conflict.
   function smartOverlap(rows:{from?:string|null;to?:string|null;taskId?:unknown}[], from:string, to:string,
-      taskId:number) {
+      taskId:number, overlap = false) {
     const at = (time?:string|null) => {
       const m = /^(\d{1,2}):(\d{2})/.exec(time ?? '')
       return m ? Number(m[1])*60 + Number(m[2]) : NaN
@@ -13668,8 +13672,8 @@ export default function App() {
     // Unknown or empty times count as a conflict: nothing is assumed free.
     return !(a < b) || rows.some(row => {
       const x = at(row.from), y = row.to === '00:00' ? 1440 : at(row.to), other = task(row.taskId)
-      if (row.from === '' && row.to === '') return !(mine > 0 && other > 0 && mine !== other)
-      return !(x < y) || (x < b && a < y && !(mine > 0 && other > 0 && mine !== other))
+      if (row.from === '' && row.to === '') return !(mine > 0 && other > 0 && (overlap || mine !== other))
+      return !(x < y) || (x < b && a < y && !(mine > 0 && other > 0 && mine !== other) && !(overlap && (x !== a || y !== b)))
     })
   }
 
@@ -13744,9 +13748,10 @@ export default function App() {
                 const id = Number(taskId)
                 if (!Number.isSafeInteger(id) || id < 1) throw Error(DAY_CHANGED)
                 const source = rows[0].reports[index]
+                const mission = findMappedMissionForReport(reportMissions, reportMissionMap, missionFields(date, {...source, from, to}))
                 // Until midnight is 00:00 in HRS. To plan around it, the report ends a minute before.
                 return {from, to: to === '00:00' ? '23:59' : to, taskId: id, minutes:parseHoursHHMMToMinutes(source.hours_HHMM),
-                  comment:stripMissionCommentMarkers(source.comment || '')}
+                  comment:stripMissionCommentMarkers(source.comment || ''), ...(mission ? {mission:mission.id} : {})}
               })
               found[date] = {occupied, absence: rows[0].reports.some(row =>
                 !!leaveTask(row.taskName || taskMetaById.get(row.taskId)?.taskName || '')), reported: meetingsHeld(date, timed)}
@@ -13931,7 +13936,7 @@ export default function App() {
           !(state && typeof state === 'object' && Array.isArray(state.occupied)))
         return fail(`HRS could not confirm ${niceDate(fill.date)}. Nothing was saved.`)
       if (window.hrs.submitIntegratedWork &&
-          smartOverlap((await readTimedDay(fill.date, undefined, expected)).before, fill.from, fill.to, route.taskId))
+          smartOverlap((await readTimedDay(fill.date, undefined, expected)).before, fill.from, fill.to, route.taskId, fill.overlap))
         return fail(`${niceDate(fill.date)} ${fill.from}–${fill.to} overlaps an existing report for the same HRS task. Nothing was saved.`)
       if (savingReport.current || savingEdit.current || deletionBusy.current || editingSnapshot.current)
         return fail('Another report is being saved. Nothing was saved.', true)
@@ -13949,6 +13954,7 @@ export default function App() {
         mission,
         batch: true,
         suggestedTime: fill.suggestedTime,
+        overlap: fill.overlap,
         due: fill.due,
         session: expected,
         onError: message => { failure = message },
@@ -19782,7 +19788,7 @@ export default function App() {
                     request={editRequest && editCandidates.includes(editing.index) ? {...editRequest, exact: exactFor(editing.index, trayDayEditorReports)} : null}
                     ai={smartSetup.model?.phase === 'ready'} saving={editLoading} blocked={deleteLoading} error={editError} effectOf={editEffect}
                     onChange={() => setEditError(null)} onCancel={cancelEditReport}
-                    onSave={(change, option) => void saveEditReport(editing.dateKey, editing.index, {hours:change.hours,comment:change.comment,from:change.from,
+                    onSave={(change, option) => void saveEditReport(editing.dateKey, editing.index, {hours:change.hours,comment:change.comment,from:change.from,overlap:change.overlap,
                       ...(change.task ? {target:{task:change.task as WorkLog,mission:editMission(option)}} : {})})}/>}/>
               </Modal>
             </Stack>

@@ -118,6 +118,21 @@ test('without times nothing is guessed when the shared task of a report is not c
   expect(plan([asSaid(noTimes),asSaid({...noTimes,seconds:7200,i:1})],[kept(),kept({from_time:'14:00',to_time:'15:00',i:1})]).review).toBeGreaterThan(0)
 })
 
+test('two reports of one HRS task that begin at the same time are never taken for each other', () => {
+  const long = {to_time:'12:00',seconds:10800,comment:'mail',i:1}
+  // One more beside a report that is still there as it was. Its own shared task, or none.
+  expect(plan([asSaid(),asSaid(long)],[kept()])).toEqual({...nothing,creates:['Base task plain 180 09:00']})
+  expect(plan([asSaid(),asSaid({...long,project:'Other',task_name:'Other page',shared_fictive_task_id:'other-task'})],[kept()])).toEqual({...nothing,creates:['Other page shared 180 09:00']})
+  // One of the two gets another note: it stays in its shared task, and the other one is left alone.
+  expect(plan([asSaid(),asSaid({...long,comment:'mail and calls'})],[kept(),kept(long)])).toEqual({...nothing,creates:['Launch page shared 180 09:00'],stale:1})
+  // The first one is at another time now. The second one, which is still there, does not stand in for it.
+  const alone = {...made({comment:'mail',to_time:'12:00',seconds:10800,i:1}),synced_by:'owner'}, moved = asSaid({from_time:'11:00',to_time:'12:00'})
+  expect(plan([moved,asSaid(long)],[kept(),alone]).review).toBeGreaterThan(0)
+  expect(plan([asSaid(),asSaid(long),asSaid({from_time:'14:00',to_time:'15:00',i:2})],[kept(),alone])).toEqual({...nothing,creates:['Base task plain 60 14:00']})
+  // Both changed: nobody knows which is which.
+  expect(plan([asSaid({comment:'a'}),asSaid({...long,comment:'b'})],[kept(),kept(long)]).review).toBeGreaterThan(0)
+})
+
 test('a day with its times gives them to the reports that an older version copied without', () => {
   /** What the team has afterwards. */
   const copied = (rows: ReturnType<typeof asSaid>[], old: ReturnType<typeof kept>[]) => {

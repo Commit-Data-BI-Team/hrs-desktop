@@ -5,7 +5,7 @@ import type { ListRow } from '../smartRequest'
 import type { AiAnswer, AiCall, AiProblem, Answer, Query, Step, Table, Turn } from './contract'
 import { lengthOf, writeFacts, type Facts, type Numbers } from './facts'
 import { lookUp, type LookSource } from './look'
-import { namedIn, withoutDays } from './hours'
+import { namedIn, namesHours, saidAbout, withoutDays } from './hours'
 import { wrongNumbers } from './numbers'
 import { editsOf, keepGuesses, rowsOf, wrongRows } from './rows'
 import { NEW_TALK, talk, type Talk } from './talk'
@@ -113,10 +113,12 @@ export async function say(text: string, last: Conversation | null, { source, tur
   const done = (said: Said) => ({ said, talk: { turns, tables, day: source.ctx.today, numbers: facts.numbers } })
   if (step.kind === 'answer') return done({ kind: 'answer', answer })
   if (step.kind === 'ask') return done({ kind: 'ask', question: notice, choices: step.choices })
-  if (step.kind === 'edit') return done({ kind: 'edits', ...editsOf(step, facts, text), notice })
+  if (step.kind === 'edit') return done({ kind: 'edits', ...editsOf(step, facts, text, heardIn(turns).now), notice })
   // A question in the same message was answered with a look. A remark about the reports needs none.
   const looked = !!notice && tables.length > (before?.tables.length ?? 0)
   // The engine gives the whole draft again. What is no longer in it is said.
   const gone = step.kind === 'change' ? facts.draft.length - step.rows.length : 0
-  return done({ kind: 'rows', rows: keepGuesses(facts.draft, rowsOf(step, facts, person, { tables, ...heardIn(turns) })), notice: [gone > 0 ? `${gone} removed.` : '', looked ? '' : notice].filter(Boolean).join(' '), answer: looked ? answer : null })
+  const heardNow = heardIn(turns), about = saidAbout(heardNow.now, facts.routes)
+  const named = (row: ListRow) => namesHours(row, about(...facts.routes.filter(route => route.id === row.routeId).map(route => route.customerName)), true)
+  return done({ kind: 'rows', rows: keepGuesses(facts.draft, rowsOf(step, facts, person, { tables, ...heardNow }), named), notice: [gone > 0 ? `${gone} removed.` : '', looked ? '' : notice].filter(Boolean).join(' '), answer: looked ? answer : null })
 }

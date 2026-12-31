@@ -6,6 +6,8 @@ import { groundV2 } from '../../electron/ai/smartV2'
 import { readEdit } from '../../src/reportEditDraft'
 import type { Route } from '../../src/smartLog'
 import { readSentence, reviseRows } from '../../src/smartRead'
+import type { ListRow } from '../../src/smartRequest'
+import type { SmartDay } from '../../src/smartSlots'
 import { buildSmartContext } from '../../src/smartV2Context'
 
 const today = '2026-12-27'
@@ -46,6 +48,57 @@ const minutes = (rows: string[]) => rows.reduce((sum, line) => {
   const [, a, b = '0', c, d = '0'] = /^\d+ (\d+)(?::(\d+))?-(\d+)(?::(\d+))? /.exec(line) ?? [], m = /^\d+ (\d+)m /.exec(line)
   return sum + (m ? Number(m[1]) : (Number(c) - Number(a)) * 60 + Number(d) - Number(b))
 }, 0)
+
+// The day is over at six. Only an hour that is named, the evening and a report that is moved go beyond it.
+test('what a change makes longer ends at six and begins earlier', async () => {
+  for (const [first, text, ...want] of [
+    ['24.12 Acme 15-18', 'add an hour', '24 14-18 Acme'], ['24.12 Acme 15-18', 'תוסיף שעה', '24 14-18 Acme'], ['24.12 Acme 15-18', 'make it 4 hours', '24 14-18 Acme'], ['24.12 Acme 15-18', '4 שעות', '24 14-18 Acme'],
+    ['24.12 Acme 15-17:30', 'an hour more', '24 14:30-18 Acme'], ['24.12 Acme 9-17', 'add 2 hours', '24 8-18 Acme'], ['24.12 Acme 9-12', 'add an hour', '24 9-13 Acme'],
+    ['24.12 Acme 9-12, Orchid Labs 13-17', 'add 2 hours to Orchid', '24 9-12 Acme', '24 12-18 Orchid'], ['24.12 Acme 9-12, Orchid Labs 13-18', 'Orchid 7 hours', '24 9-12 Acme', '24 11-18 Orchid'],
+    ['Acme 15-18 from 21.12 to 23.12', 'add an hour to each day', '21 14-18 Acme', '22 14-18 Acme', '23 14-18 Acme'],
+    // One that was in the evening before, and what the words say.
+    ['24.12 Acme 16-20', 'add an hour', '24 16-21 Acme'], ['24.12 Acme 15-18', 'finish at 19:00', '24 15-19 Acme'], ['24.12 Acme 15-18', 'סיימתי ב-19', '24 15-19 Acme'], ['24.12 Acme 15-18', 'until 20:00', '24 15-20 Acme'],
+    ['24.12 Acme 15-18', 'an hour later', '24 16-19 Acme'], ['24.12 Acme 15-18', 'תזיז שעה קדימה', '24 16-19 Acme'], ['24.12 Acme 9-12', 'start at 16', '24 16-19 Acme'], ['24.12 Acme 9-12', 'move it to 17:00', '24 17-20 Acme'], ['24.12 Acme 15-18', 'an hour and a half later', '24 16:30-19:30 Acme'], ['24.12 Acme 9-12', 'תזיז ל-17:00', '24 17-20 Acme'], ['24.12 Acme 15-18', '16-19', '24 16-19 Acme'],
+    // The hours of one customer say nothing about another one.
+    ['24.12 Acme 9-12, Orchid Labs 15-18', 'Acme until 20:00, Orchid 4 hours', '24 9-20 Acme', '24 14-18 Orchid'],
+    // Neither does an evening report of another customer that ends at the same time.
+    ['24.12 Acme 17-20, Orchid Labs 15-17', 'Orchid 5 hours', '24 13-18 Orchid', '24 17-20 Acme']
+  ]) expect(await change(first, text), `${first} · ${text}`).toEqual(want)
+})
+
+test('a change looks at what HRS has on that day, and leaves the hours alone that somebody named', async () => {
+  const D = '2026-12-24', busy = (...all: [number, string, string][]) => ({ [D]: { occupied: all.map(([taskId, from, to]) => ({ taskId, from, to })) } }), free = { [D]: 'free' as const }
+  type Days = Record<string, SmartDay>
+  const seen = (rows: ListRow[]) => rows.map(row => `${Number(row.date.slice(8))} ${row.from ? `${clock(row.from)}-${clock(row.to)}` : `${row.durationMinutes}m`}${row.suggested ? ' suggested' : ''}${row.loose ? ' loose' : ''}`)
+  const on = async (days: Days | undefined, first: Partial<ListRow>, text: string, meetings: object[] = []) => {
+    const base = { date: D, from: '15:00', to: '18:00', comment: 'שוטף', routeId: 'r103', defaultHours: false, ...first } as ListRow
+    const got = await reviseRows(text, [base], { ...(reader() as object), ctx: buildSmartContext({ ...world, meetings: () => meetings } as never), days } as never, () => true)
+    return got?.kind === 'rows' ? seen(got.rows) : got?.kind
+  }
+  const drawn = { from: '12:00', to: '14:00', suggested: true, loose: true }
+  for (const [days, first, text, ...want] of [
+    [free, {}, 'add an hour', '24 14-18 loose'], [undefined, {}, '4 hours', '24 14-18 loose'],
+    // Somebody typed these hours, so the report stays as near to them as it can: over another customer, and beside its own task.
+    [busy([104, '14:00', '15:00']), {}, 'add an hour', '24 14-18 loose'], [busy([103, '09:00', '15:00']), {}, 'תוסיף שעה', '24 240m'], [{ [D]: 'occupied' as const }, {}, '4 hours', '24 14-18 loose'],
+    // The app chose these, so it looks for a better place.
+    [busy([104, '15:00', '18:00']), drawn, 'make it 4 hours', '24 240m'], [busy([104, '16:00', '18:00']), drawn, 'make it 4 hours', '24 12-16 suggested loose'],
+    [busy([104, '12:00', '18:00']), drawn, 'note: with Dana', '24 12-14 suggested loose'], [busy([104, '15:00', '18:00']), drawn, '9-12', '24 9-12'],
+    [free, {}, 'then Orchid 2 hours', '24 15-18', '24 120m'], [free, { from: '16:00', to: '20:00' }, 'then Orchid 2 hours', '24 16-20', '24 120m'], [free, {}, 'and Orchid Labs 18-20', '24 15-18', '24 18-20'],
+    // Named hours, also when only their distance is said.
+    [free, {}, 'until 19', '24 15-19'], [free, {}, 'two hours later', '24 17-20'], [free, {}, 'שעה מאוחר יותר', '24 16-19'], [free, {}, 'סיימתי שעה באיחור', '24 15-19'], [free, {}, 'finished an hour after', '24 15-19'], [free, {}, 'שעתיים קדימה', '24 17-20'],
+    // Inside the day the hours stay typed, and typed hours never lie over their own task. On another day the app chooses anew.
+    [busy([103, '12:00', '14:00']), { from: '09:00', to: '12:00' }, 'add an hour', '24 9-13'],
+    [free, drawn, 'change the date to 23.12', '23 120m'], [{ ...free, '2026-12-23': 'free' }, drawn, 'change the date to 23.12', '23 12-14 suggested loose'], [free, {}, 'change the date to 23.12', '23 15-18'],
+    // The work is no hour of the evening.
+    [free, {}, '4 hours, note: push to production', '24 14-18 loose']
+  ] as [Days | undefined, Partial<ListRow>, string, ...string[]][]) expect(await on(days, first, text), `${JSON.stringify(first)} · ${text} · ${JSON.stringify(days)}`).toEqual(want)
+  // A report of a meeting keeps the start of the meeting.
+  expect(await on(free, { from: '17:00', to: '18:00', meeting: 'k1' }, 'it took 2 hours')).toEqual(['24 17-19'])
+  // Two reports of one day that begin or end at the same time never take the marks of each other.
+  const pair = [{ date: D, from: '12:00', to: '14:00', comment: 'שוטף', routeId: 'r104', defaultHours: false, suggested: true, loose: true }, { date: D, from: '12:00', to: '15:00', comment: 'שוטף', routeId: 'r103', defaultHours: false }] as ListRow[]
+  const both = await reviseRows('Acme an hour more', pair, { ...(reader() as object), days: free } as never, () => true)
+  expect(both?.kind === 'rows' && both.rows.map(row => [row.routeId, row.from, row.to, !!row.suggested])).toEqual([['r104', '12:00', '14:00', true], ['r103', '12:00', '16:00', false]])
+})
 
 const TWO = '24.12 גלים 9-12, אורנים 13-17', EN = '24.12 Acme 9-12, Orchid Labs 13-17'
 const HOUR = ['24 9-12 גלים', '24 13-16 אורנים', '24 16-17 גלים'], ENGLISH = ['24 9-12 Acme', '24 13-16 Orchid', '24 16-17 Acme']
@@ -129,7 +182,7 @@ test.describe('a move that was understood only in part moves nothing', () => {
 test.describe('more and less of a report is never its new length', () => {
   // The local model can only answer with the amount. With and without it the report grows or shrinks by that much.
   for (const [first, text, name, amount, ...want] of [
-    [TWO, 'עשיתי באורנים שעה יותר', 'אורנים', 'שעה', '24 9-12 גלים', '24 13-18 אורנים'], [TWO, 'באורנים היו שעתיים יותר', 'אורנים', 'שעתיים', '24 9-12 גלים', '24 13-19 אורנים'], [TWO, 'עבדתי באורנים עוד שעה', 'אורנים', 'שעה', '24 9-12 גלים', '24 13-18 אורנים'],
+    [TWO, 'עשיתי באורנים שעה יותר', 'אורנים', 'שעה', '24 9-12 גלים', '24 13-18 אורנים'], [TWO, 'באורנים היו שעתיים יותר', 'אורנים', 'שעתיים', '24 9-12 גלים', '24 12-18 אורנים'], [TWO, 'עבדתי באורנים עוד שעה', 'אורנים', 'שעה', '24 9-12 גלים', '24 13-18 אורנים'],
     [TWO, 'חסרה שעה באורנים', 'אורנים', 'שעה', '24 9-12 גלים', '24 13-18 אורנים'], [TWO, 'שכחתי שעה באורנים', 'אורנים', 'שעה', '24 9-12 גלים', '24 13-18 אורנים'], [TWO, 'תגדיל את אורנים בשעה', 'אורנים', 'שעה', '24 9-12 גלים', '24 13-18 אורנים'],
     [TWO, 'אורנים ארוך יותר בחצי שעה', 'אורנים', 'חצי שעה', '24 9-12 גלים', '24 13-17:30 אורנים'], [TWO, 'ביום חמישי עשיתי באורנים שעה יותר', 'אורנים', 'שעה', '24 9-12 גלים', '24 13-18 אורנים'],
     [TWO, 'באורנים הייתי שעה פחות', 'אורנים', 'שעה', '24 9-12 גלים', '24 13-16 אורנים'], [TWO, 'פחות שעה באורנים', 'אורנים', 'שעה', '24 9-12 גלים', '24 13-16 אורנים'], [TWO, 'אורנים קצר יותר בשעה', 'אורנים', 'שעה', '24 9-12 גלים', '24 13-16 אורנים'],

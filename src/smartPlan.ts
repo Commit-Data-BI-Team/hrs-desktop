@@ -8,7 +8,7 @@ import { leaveRequest } from './smartAbsence'
 import { workWord } from './smartNames'
 import { withoutWork } from './smartWork'
 
-/** turn = without a start it goes behind the reports before it, at the earliest these minutes after nine, and never over another one. */
+/** turn = without a start it goes behind the reports before it, at the earliest these minutes after nine, and over another one only on a day without room. */
 export type PlanRow = {date:string;from:string;to:string;comment:string;routeId:string;defaultHours:boolean;durationMinutes?:number|null
   customerName?:string;candidateIds?:string[];aliasSource?:string;turn?:number}
 type Plan = null|{error:string}|{rows:PlanRow[]}

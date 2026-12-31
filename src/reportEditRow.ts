@@ -4,6 +4,7 @@ import { SIGN_IN_AGAIN } from './hrsErrors'
 import { failed } from './plainWords'
 import type { ExactEdit } from './reportEditDraft'
 import { niceDate } from './smartBatch'
+import { bySix, CLOSE } from './smartSlots'
 
 // Pure rules of the edit form: which tasks can be chosen, what is sent to HRS for
 // the changed row, what is still missing and what will happen in Jira.
@@ -19,7 +20,8 @@ export type EditMission = {
   id: string; name: string; customerName: string; projectName?: string | null
   hrsTaskIds?: string[]; virtual: boolean; shared?: boolean; jiraIssueKey?: string | null
 }
-export type RowChange = { comment: string; hours?: string; from?: string; task?: EditTask }
+/** overlap: nobody named these hours, and they lie over another report of the same task. */
+export type RowChange = { comment: string; hours?: string; from?: string; task?: EditTask; overlap?: boolean }
 
 export const HOURS_ONLY = 'HRS keeps only the hours of this report, so its task cannot be changed here.'
 
@@ -172,12 +174,25 @@ export function formOf(row: ReportRow, option: string): EditForm {
   return { option, from: row.from ?? '', to: row.to ?? '', hours: row.hours_HHMM, comment: shownComment(row.comment || '') }
 }
 
+/** One that ends after six, or at midnight, which HRS writes as 00:00. */
+const evening = (to: string) => (minutes(to) || 1440) > CLOSE
 /** The fields with the exact values of a request. An end that is not on the same day stays empty. */
 export function exactForm(row: ReportRow, { from, to, minutes: length, comment }: ExactEdit): Omit<EditForm, 'option'> {
   const now = { ...formOf(row, ''), ...(comment ? { comment } : {}) }, start = from || (length && TIME.test(to) && minutes(to) >= length ? clock(minutes(to) - length) : now.from)
   if (durationOnly(row)) return { ...now, hours: (length ? clock(length) : lengthOf(from, to)) ?? now.hours }
   const end = length && TIME.test(start) ? minutes(start) + length : 0
-  return { ...now, from: start, to: to || (end ? end < 1440 ? clock(end) : '' : now.to) }
+  // A length alone names no hour, so it ends at six and begins earlier.
+  const back = !from && !to && end > CLOSE && !evening(now.to) ? bySix(length) : null
+  return { ...now, from: start, to: to || (end ? end < 1440 ? clock(end) : '' : now.to), ...back }
+}
+/**
+ * What a change in words made of these times. named: the words say the hours. Otherwise a report that would go on after six ends there and
+ * begins earlier, unless it was in the evening before. chosen: the app chose them, so they may lie over another report of the same task.
+ */
+export function retimed(was: { from: string; to: string }, now: { from: string; to: string }, named: boolean): { from: string; to: string; chosen: boolean } {
+  const { from, to } = now, chosen = !named && !!lengthOf(from, to) && (from !== was.from || to !== was.to)
+  const back = chosen && evening(to) && !evening(was.to) ? bySix(minutes(to) - minutes(from)) : null
+  return { from, to, ...back, chosen }
 }
 const oneLine = (comment: string) => shownComment(comment).replace(/\s+/g, ' ').trim()
 /** Where a report stands that was read before: in its old place, or wherever one looks like it when the day has changed since. */
@@ -189,7 +204,8 @@ export function sameReports(rows: ReportRow[], was: ExactEdit['was']): number[] 
 export type EditField = keyof EditForm
 export type EditCheck = { change: RowChange | null; problem: string; field: EditField | '' }
 // The very checks that guard the save run here too, so Save is only offered for a day HRS can take.
-export function checkEdit(date: string, rows: ReportRow[], index: number, form: EditForm, task: EditTask | null): EditCheck {
+// chosen: nobody named the times of the form.
+export function checkEdit(date: string, rows: ReportRow[], index: number, form: EditForm, task: EditTask | null, chosen = false): EditCheck {
   const row = rows[index]
   const first = formOf(row, form.option)
   const only = durationOnly(row)
@@ -212,7 +228,11 @@ export function checkEdit(date: string, rows: ReportRow[], index: number, form: 
   const others = rows.filter((_, i) => i !== index)
   try {
     const after = editedDay(rows, new Map([[index, change]]))
-    assertValidDay(after, rows)
+    try { assertValidDay(after, rows) } catch (error) {
+      if (!chosen) throw error
+      assertValidDay(after, rows, true)
+      change.overlap = true
+    }
     assertDurationChanges(rows, after)
   } catch (error) {
     const taskId = task?.taskId ?? row.taskId

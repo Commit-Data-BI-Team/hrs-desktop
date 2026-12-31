@@ -1009,7 +1009,9 @@ function check(rows:PlanRow[],old:PlanRow[]) {
     if (!ok || !/^\d{4}-\d{2}-\d{2}$/.test(r.date) || /\[HRS-PM:|[\r\n]/i.test(r.comment)) {
       throw new Ask(`That gives an invalid row on ${r.date}. Use a start and end on the same day.`)
     }
-    const hit = rows.find(o=>o !== r && o.date === r.date && !!r.routeId && o.routeId === r.routeId && timed(o) && timed(r) && o.from < r.to && r.from < o.to)
+    const over = (a:PlanRow,b:PlanRow) => a !== b && a.date === b.date && !!a.routeId && a.routeId === b.routeId && timed(a) && timed(b) && a.from < b.to && b.from < a.to
+    // On a full day the app itself lays reports of one task over each other, and a change goes on from there.
+    const hit = rows.find(o=>over(o,r) && !(o as {loose?:boolean}).loose && !(r as {loose?:boolean}).loose)
     if (hit) throw new Ask(`${r.date}: ${r.from}–${r.to} overlaps ${hit.from}–${hit.to} of the same task. Give different hours.`)
   }
 }

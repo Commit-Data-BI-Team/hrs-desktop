@@ -77,7 +77,8 @@ test('a day that is reported elsewhere while a list is being saved gets nothing 
   // On the website: an hour on a day that had hours, and one on a day that was empty.
   await web(days[2], [...part, row(102, '18:00', '19:00', 'On the website')])
   await web(days[3], [row(102, '18:00', '19:00', 'On the website')])
-  await expect(note(page)).toContainText(`Stopped at ${niceDate(days[2])} 17:00: The day changed in HRS after this list was made. This report was not sent. Saved 2 of 4. The later ones were not sent.`, { timeout: 20_000 })
+  // The missing 2:30 lie inside the day, not behind its last report from 17:00 to 19:30.
+  await expect(note(page)).toContainText(`Stopped at ${niceDate(days[2])} 13:30: The day changed in HRS after this list was made. This report was not sent. Saved 2 of 4. The later ones were not sent.`, { timeout: 20_000 })
   await expect(rows(page).locator('.sbp-tag')).toHaveText(['saved', 'saved', 'not saved', 'not sent'])
   expect((await get()).posts.map((post: { date: string }) => post.date)).toEqual(days.slice(0, 2))
   expect(await whole(hours)).toEqual([9, 9, 7.5, 1])

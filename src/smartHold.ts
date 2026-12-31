@@ -8,7 +8,7 @@ import { detectReportIntent } from './reportEditDraft'
 import { FILLER, workWord } from './smartNames'
 import { OTHER, readFill, readSeries, slashDays } from './smartSeries'
 import { leaveRequest } from './smartAbsence'
-import { parseSmartTime } from './smartTime'
+import { EN_COUNTED, HE_COUNTED, parseSmartTime } from './smartTime'
 
 // Words of the work that look like an instruction: the hours in "הערה: שיחה ב-10 בלילה", the clock in "9-12 פגישה עם דנה
 // ב-14:00", the "without tests" of a week. While the sentence is read one word stands in for each of them, and what comes
@@ -32,7 +32,7 @@ const A_DAY = String.raw`(?:[למבהש]{0,2}[-־]?(?:היום|אתמול|שלש
 const JUST_NAMED = String.raw`(?<!\p{L})ו?[לבמ]?[-־]?(?:${NAMES_HE}|[א-ו]['׳])(?!\p{L})`
 const A_CLOCK = String.raw`(?:[למבה]{1,2}[-־]?\s?)?\d{1,2}(?::\d{2})?(?:\s?(?:am|pm)|\s+(?:בבוקר|בצהריים|בערב|בלילה|אחה"צ))?`
 const A_SHARE = String.raw`[למבה]{0,2}[-־]?\d+(?:\.\d+)?\s*(?:%|percent|אחוז(?:ים)?)`
-const A_COUNT = String.raw`[למבה]{0,2}[-־]?(?:\d{1,3}|two|three|four|five|six|שני|שתי|שלוש|שלושה|ארבע|ארבעה|חמש|חמישה)(?=\s+(?:[א-ת]+(?:ים|ות)|(?!hours|hrs|minutes|mins)[a-z]{3,}s)(?![\p{L}\p{N}]))`
+const A_COUNT = String.raw`[למבה]{0,2}[-־]?(?:\d{1,3}|two|three|four|five|six|שני|שתי|שלוש|שלושה|ארבע|ארבעה|חמש|חמישה)(?=\s+(?:[א-ת]+(?:ים|ות)|(?!hours|hrs|minutes|mins)[a-z]{3,}s|${HE_COUNTED}|${EN_COUNTED})(?![\p{L}\p{N}]))`
 // "הכנה לדמו של מחר", "prep for tomorrow": the day belongs to the word in front of it.
 const OF_DAY = /(?<=\p{L}{2,}\s+)(?:(?:של|for|of)\s+(?:היום|אתמול|שלשום|מחר|מחרתיים|today|yesterday|tomorrow|לפני\s+(?:יומיים|(?:\S+\s+)?(?:יום|ימים|שבוע(?:יים|ות)?|חודש(?:יים|ים)?))|(?:an?|one|two|three|\d{1,2})\s+(?:days?|weeks?|months?)\s+ago))(?![\p{L}\p{N}'’])/giu
 // "תכנון עד סוף החודש", "end of month report": no period of the report.

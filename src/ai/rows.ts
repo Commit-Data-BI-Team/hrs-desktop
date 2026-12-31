@@ -1,15 +1,15 @@
 import dayjs from 'dayjs'
 import type { EditRequest, ExactEdit } from '../reportEditDraft'
-import { mins } from '../smartBatch'
+import { len, mins } from '../smartBatch'
 import { aliasKey } from '../smartCustomerAliases'
 import { customerRoutes, type Route } from '../smartLog'
 import { DEFAULT_WORK_NOTE, plainText } from '../smartNote'
 import { shift } from '../smartPlan'
-import { LIST_MAX, type ListRow } from '../smartRequest'
+import { LIST_MAX, ONE_MORE, type ListRow } from '../smartRequest'
 import type { VMeeting, VReport } from '../smartV2Types'
 import type { Guess, Step, StepEdit, StepRow, Table } from './contract'
 import { byNumber, type Facts } from './facts'
-import { asksRandom, oddEdit, timesOf, timesOfRows, type Times } from './hours'
+import { asksRandom, hoursOfEdit, namesHours, oddEdit, saidAbout, timesOf, timesOfRows, type Times, withoutDays } from './hours'
 
 // From the step of an engine to what the app shows. Every value is checked here, and nothing is corrected silently: a mistake
 // goes back to the engine once, in words. What is only doubtful the second time is shown to the person as a guess.
@@ -118,13 +118,13 @@ function guessesOf(row: StepRow, task: Route | undefined, times: Times | null, f
   const sure = task && named.has(task.customerName) && facts.routes.filter(route => route.customerName === task.customerName).length === 1
   // Nobody said this report, and it is none of the draft that stays: all of it is to be looked at.
   const stays = facts.draft.some(old => old.date === row.date && old.routeId === (task?.id ?? '') &&
-    (row.from ? old.from === times?.from && old.to === times?.to : old.durationMinutes === row.minutes || mins(old.to) - mins(old.from) === row.minutes))
+    (times?.from ? old.from === times.from && old.to === times.to : old.durationMinutes === times?.minutes || mins(old.to) - mins(old.from) === times?.minutes))
   const unsaid: Guess[] = (row.said.trim() ? listen.missing(row.said).length : !stays) ? ['day', 'task', 'hours'] : []
   if (task && !row.meeting && row.said.trim() && !named.size && !REFERS.test(row.said) && !nameIn(row.said) && !facts.draft.some(old => old.routeId === task.id)) unsaid.push('task')
   const day = dayIn(row.said, facts.today), clock = clockIn(row.said)
   if (day && day !== row.date) unsaid.push('day')
   // "At random hours between 10 and 16" names no report from ten to four.
-  if (clock && times?.from && !clock(times.from, times.to) && !asksRandom(row.said)) unsaid.push('hours')
+  if (clock && !asksRandom(row.said) && (times?.from ? !clock(times.from, times.to) : row.from && clockIn(withoutDays(row.said)))) unsaid.push('hours')
   return { named, doubt, all: [...new Set([...row.guessed.filter(what => what !== 'task' || !sure), ...doubt, ...unsaid])] }
 }
 
@@ -146,7 +146,9 @@ export function wrongRows(step: Step, facts: Facts, { said, again, lately = said
     if (!plausible(row.date, facts.today)) bad(`${row.date || 'an empty date'} is no day to report on. Today is ${facts.today}.`)
     if (!times) bad(row.from || row.to || row.minutes ? `the times ${row.from || '?'}-${row.to || '?'} with ${row.minutes} minutes do not fit. The end is after the start on the same day.` : 'it has no hours. Give from and to, or minutes.')
     else if (times.from) {
-      const other = timed.find(o => o.date === row.date && o.from < times.to && times.from < o.to)
+      // Two rows of the draft can lie over each other already, because the app put them there on a full day.
+      const drafted = ({ date, from, to }: Omit<typeof timed[number], 'i'>) => facts.draft.some(old => old.date === date && old.from === from && old.to === to)
+      const other = timed.find(o => o.date === row.date && o.from < times.to && times.from < o.to && !(drafted(o) && drafted({ date: row.date, from: times.from, to: times.to })))
       if (other && !again) bad(`${times.from}-${times.to} overlaps row ${other.i} (${other.from}-${other.to}) on ${row.date}. If the person really said so, ask.`)
       timed.push({ i, date: row.date, from: times.from, to: times.to })
     }
@@ -195,7 +197,8 @@ export function rowsOf(step: Step, facts: Facts, said: string, { lately = said, 
     const guessed = guessesOf(row, task, times, facts, listen).all, open = !route || guessed.includes('task')
     return {
       date: row.date, from: times.from, to: times.to, comment: wholeOf(row.comment, facts) || meeting?.subject.trim() || DEFAULT_WORK_NOTE, routeId: route?.id ?? '', defaultHours: false,
-      ...(times.from ? {} : { durationMinutes: times.minutes, ...drawn }),
+      ...(!times.from ? { durationMinutes: times.minutes, ...drawn } : times.chosen ? { suggested: true, loose: true } : {}),
+      ...(ONE_MORE.test(row.said) ? { more: true } : {}),
       // The tasks of this customer are offered above the list as long as it is not certain which one is meant.
       ...(open && customer ? { customerName: customer, candidateIds: own.map(({ id }) => id) } : {}),
       ...(!customer && row.customer.trim() ? { aliasSource: row.customer.trim() } : {}),
@@ -205,40 +208,53 @@ export function rowsOf(step: Step, facts: Facts, said: string, { lately = said, 
   }).sort((a, b) => a.date.localeCompare(b.date) || (a.from || '~').localeCompare(b.from || '~'))
 }
 
-/** A change leaves a guess where it was, unless what was guessed is another one now. Times that the app drew are still its own. */
-export function keepGuesses(was: ListRow[], rows: ListRow[]): ListRow[] {
+/**
+ * A change leaves a guess where it was, unless what was guessed is another one now. Times that the app drew are still its own,
+ * and on another day it looks for a place again. named: the words of the change say the hours of this row.
+ */
+export function keepGuesses(was: ListRow[], rows: ListRow[], named: (row: ListRow) => boolean = () => false): ListRow[] {
   const same: Record<Guess, (a: ListRow, b: ListRow) => boolean> = {
     day: () => true, task: (a, b) => a.routeId === b.routeId, comment: (a, b) => a.comment === b.comment,
     hours: (a, b) => a.from === b.from && a.to === b.to && a.durationMinutes === b.durationMinutes
   }
+  const at = (a: ListRow, b: ListRow) => a.date === b.date && same.hours(a, b)
   return rows.map(row => {
     const kept = was.filter(old => old.date === row.date).flatMap(old => (old.guessed ?? []).filter(what => same[what](old, row) && old.routeId === row.routeId))
-    const guessed = [...new Set([...row.guessed ?? [], ...kept])], suggested = !!row.from && was.some(old => old.suggested && old.date === row.date && same.hours(old, row))
-    return { ...row, ...(guessed.length ? { guessed } : {}), ...(suggested ? { suggested } : {}) }
+    const guessed = [...new Set([...row.guessed ?? [], ...kept])], here = was.filter(old => row.from && at(old, row))
+    // It had this task and these hours on a day where it is no more.
+    const gone = here.length || !row.from || named(row) ? [] : was.filter(old => same.hours(old, row) && same.task(old, row) && !rows.some(other => at(old, other)))
+    const marks = Object.fromEntries((['suggested', 'loose', 'fixed', 'more'] as const).filter(mark => row[mark] || [...here, ...gone].some(old => old[mark])).map(mark => [mark, true]))
+    const next: ListRow = { ...row, ...(guessed.length ? { guessed } : {}), ...marks }
+    return gone.some(old => old.suggested) ? { ...next, from: '', to: '', durationMinutes: len(row), suggested: undefined, loose: undefined } : next
   })
 }
 
 const optionOf = (route?: Route) => !route ? '' : route.taskValue.startsWith('pm-mission:') ? route.taskValue : `hrs:${route.taskId}`
 /**
  * The edits of HRS reports, one request for each day. HRS keeps a report on its day, so one that moves becomes a row of the
- * draft, and the old one is removed once that is saved.
+ * draft, and the old one is removed once that is saved. asked: everything that the person wrote about this request.
  */
-export function editsOf(step: Step, facts: Facts, said: string): { rows: ListRow[]; requests: EditRequest[] } {
+export function editsOf(step: Step, facts: Facts, said: string, asked = said): { rows: ListRow[]; requests: EditRequest[] } {
   const rows: ListRow[] = [], days = new Map<string, ExactEdit[]>()
-  const count = (date: string) => [...facts.reports.values()].filter(report => report.date === date).length
+  const count = (date: string) => [...facts.reports.values()].filter(report => report.date === date).length, about = saidAbout(asked, facts.routes)
   for (const edit of step.edits) {
     const report = byNumber(facts.reports, 'r', edit.report) as VReport, task = byNumber(facts.tasks, 't', edit.task), comment = wholeOf(edit.comment, facts)
     const was = { at: report.at, of: count(report.date), taskId: report.taskId, minutes: report.durationMinutes ?? 0, comment: report.comment }
+    // "Change the meeting with Northwind to 19-20": another customer can stand in the comment of the report.
+    const words = about(...[...facts.routes.filter(route => route.taskId === report.taskId), ...(task ? [task] : [])].map(route => route.customerName)) || about(), hours = hoursOfEdit(edit, report, words)
     if (!edit.remove && edit.date && edit.date !== report.date) {
-      const minutes = edit.minutes || was.minutes, routeId = task?.id ?? report.routeId
-      const from = edit.from || (edit.to && edit.minutes ? '' : report.from), to = edit.to || (edit.from && !edit.minutes ? report.to : '')
-      const times = timesOf({ from, to, minutes }) ?? timesOf({ from, to: '', minutes }) ?? { from: '', to: '', minutes }
+      const minutes = hours.minutes || was.minutes, routeId = task?.id ?? report.routeId
+      const from = hours.from || (hours.to && hours.minutes ? '' : report.from), to = hours.to || (hours.from && !hours.minutes ? report.to : '')
+      const moved = timesOf({ from, to, minutes }) ?? timesOf({ from, to: '', minutes }) ?? { from: '', to: '', minutes }
+      // On the new day a length that does not end by six is placed like any other.
+      const times = !hours.from && !hours.to && moved.to > '18:00' && report.to <= '18:00' ? { from: '', to: '', minutes } : moved
       rows.push({ date: edit.date, from: times.from, to: times.to, comment: comment || report.comment || DEFAULT_WORK_NOTE, routeId, defaultHours: false,
-        ...(times.from ? {} : { durationMinutes: times.minutes }), ...(!routeId && report.candidateIds ? { candidateIds: report.candidateIds } : {}), moved: { date: report.date, was } })
+        ...(!times.from ? { durationMinutes: times.minutes } : namesHours(times, words, true) ? {} : { loose: true }), ...(!routeId && report.candidateIds ? { candidateIds: report.candidateIds } : {}), moved: { date: report.date, was } })
       continue
     }
+    const edited = hours.from || hours.to ? timesOf({ from: hours.from || (hours.minutes ? '' : report.from), to: hours.to || (hours.minutes ? '' : report.to), minutes: hours.minutes }) : null
     const exact: ExactEdit = edit.remove ? { was, remove: true, from: '', to: '', minutes: 0, comment: '', option: '' }
-      : { was, from: edit.from, to: edit.to === '24:00' ? '23:59' : edit.to, minutes: edit.from && edit.to ? 0 : edit.minutes, comment, option: optionOf(task) }
+      : { was, ...hours, comment, option: optionOf(task), ...(edited && !namesHours(edited, words) ? { loose: true } : {}) }
     days.set(report.date, [...days.get(report.date) ?? [], exact])
   }
   // What is removed comes last, because the places of the others change with it.

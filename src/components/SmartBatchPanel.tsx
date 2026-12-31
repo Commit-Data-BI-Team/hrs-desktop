@@ -22,6 +22,7 @@ import {
   routeText,
   startAt,
   sure,
+  ticked,
   unsent,
   type Batch,
   type RowView
@@ -118,7 +119,7 @@ export function SmartBatchPanel(props: Props) {
 }
 
 function Row({ row, open, locked, batch, routes, book, onChange, onToggle }: Props & { row: RowView; open: boolean }) {
-  const { it, i, day, blocked, route, over } = row
+  const { it, i, day, blocked, route, over, twice } = row
   const { items, phase, stat } = batch
   const edit = (next: typeof it) => onChange(change(batch, (x, j) => (j === i ? next : x)))
   const mine = eligible(it, routes), customer = route ? '' : custOf(it, mine), date = niceDate(it.date)
@@ -129,12 +130,12 @@ function Row({ row, open, locked, batch, routes, book, onChange, onToggle }: Pro
   const own = it.guessed?.includes('comment')
   // A task that is asked once above the list is not asked again in every row.
   const bad = row.asked ? '' : row.bad, check = blocked ? '' : toCheck(it.guessed)
-  const tag = stat[i] ?? (phase !== 'edit' ? '' : bad || row.off || check || (it.noSlot && !blocked ? 'no free slot' : over ? 'overlaps other work' : DAY_TAG[day]))
+  const tag = stat[i] ?? (phase !== 'edit' ? '' : bad || row.off || check || (it.noSlot && !blocked ? 'no free slot' : !over ? DAY_TAG[day] : twice ? 'overlaps the same task' : 'overlaps other work'))
   const tone = tag === 'saved' ? ' tu-ok' : tag && tag === bad ? ' tu-bad' : tag && ['saved, warning', 'check HRS', 'not saved', check].includes(tag) ? ' tu-warn' : ' tu-muted'
   return <li className={`sbp-row${it.on && !blocked ? '' : ' is-off'}`} data-glide>
     <div className="sbp-sum">
       <input type="checkbox" className="tu-check" aria-label={`Include ${date}`} checked={it.on && !blocked} disabled={locked || blocked}
-        onChange={e => edit({ ...it, on: e.target.checked, held: false })}/>
+        onChange={e => edit(ticked(row, e.target.checked))}/>
       <button type="button" className="sbp-toggle" title={`${route ? routeText(route) : names[0]}\n${note || 'no comment'}`} aria-expanded={open}
         onClick={() => onToggle(i)}>
         <span className="tu-row"><b className="tu-num">{date}</b>

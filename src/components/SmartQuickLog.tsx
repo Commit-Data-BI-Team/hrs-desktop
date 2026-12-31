@@ -186,7 +186,7 @@ export function SmartQuickLog(props:Props) {
       return was ? store.set({busy:'',refine:'',answer:said.answer}) : store.clear({answer:said.answer})
     }
     if (said.kind==='edits' && !said.rows.length) return openDays(joinDays(said.requests,store.get().later),!!was)
-    const drafted=was ? draftOf(was,true) ?? [] : [], notice=[said.notice,leftOut(was?.batch ? loggable(was.batch)-drafted.length : 0)].filter(Boolean).join(' ')
+    const drafted=was ? draftOf(was,true,true) ?? [] : [], notice=[said.notice,leftOut(was?.batch ? loggable(was.batch)-drafted.length : 0)].filter(Boolean).join(' ')
     if (said.kind==='edits') show(redone(was?.batch,[...drafted,...said.rows],said.requests),{undo,notice})
     else show(redone(was?.batch,said.rows),{undo,notice,answer:said.answer})
   }
@@ -277,7 +277,7 @@ export function SmartQuickLog(props:Props) {
   // untouched; a question keeps Log disabled until it is answered or dismissed.
   const leftOut=(n:number)=>n>0 && `${n} unselected ${n===1?'report was':'reports were'} left out.`
   async function refine(input:string,reply?:string) {
-    const now=store.get(), text=input.trim(), {engine}=live.current, rows=draftOf(now,!!engine)
+    const now=store.get(), text=input.trim(), {engine}=live.current, rows=draftOf(now,!!engine,true)
     if (!text || !rows || now.busy || live.current.busy || now.unsure) return
     if (TAGGED.test(text)) return store.set({error:'Remove the text in [HRS-PM…] and try again.'})
     const long=cutNote(text).body.length>LINE_LIMIT && 'This change is too long. Write only what should change.'
@@ -288,15 +288,15 @@ export function SmartQuickLog(props:Props) {
     const said=engine ? await hearEngine(engine,reply ?? text,ctx,draftOf(now,true,true) ?? rows,current) : null
     if (!said && current() && await askApp(text,ctx,now,current)) return
     if (engine && !said && current() && (long || ASKS.test(text))) return store.set({busy:'',error:long || ''})
-    const got=!said && current() ? await reviseRows(text,rows,{ctx,hear,...live.current,...(engine ? ALONE : {})},current) : null
+    const got=!said && current() ? await reviseRows(text,rows,{ctx,hear,...live.current,days:now.batch?.days,...(engine ? ALONE : {})},current) : null
     if (!(said || got) || !current()) return
     if (live.current.context.today!==today) return store.set({busy:'',error:'The day changed while planning. The draft is unchanged.'})
     if (said) return take(said,text,now)
     if (!got) return
     if (got.kind!=='rows') return hold(got)
     const undo={draft:now.draft,batch:now.batch,notice:now.notice,talk:now.talk}, [only]=got.rows
-    if (now.draft && got.rows.length===1 && only.from) {
-      // One report stays one report on screen: only its fields change.
+    if (now.draft && got.rows.length===1 && only.from && !only.loose) {
+      // One report stays one report on screen: only its fields change. Hours that the app chose go to the list, which looks at the day.
       const {routeId,customerName,candidateIds}=only, same=routeId===now.draft.routeId && customerName===now.draft.customerName
       const match=live.current.ranked.find(r=>r.id===routeId)
       return store.set({busy:'',refine:'',undo,notice:'Draft updated. Check it before logging.',draft:{...now.draft,dateField:only.date,dateUnread:false,from:only.from,to:only.to,

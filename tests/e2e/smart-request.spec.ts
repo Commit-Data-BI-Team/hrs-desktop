@@ -54,7 +54,7 @@ test('several reports of a missing day stand one behind the other, and random ho
   expect(times(rows)).toEqual(['01 09:00-13:30', '01 13:30-18:00', '02 12:00-15:00', '02 15:00-18:00'])
   // One of them has its hours. The other one goes around it.
   expect(times([half('2026-12-01', 270), { ...half('2026-12-01', 0), from: '09:00', to: '11:00' }])).toEqual(['01 11:00-15:30', '01 09:00-11:00'])
-  // Random hours are drawn, inside the day. What does not fit there still gets a time.
+  // Random hours are drawn, inside the day.
   const drawn = [half('2026-12-01', 120), half('2026-12-01', 60), half('2026-12-02', 120)].map(row => ({ ...row, turn: undefined }))
   const [one, two, three] = times(drawn, () => 0.6)
   expect(new Set([one, two, three]).size).toBe(3)
@@ -64,10 +64,15 @@ test('several reports of a missing day stand one behind the other, and random ho
   }
   expect(one).not.toBe('01 09:00-11:00')
   expect(one.slice(3) >= two.slice(9) || two.slice(3) >= one.slice(9)).toBe(true)
-  expect(times([half('2026-12-02', 480, { turn: undefined })])).toEqual(['02 12:00-20:00'])
-  // Not on top of a report of another task, also when the day has no room for it.
+  // What does not fit beside the reports of the day lies over them, as little as possible. It never goes on after six.
+  expect(times([half('2026-12-02', 480, { turn: undefined })])).toEqual(['02 10:00-18:00'])
+  expect(times([half('2026-12-02', 480)])).toEqual(['02 10:00-18:00'])
   days['2026-12-03'] = { occupied: [at('10:00', '14:00', 101)] }
-  expect(times([half('2026-12-03', 300, { turn: undefined, routeId: 'r103' })])).toEqual(['03 14:00-19:00'])
+  for (const turn of [{ turn: undefined }, {}]) expect(times([half('2026-12-03', 300, { ...turn, routeId: 'r103' })])).toEqual(['03 13:00-18:00'])
+  // Rather over another task than over its own.
+  days['2026-12-06'] = { occupied: [at('09:00', '13:00', 101), at('13:00', '17:00', 103)] }
+  expect(times([half('2026-12-06', 240, { routeId: 'r101' })])).toEqual(['06 14:00-18:00'])
+  expect(times([half('2026-12-06', 240, { routeId: 'r103' })])).toEqual(['06 09:00-13:00'])
 })
 
 test('one answer gives every missing day its task, and a row can still differ', () => {
@@ -90,23 +95,26 @@ test('one answer gives every missing day its task, and a row can still differ', 
   expect(review(batch, routes).minutes).toBe(found.minutes - 540)
 })
 
-test('missing hours go after the reports of the day, else before them, and never into them', () => {
+test('missing hours go after the reports of the day, and over them when the day has no other place', () => {
   const day = (...occupied: { taskId: number; from: string; to: string }[]): SmartDay => ({ occupied })
   expect(freeSlot('free', 540)).toEqual({ from: '09:00', to: '18:00' })
   expect(freeSlot(day(at('09:00', '15:00')), 180)).toEqual({ from: '15:00', to: '18:00' })
   expect(freeSlot(day(at('06:00', '08:30')), 390)).toEqual({ from: '09:00', to: '15:30' })
   // The first gap that is long enough, in whatever order HRS lists the reports.
   expect(freeSlot(day(at('12:00', '16:00'), at('09:00', '11:00')), 60)).toEqual({ from: '11:00', to: '12:00' })
-  expect(freeSlot(day(at('12:00', '16:00'), at('09:00', '11:00')), 180)).toEqual({ from: '16:00', to: '19:00' })
-  // Late reports leave only the time before them.
-  expect(freeSlot(day(at('09:00', '22:30')), 120)).toEqual({ from: '07:00', to: '09:00' })
-  // It fits nowhere in one piece, or HRS did not say which times are taken.
-  expect(freeSlot(day(at('05:00', '20:00')), 540)).toBeNull()
-  // On a quarter of an hour, but rather inside the day than on the quarter.
+  // Three hours fit nowhere in one piece: two of them are free, and one is over the report before them.
+  expect(freeSlot(day(at('12:00', '16:00'), at('09:00', '11:00')), 180)).toEqual({ from: '15:00', to: '18:00' })
+  // Never in the evening and never at night, also when the whole day is taken.
+  expect(freeSlot(day(at('09:00', '22:30')), 120)).toEqual({ from: '09:00', to: '11:00' })
+  expect(freeSlot(day(at('05:00', '20:00')), 540)).toEqual({ from: '09:00', to: '18:00' })
+  expect(freeSlot(day(at('10:00', '15:00')), 600)).toEqual({ from: '08:00', to: '18:00' })
+  // Over another task and not over its own.
+  expect(freeSlot(day(at('09:00', '13:00', 101), at('13:00', '18:00', 102)), 120, 101)).toEqual({ from: '13:00', to: '15:00' })
+  expect(freeSlot(day(at('09:00', '18:00', 101)), 540, 101)).toBeNull()
+  // On a quarter of an hour, but rather beside the reports than on the quarter.
   expect(freeSlot(day(at('09:00', '16:07')), 60)).toEqual({ from: '16:15', to: '17:15' })
   expect(freeSlot(day(at('09:00', '16:07')), 113)).toEqual({ from: '16:07', to: '18:00' })
-  expect(freeSlot(day(at('09:00', '17:07')), 120)).toEqual({ from: '17:15', to: '19:15' })
-  expect(freeSlot(day(at('09:07', '23:00')), 120)).toEqual({ from: '07:00', to: '09:00' })
+  expect(freeSlot(day(at('09:00', '17:07')), 120)).toEqual({ from: '16:00', to: '18:00' })
   for (const unclear of [undefined, 'occupied', 'unknown', 'holiday', 'pendingCheck'] as const) expect(freeSlot(unclear, 60)).toBeNull()
   expect(freeSlot(day(at('', '10:00')), 60)).toBeNull()
   expect(freeSlot('free', 0)).toBeNull()

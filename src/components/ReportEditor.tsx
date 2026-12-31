@@ -2,12 +2,13 @@ import { Select } from '@mantine/core'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import dayjs from 'dayjs'
+import { namesHours } from '../ai/hours'
 import { clock } from '../clock'
 import { commentLength, durationOnly } from '../dayIntegrity'
 import { readable } from '../plainWords'
 import { readEdit, type EditReading, type ExactEdit } from '../reportEditDraft'
 import {
-  checkEdit, editSummary, exactForm, formOf, HOURS_ONLY, lengthOf, searchOptions, shortLength,
+  checkEdit, editSummary, exactForm, formOf, HOURS_ONLY, lengthOf, retimed, searchOptions, shortLength,
   type EditForm, type EditOption, type ReportRow, type RowChange
 } from '../reportEditRow'
 import { LINE_LIMIT, MODEL_LIMIT } from '../smartLogContract'
@@ -120,6 +121,8 @@ function Form({ date, index, rows, row, options, current, request, ai, saving, b
   const [search, setSearch] = useState(shownLabel(current))
   const [text, setText] = useState(request?.instruction ?? '')
   const [used, setUsed] = useState('')
+  // Times that nobody named are the app's own, as long as they stay as they are.
+  const [own, setOwn] = useState('')
   const [message, setMessage] = useState('')
   const [reading, setReading] = useState(false)
   const turn = useRef(0)
@@ -154,7 +157,9 @@ function Form({ date, index, rows, row, options, current, request, ai, saving, b
     base: { from: fields.from, to: fields.to, comment: fields.comment, ...(only ? { hours: fields.hours } : {}) }
   })
   function fill(words: string, next: EditReading) {
-    setFields(now => ({ from: next.from, to: next.to, hours: next.hours ?? now.hours, comment: next.comment }))
+    const { chosen, ...times } = retimed(fields, next, namesHours(next, cutNote(words).body))
+    setFields(now => ({ ...times, hours: next.hours ?? now.hours, comment: next.comment }))
+    if (chosen) setOwn(times.from + times.to)
     if (next.option) setPicked(next.option === current.value ? null : next.option)
     setMessage(moved && next.option === value ? '' : next.message)
     if (!next.search) setUsed(words)
@@ -167,7 +172,9 @@ function Form({ date, index, rows, row, options, current, request, ai, saving, b
     started.current = true
     const words = request.instruction.trim(), { exact } = request
     if (exact) {
-      setFields(exactForm(row, exact))
+      const next = exactForm(row, exact)
+      setFields(next)
+      if (exact.loose || (exact.minutes && !exact.from && !exact.to)) setOwn(next.from + next.to)
       setUsed(words)
       if (options.some(o => o.value === exact.option)) setPicked(exact.option === current.value ? null : exact.option)
       else if (exact.option) setMessage('The new task is not in this list. Choose it yourself.')
@@ -231,7 +238,7 @@ function Form({ date, index, rows, row, options, current, request, ai, saving, b
   const byValue = useMemo(() => new Map(options.map(o => [o.value, o])), [options])
 
   const form: EditForm = { ...fields, option: value }
-  const check = rows && option ? checkEdit(date, rows, index, form, moved ? option.hrs : null) : null
+  const check = rows && option ? checkEdit(date, rows, index, form, moved ? option.hrs : null, own === fields.from + fields.to) : null
   const effect = option && moved ? effectOf(option) : null
   const waiting = text.trim() !== '' && text.trim() !== used
   const problem = blocked ? 'Wait until the deletion is finished.'

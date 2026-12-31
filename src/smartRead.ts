@@ -1,5 +1,8 @@
 import dayjs from 'dayjs'
 import type { EditRequest } from './reportEditDraft'
+import { namesHours, saidAbout } from './ai/hours'
+import { bySix, CLOSE, heldBy, type SmartDay, type Span } from './smartSlots'
+import { hhmm, mins } from './smartBatch'
 import { beforeNote, CUE, detectReportIntent, EDIT, moreNote, NOUN, UNSUPPORTED } from './reportEditDraft'
 import { leaveRequest } from './smartAbsence'
 import { niceDate } from './niceDates'
@@ -7,7 +10,7 @@ import { DAY_WORD, EN, HE, isLeftOut, leavesOut, monthRuns, namesDays, unclearOu
 import { leftDays, loneDay, lostAbsence, openLines, openStart, saidRun, theRest, twoWays } from './smartEntries'
 import { holdWords, takesBreak, wholeRun } from './smartHold'
 import { openLength, writeHours } from './smartHours'
-import { LIST_MAX } from './smartRequest'
+import { LIST_MAX, ONE_MORE, type ListRow } from './smartRequest'
 import { customerRoutes, namesCustomer, suggestDraft, type Route } from './smartLog'
 import { LINE_LIMIT, SENTENCE_LIMIT, type DraftHints } from './smartLogContract'
 import { cutNote, DEFAULT_WORK_NOTE, plainText } from './smartNote'
@@ -28,15 +31,18 @@ import { readShares, takeShares, type Share } from './smartShares'
 
 export type Reading =
   | { kind: 'draft'; draft: Preview }
-  | { kind: 'rows'; rows: PlanRow[]; notice?: string; error?: string }
+  | { kind: 'rows'; rows: ListRow[]; notice?: string; error?: string }
   | { kind: 'ask'; ask: SmartQuestion }
   | { kind: 'edit'; request: EditRequest }
   /** Understood, and there is nothing to report. */
   | { kind: 'none'; notice: string }
   | { kind: 'error'; error: string }
 
-/** hear = the local model, which may answer nothing. ranked = the same tasks, most used first; it only orders open choices. */
-type Reader = { ctx: VContext; routes: Route[]; ranked: Route[]; hear: (text: string, mode: 'plan' | 'revise') => Promise<DraftHints | undefined>; ai: boolean }
+/**
+ * hear = the local model, which may answer nothing. ranked = the same tasks, most used first; it only orders open choices.
+ * days = what HRS holds on the days of the list under review.
+ */
+type Reader = { ctx: VContext; routes: Route[]; ranked: Route[]; hear: (text: string, mode: 'plan' | 'revise') => Promise<DraftHints | undefined>; ai: boolean; days?: Record<string, SmartDay> | null }
 
 export const TAGGED = /\[HRS-PM:/i
 /** Why a text is not read at once, or ''. Nothing of it is ever cut off. */
@@ -159,8 +165,15 @@ export async function readSentence(typed: string, reader: Reader, current: () =>
   if (both) return no(`${quoted(both.said)} can mean two things. ${both.write}`)
   const split = openHours(typed, line => cutNote(line).body, reader.routes) ? null : readShares(typed, reader.ctx.today, reader.routes)
   if (split && !('text' in split)) return 'error' in split ? no(split.error) : { kind: 'ask', ask: { mode: 'plan', base: typed, ...split } }
-  const shared = split && await readParts(typed, split.text, split.shares, reader, current)
-  return shared || !current() ? shared : readWhole(typed, reader, current)
+  const shared = split && await readParts(typed, split.text, split.shares, reader, current), got = shared || !current() ? shared : await readWhole(typed, reader, current)
+  if (got?.kind !== 'rows' || !ONE_MORE.test(typed)) return got
+  const about = wordsFor(typed, reader.routes)
+  return { ...got, rows: got.rows.map(row => ONE_MORE.test(about(row)) ? { ...row, more: true } : row) }
+}
+/** What the text says about each report. Its comments say nothing about the hours. */
+function wordsFor(typed: string, routes: Route[]) {
+  const about = saidAbout(typed.split('\n').map(line => cutNote(line).body).join('\n'), routes)
+  return (row: PlanRow) => about(...[routes.find(route => route.id === row.routeId)?.customerName ?? row.customerName].flatMap(name => name ? [name] : []))
 }
 async function readWhole(typed: string, reader: Reader, current: () => boolean): Promise<Reading | null> {
   const { today, selected } = reader.ctx, dated = openLines(typed, today, selected, reader.routes), held = holdWords(dated, today, reader.routes)
@@ -341,8 +354,37 @@ async function added(typed: string, text: string, rows: PlanRow[], reader: Reade
   return nobody && more.every(r => r.comment === DEFAULT_WORK_NOTE) ? whose : [...rows, ...more].sort((a, b) => a.date.localeCompare(b.date))
 }
 
+/**
+ * The hours that a change leaves to the app. "Add an hour", "make it 4 hours": what would go on after six ends there and
+ * begins earlier. When something is there already, it keeps only its length, and the list finds the best place for it.
+ */
+function inTheDay(next: PlanRow[], rows: ListRow[], typed: string, { ctx, days, routes }: Reader): ListRow[] {
+  const six = hhmm(CLOSE), about = wordsFor(typed, routes), task = (row: PlanRow) => routes.find(route => route.id === row.routeId)?.taskId
+  return next.map(row => {
+    // Its report before the change. Two of them can begin or end at the same time, so the one that is most like it.
+    const like = (o: ListRow) => 3 * Number(o.routeId === row.routeId) + 2 * (Number(o.date === row.date) + Number(o.from === row.from) + Number(o.to === row.to))
+    const old = rows.filter(o => o.from && (o.from === row.from || o.to === row.to)).sort((a, b) => like(b) - like(a))[0] as ListRow | undefined
+    const { suggested, loose, fixed } = old ?? {}, words = about(row), more = old ? !!old.more : ONE_MORE.test(words), stays = old?.from === row.from && old.to === row.to
+    if (!row.from) return more ? { ...row, more } : row
+    if (!stays && namesHours(row, words, !!old && old.date !== row.date)) return row
+    // The report of a meeting begins when the meeting began, however long it took.
+    if (old?.meeting && old.from === row.from) return row
+    const marks = { ...(suggested ? { suggested } : {}), ...(loose ? { loose } : {}), ...(fixed && stays ? { fixed } : {}), ...(more ? { more } : {}) }
+    const others = next.filter(o => o !== row && o.date === row.date && o.from), day = days?.[row.date], mine = task(row)
+    const taken: Span[] = [...heldBy(day), ...others.map((o): Span => [mins(o.from), mins(o.to), task(o)])]
+    const under = ({ from, to }: { from: string; to: string }) => taken.filter(([start, end]) => start < mins(to) && mins(from) < end)
+    // A meeting of the calendar has its own hours, and what was in the evening before stays there.
+    const meets = ctx.meetings.some(o => o.date === row.date && o.from === row.from && o.to === row.to)
+    const late = row.to > six && !(old && old.to > six) && !meets && !others.some(o => o.to > six && o.to === row.from), spot = late ? bySix(len(row)) : null
+    // A report that somebody gave its hours stays near them, also over other customers. Any other one goes where the day is free.
+    const fits = spot && (!days || day) && under(spot).every(([, , other]) => old && !suggested && mine && other && other !== mine)
+    if (late ? fits : !suggested || (stays && old?.date === row.date) || (day && !under(row).length)) return { ...row, ...marks, ...(spot ? { ...spot, loose: true } : {}) }
+    return { ...row, from: '', to: '', durationMinutes: len(row), ...(more ? { more } : {}) }
+  })
+}
+
 /** Changes the rows under review in plain words. An unclear or failed change leaves them untouched. */
-export async function reviseRows(typed: string, rows: PlanRow[], reader: Reader, current: () => boolean): Promise<Reading | null> {
+export async function reviseRows(typed: string, rows: ListRow[], reader: Reader, current: () => boolean): Promise<Reading | null> {
   const { ctx, ranked, hear } = reader
   const open = openHours(typed, line => beforeNote(line, ctx.today), ranked, rows.map(row => len(row) / 60))
   if (open) return open
@@ -362,6 +404,6 @@ export async function reviseRows(typed: string, rows: PlanRow[], reader: Reader,
   } }
   const next = v2Rows(result.rows, ranked)
   if (!next) return no(UNCHANGED)
-  return next.length ? { kind: 'rows', rows: next, notice: result.message }
+  return next.length ? { kind: 'rows', rows: inTheDay(next, rows, text, reader), notice: result.message }
     : no((result.message ? result.message + ' ' : '') + 'Nothing would be left to log, so the draft is unchanged. Edit the text above to start over.')
 }

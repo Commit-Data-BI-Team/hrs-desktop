@@ -4,7 +4,7 @@ import { customerRoutes, type Route } from './smartLog'
 import type { ExactEdit } from './reportEditDraft'
 import { DEFAULT_WORK_NOTE, plainText } from './smartNote'
 import type { PlanRow } from './smartPlan'
-import { CLOSE, OPEN, STEP, type SmartDay } from './smartSlots'
+import { CLOSE, OPEN, overOthers, STEP, type SmartDay, type Span } from './smartSlots'
 import type { VMeeting } from './smartV2Types'
 
 // The lists that one click on the Log screen opens for review: the missing hours of a month, or its unreported
@@ -12,11 +12,18 @@ import type { VMeeting } from './smartV2Types'
 
 /**
  * meeting = the calendar event behind a row; it is marked as reported once the row is saved.
- * suggested = the app drew these times by itself, so the same task, length and note on that day is a repeat.
+ * suggested = the app or an engine chose these times, so the same task, length and note on that day is a repeat.
+ * loose = nobody named the hours of this report. On a day without a free place they may lie over another one of the same task.
+ * fixed = somebody typed other hours into such a row. They stay where they are.
+ * more = the words ask for one more, so it is no repeat.
  * guessed = what an engine added to the words of the person.
  * moved = the report that HRS has on another day. This row takes its place, so it is removed there once the row is saved.
  */
-export type ListRow = PlanRow & { meeting?: string; suggested?: boolean; guessed?: Guess[]; moved?: { date: string; was: ExactEdit['was'] } }
+export type ListRow = PlanRow & { meeting?: string; suggested?: boolean; loose?: boolean; fixed?: boolean; more?: boolean; guessed?: Guess[]; moved?: { date: string; was: ExactEdit['was'] } }
+/** "3 more hours of Acme", "עוד שעתיים": a second report on purpose, also when it is the same as one that HRS has. */
+const HE_COUNT = String.raw`(?:\d+(?:[.,:]\d+)?|שתי|שלוש|ארבע|חמש|שש|שבע|שמונה)\s+`, EN_COUNT = String.raw`(?:\d+(?:[.,:]\d+)?|an?|half(?:\s+an?)?|one|two|three|four|five|six|seven|eight)\s+`, SPAN = String.raw`(?:h(?:ou)?rs?|h|min(?:ute)?s?|reports?)\b`
+export const ONE_MORE = new RegExp(String.raw`(?<!\p{L})ו?עוד\s+(?:${HE_COUNT}(?:שעות|דקות|דיווחים)|(?:(?:חצי|רבע)\s+)?שעה|שעתיים|דיווח|פעם)(?!\p{L})|(?<!\p{L})(?:שעה|שעתיים|שעות|דקות|דיווח)\s+נוספ(?:ת|ות)?(?!\p{L})|(?<!\p{L})דיווח\s+נוסף(?!\p{L})|` +
+  String.raw`\b${EN_COUNT}(?:more|extra|additional)\s+${SPAN}|\b(?:h(?:ou)?rs?|h|minutes?|mins?)\s+(?:more|extra)\b|\banother\s+(?:${EN_COUNT})?${SPAN}`, 'iu')
 
 export const LIST_MAX = 124
 
@@ -27,26 +34,26 @@ const mins = (clock: unknown) => {
 const hhmm = (n: number) => `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`
 
 /**
- * Where the missing minutes of a day go: from nine o'clock on, after the reports that are already there, else before
- * them. They begin or end on a quarter of an hour, unless only the exact place lies before six.
- * null when they fit nowhere in one piece or the reported times are not verified. Rows without a clock take no slot.
+ * Where the missing minutes of a day go: from nine o'clock on, after the reports that are already there. They begin or end
+ * on a quarter of an hour, unless only the exact place is free. When the day has no free place that is long enough, they lie
+ * over other reports, and never behind them after six. task: the HRS task of the row, which is left alone if possible.
+ * null when the reported times are not verified. Rows without a clock take no slot.
  */
-export function freeSlot(day: SmartDay | undefined, minutes: number): { from: string; to: string } | null {
-  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1439) return null
-  const busy: [number, number][] = []
+export function freeSlot(day: SmartDay | undefined, minutes: number, task?: number): { from: string; to: string } | null {
+  if (!Number.isInteger(minutes) || minutes < 1) return null
+  const busy: Span[] = []
   if (day && typeof day === 'object' && Array.isArray(day.occupied)) {
-    for (const { from, to } of day.occupied) {
+    for (const { from, to, taskId } of day.occupied) {
       if (from === '' && to === '') continue
       const a = mins(from), b = mins(to)
       if (!(a < b)) return null
-      busy.push([a, b])
+      busy.push([a, b, taskId])
     }
   } else if (day !== 'free') return null
-  const fits = (start: number) => start >= 0 && start + minutes < 1440 && busy.every(([a, b]) => start >= b || start + minutes <= a)
-  const even = (start: number, round: (n: number) => number) => start % STEP && (start + minutes) % STEP ? round(start / STEP) * STEP : start
-  const later = [OPEN, ...busy.map(([, b]) => b).filter(b => b > OPEN)].sort((a, b) => a - b), behind = [...later.map(start => even(start, Math.ceil)), ...later]
-  const early = busy.map(([a]) => a - minutes).filter(start => start < OPEN).sort((a, b) => b - a)
-  const start = [...behind.filter(start => start + minutes <= CLOSE), ...behind, ...early.map(start => even(start, Math.floor)), ...early].find(fits)
+  const fits = (start: number) => start + minutes <= CLOSE && busy.every(([a, b]) => start >= b || start + minutes <= a)
+  const even = (start: number) => start % STEP && (start + minutes) % STEP ? Math.ceil(start / STEP) * STEP : start
+  const later = [OPEN, ...busy.map(([, b]) => b).filter(b => b > OPEN)].sort((a, b) => a - b)
+  const start = [...later.map(even), ...later].find(fits) ?? overOthers(minutes, busy, task)
   return start === undefined ? null : { from: hhmm(start), to: hhmm(start + minutes) }
 }
 

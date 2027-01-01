@@ -263,12 +263,14 @@ export async function runJiraMove(store: Storage, edit: PendingJiraEdit, steps: 
         Date.parse(log.started ?? '') === Date.parse(started) && text(log.comment) === text(comment))
       // Typed by hand it seldom says the very same. With a second one beside it the hours would count twice.
       const others = reports.filter(report => !isReport(report, row))
-      const byHand = lost ? undefined : mine.find(log => {
+      const fits = lost ? [] : mine.filter(log => {
         const said = text(log.comment), [day, time] = clockAt(log.started, started)
-        // It says what another report of this day says.
-        if (said && said !== text(comment) && others.some(report => log.seconds === lasts(report) && text(report.comment).includes(said))) return false
+        // It says what another report of this day says, and this one does not.
+        if (said && !text(comment).includes(said) && others.some(report => log.seconds === lasts(report) && text(report.comment).includes(said))) return false
         return minute(log.started) === minute(started) || (day === edit.date && log.seconds === seconds && !others.some(report => report.from === time))
       })
+      // The one at the very time first: another one may stand for the next report.
+      const byHand = fits.find(log => minute(log.started) === minute(started)) ?? fits[0]
       if (byHand) {
         // From now on it stands for this report, so the next one that waits with as many hours does not stop at it as well.
         if (!old()) await steps.link({ issueKey: issue, worklogId: byHand.id, loggedAt: new Date().toISOString() })

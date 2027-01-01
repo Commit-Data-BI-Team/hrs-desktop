@@ -1742,17 +1742,17 @@ function getMissionIdFromCommentMarker(comment?: string | null) {
   return match?.[1]?.trim() || null
 }
 
-/** What somebody has to know of changes that waited. It stays over a restart, for the person whom HRS named. */
-type News = {date: string; text: string; owner?: string}
+/** What somebody has to know of changes that waited. It stays over a restart, for whoever it was said to. `session`: the sign-in of this run. */
+type News = {date: string; text: string; by: Author; session?: string}
 const NEWS = 'hrs.news.v1'
 function keptNews(): News[] {
   try {
     const kept: unknown = JSON.parse(localStorage.getItem(NEWS) ?? '[]')
-    return Array.isArray(kept) ? kept.filter((item): item is News => [item?.date, item?.text, item?.owner].every(one => typeof one === 'string' && one)) : []
+    return Array.isArray(kept) ? kept.filter((item): item is News => [item?.date, item?.text, item?.by?.mark || item?.by?.user].every(one => one && typeof one === 'string')) : []
   } catch { return [] }
 }
 function keepNews(all: News[]) {
-  const kept = all.filter(({owner}) => owner)
+  const kept = all.filter(({by}) => by.mark || by.user).map(({date,text,by}) => ({date,text,by}))
   try { if (kept.length) localStorage.setItem(NEWS, JSON.stringify(kept)); else localStorage.removeItem(NEWS) } catch { /* It counts for this run. */ }
 }
 
@@ -2369,13 +2369,6 @@ export default function App() {
     [what]: people.of(reportSession.current) || (all[what] && 'session-' + reportSession.current) }))
   useEffect(() => { if (hrsPerson) setConnectedBy(all => ({ jira: all.jira || hrsPerson, calendar: all.calendar || hrsPerson })) }, [hrsPerson])
   useEffect(() => { try { localStorage.setItem(CONNECTED_BY, JSON.stringify(connectedBy)) } catch { /* It counts for this run. */ } }, [connectedBy])
-  // Each person sees their own. What was said before HRS named anybody is only for this run.
-  const news = useMemo(() => allNews.filter(({ owner }) => !owner || owner === hrsPerson), [allNews, hrsPerson])
-  const setNews = (change: (all: News[]) => News[]) => setAllNews(all => {
-    const others = all.filter(({ owner }) => owner && owner !== hrsPerson)
-    return [...others, ...change(all.filter(item => !others.includes(item)))]
-  })
-  useEffect(() => keepNews(allNews), [allNews])
   const [savedJira, setJiraStatus] = useState<JiraStatus | null>(null)
   const jiraForeign = foreign('jira')
   const jiraStatus = useMemo(() => savedJira && jiraForeign ? { ...savedJira, configured: false, hasCredentials: false, email: null, problem: null } : savedJira, [savedJira, jiraForeign])
@@ -3949,6 +3942,16 @@ export default function App() {
     }
     return mark
   }))
+  const authorOf = (session: string): Author => ({mark: people.of(session), user: savedUser})
+  // HRS can name the person after something was said.
+  const saidTo = ({ session, by }: News): Author => ({ ...by, mark: by.mark || (session ? people.of(session) : '') })
+  // Each person sees their own. Nobody else does, also while HRS has not said yet who signed in.
+  const isMyNote = (item: News) => isTheirs({ owner: 'session-' + item.session, by: saidTo(item), jira: '' },
+    { ...authorOf(activeSession), session: activeSession, profile: '', jira: '', foreign: false }) === true
+  const news = allNews.filter(isMyNote)
+  const setNews = (change: (all: News[]) => News[]) => setAllNews(all => [...all.filter(item => !isMyNote(item)), ...change(all.filter(isMyNote))])
+  const personNow = people.of(activeSession)
+  useEffect(() => keepNews(allNews.map(item => ({ ...item, by: saidTo(item) }))), [allNews, personNow])
   // The conversation with Botti, and what it knows of the work of this person.
   const [botti] = useState(createBotti)
   // The text, the draft and a running save live here and not in the panel: another tab or a hidden window keeps them.
@@ -3959,7 +3962,6 @@ export default function App() {
     onNewAccount: () => {
       // Nothing that the person before was writing is left for the next one, and no word about a day that only that person can check.
       setLogError(said => /This is checked by itself/.test(said ?? '') ? null : said)
-      setAllNews(all => all.filter(({ owner }) => owner))
       forgetNewTasks()
       setSmartOpen(false)
       setIntegrationComposerOpen(false)
@@ -10373,7 +10375,6 @@ export default function App() {
   }
 
   // What waits for Jira belongs to a person. The next sign-in of the same person has another key, and Supabase can be connected later.
-  const authorOf = (session: string): Author => ({mark: people.of(session), user: savedUser})
   const isMine = (owner: string, by: Author | undefined, jira: string) => isTheirs({owner,by,jira}, {...authorOf(reportSession.current),
     session: reportSession.current, profile: supabaseStatus?.profile?.id ?? '', foreign: foreign('jira'),
     jira: jiraStatus?.email ? JSON.stringify([jiraStatus.baseUrl,jiraStatus.email]) : ''})
@@ -10401,7 +10402,7 @@ export default function App() {
     return done
   }
   const brought = (date: string) => bringing.current.date === date ? bringing.current.done : undefined
-  const sayOnLog = (date: string, text: string) => setNews(all => all.some(item => item.text === text) ? all : [...all, {date, text, ...(hrsPerson ? {owner: hrsPerson} : {})}])
+  const sayOnLog = (date: string, text: string) => setNews(all => all.some(item => item.text === text) ? all : [...all, {date, text, by: authorOf(activeSession), session: activeSession}])
   async function endDeletion({guessed, ...owner}: DeleteOwner & {date: string; guessed: boolean}) {
     const {date} = owner, told = toldOfDeletion.current[date]
     // What was said of it goes on with this. `news`: the person has to know it, also after a restart.

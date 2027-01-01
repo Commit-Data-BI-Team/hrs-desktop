@@ -302,6 +302,18 @@ test('hours that the person added in Jira while the change waited are not added 
     await both.run()
     expect(both.at()).toEqual(['NEW-2', 'NEW-2'])
   }
+  // Words that fit both reports may mean this one.
+  const alike = await setup({ step: 'adding' }, { issueKey: 'NEW-2', worklogId: addOnly(date, report), comment: 'Sprint work - API' })
+  alike.jira.day = [report, { ...report, comment: 'Sprint work - UI', from: '14:00', to: '15:00' }]
+  alike.jira.logs = [mine({ comment: 'Sprint work' })]
+  await expect(alike.run()).rejects.toThrow('JIRA_HAS_HOURS')
+  expect(alike.at()).toEqual(['NEW-2'])
+  // Both were typed by hand, the later one first. The one at the very time is the one of this report, and the other one is left for the next.
+  const two = await setup({ step: 'adding' }, { issueKey: 'NEW-2', worklogId: addOnly(date, report) })
+  two.jira.day = [report, { ...report, from: '10:00', to: '11:00' }]
+  two.jira.logs = [mine({ started: at('15:20'), comment: '' }), mine({ id: '51', comment: '' })]
+  await expect(two.run()).rejects.toThrow('JIRA_HAS_HOURS')
+  expect(two.links).toEqual(['NEW-2/51'])
   // The clock is the one of the report, wherever the computer is now: 02:00 on the next day in Tokyo is still this day.
   const away = await setup({ step: 'add' })
   away.jira.logs = [mine({ started: '2026-12-16T02:00:00.000+0900', comment: '' })]

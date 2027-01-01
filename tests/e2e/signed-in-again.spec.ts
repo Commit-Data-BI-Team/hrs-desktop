@@ -353,6 +353,56 @@ test('a manual report without an answer is told again to the one who wrote it, a
   await expect(note(page)).toContainText(REMOVED)
 }))
 
+/** A change that waits for Jira since before. Its report is not in HRS any more, so it is given up and told on Log. */
+const waitsForJira = (page: Page, by: { mark: string; user: string }) => page.evaluate(([date, by]) => {
+  const expectedAccount = JSON.stringify(['https://jira.example.invalid', 'me@example.invalid'])
+  localStorage.setItem('hrs.jira-edit.v1:session-before:' + JSON.stringify([expectedAccount, 'DEMO-7', 'new:gone']), JSON.stringify({
+    owner: 'session-before', by, date, issueKey: 'DEMO-7', worklogId: 'new:gone', seconds: 3600, comment: 'Not in HRS any more', expectedAccount,
+    move: { issue: 'DEMO-7', started: date + 'T09:00:00.000+0200', step: 'adding', row: { taskId: 101, hours_HHMM: '01:00', comment: 'Not in HRS any more', reporting_from: 'OFFICE', projectInstance: '', from: '09:00', to: '10:00' } }
+  }))
+}, [days[0], by] as const)
+const refusedByJira = (page: Page) => note(page).filter({ hasText: 'Jira DEMO-7 may not have the right hours' })
+const waitingForJira = (page: Page) => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('hrs.jira-edit.v1:')).length)
+
+test('what Jira did not take is told to whoever noted it, after every sign-in and a restart, and to nobody else', async () => run({ shared: [{}] }, async x => {
+  const { page, set } = x, told = refusedByJira(page)
+  await people(x, { e2e: 'dana', 'byhand-1': 'noam', 'byhand-2': 'dana' })
+  await waitsForJira(page, { mark: 'dana', user: '' })
+  // HRS says only later who it is.
+  await set({ nameAfter: 2500 })
+  await page.reload()
+  await expect(told).toBeVisible({ timeout: 20_000 })
+  expect(await waitingForJira(page)).toBe(0)
+  await page.waitForTimeout(2800)
+  await ended(x)
+  await byHand(x)
+  // Also not as long as nobody knows who it is.
+  await expect(told).toHaveCount(0)
+  await page.waitForTimeout(3000)
+  await expect(told).toHaveCount(0)
+  await ended(x)
+  await byHand(x)
+  await expect(told).toBeVisible({ timeout: 10_000 })
+  await page.reload()
+  await expect(told).toBeVisible({ timeout: 10_000 })
+  await page.getByRole('button', { name: 'OK', exact: true }).click()
+  await page.reload()
+  await expect(tab(page, 'Log')).toBeVisible()
+  await page.waitForTimeout(3200)
+  await expect(told).toHaveCount(0)
+}))
+
+test('what Jira did not take is told after a restart as well when HRS never names the person', async () => run({ shared: [{}], user: 'dana@example.invalid' }, async x => {
+  const { page } = x, told = refusedByJira(page)
+  await people(x, {})
+  await waitsForJira(page, { mark: '', user: 'dana@example.invalid' })
+  await page.reload()
+  await expect(told).toBeVisible({ timeout: 20_000 })
+  expect(await waitingForJira(page)).toBe(0)
+  await page.reload()
+  await expect(told).toBeVisible({ timeout: 10_000 })
+}))
+
 const calendar = (page: Page) => page.evaluate(() => window.hrs.setPreferences({ meetingsUsername: 'dana@example.invalid', meetingsPassword: 'invented' }))
 async function accounts(page: Page) {
   await tab(page, 'Settings').click()

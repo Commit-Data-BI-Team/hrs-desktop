@@ -124,9 +124,10 @@ time it says what is read and who gets it, and nothing happens until you press
   When Botti reads by itself, it never asks for anything: it uses the sign-in that
   is open. When Microsoft wants a new one, you hear of it with your next question
   about the mail.
-- Your mail goes only to the AI service for which you pressed. After you connect
+- New mail goes only to the AI service for which you pressed. After you connect
   another one, Botti asks once more and says where the mail goes from now on. What
-  was found so far goes there with your next question about it.
+  was found so far goes there with your next question about it, and with any
+  question in a conversation that already has it.
 - A task opens with the words of the mail and its thread in short. **Done** ticks it
   off, **Not a task** hides it, **Open in Outlook** shows its mail, and **Log
   hours** begins a report in **Smart Log**.

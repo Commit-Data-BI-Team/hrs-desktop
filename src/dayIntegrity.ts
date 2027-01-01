@@ -194,7 +194,7 @@ export function sameTimedDay(a: DayRow[], b: DayRow[]) {
 
 // HRS keeps some tasks with their hours only. It shows them without times or from midnight on, and any save of the day
 // can turn one into the other, so these times say nothing.
-const hoursOnly = (r: DayRow) => durationOnly(r) || (minutes(r.from) === 0 && end(r.to) === minutes(r.hours_HHMM, true))
+export const hoursOnly = (r: DayRow) => durationOnly(r) || (minutes(r.from) === 0 && end(r.to) === minutes(r.hours_HHMM, true))
 const told = (r: DayRow) => JSON.stringify([r.taskId, minutes(r.hours_HHMM, true), (r.comment || '').replace(/\s+/g, ' ').trim(), r.reporting_from || ''])
 /** The same reports, however HRS writes blanks and the times of a task that has only hours. */
 export function sameDay(a: DayRow[], b: DayRow[]) {

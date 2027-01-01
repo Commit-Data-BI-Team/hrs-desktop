@@ -1,4 +1,5 @@
 import dayjs from 'dayjs'
+import { hoursOnly } from './dayIntegrity'
 import type { Author } from './people'
 import { dayFingerprint, type JiraDeleteTarget } from './reportDeletion'
 import { refused } from './waiting'
@@ -157,9 +158,9 @@ export async function retryJiraEdit(store: Storage, edit: PendingJiraEdit, send:
   if (current()) store.removeItem(key)
 }
 
-// HRS may keep only the hours of a report it was sent with times.
+// HRS may keep only the hours of a report it was sent with times, and it writes blanks in its own way.
 export const isReport = (kept: Report, sent: Report) => kept.taskId === sent.taskId && kept.hours_HHMM === sent.hours_HHMM &&
-  (kept.comment || '') === (sent.comment || '') && (!kept.from || (kept.from === sent.from && kept.to === sent.to))
+  text(kept.comment) === text(sent.comment) && (!kept.from || hoursOnly(kept) || (kept.from === sent.from && kept.to === sent.to))
 // Until Jira has followed the last move of a report, another edit of it would leave a worklog behind.
 export function hasPendingMove(store: Storage, whose: Whose, date: string, report: Report) {
   return pendingJiraEdits(store, whose).some(edit => edit.date === date && !!edit.move && isReport(report, edit.move.row))
@@ -253,15 +254,26 @@ export async function runJiraMove(store: Storage, edit: PendingJiraEdit, steps: 
       if (!confirmed && !reports.some(report => isReport(report, row))) throw Error(REPORT_CHANGED + ': ' + issue)
       if (old() && !await steps.there(target())) gone()
       // It arrived although its answer was lost, or the person added it while it waited.
-      const mine = confirmed ? [] : (await steps.own(issue)).filter(log => log.id)
+      const mine = confirmed ? [] : (await steps.own(issue).catch(error => {
+        // The new issue is gone, or this account does not see it: the same as when it refuses the worklog.
+        if (old() && !move.copy && refused(error)) mark({ copy: 'refused' })
+        throw error
+      })).filter(log => log.id)
       const lost = mine.find(log => log.seconds === seconds &&
         Date.parse(log.started ?? '') === Date.parse(started) && text(log.comment) === text(comment))
       // Typed by hand it seldom says the very same. With a second one beside it the hours would count twice.
-      if (!lost && mine.some(log => {
-        const [day, time] = dayjs(minute(log.started) * 60_000).format('YYYY-MM-DD HH:mm').split(' ')
-        return day === edit.date && (minute(log.started) === minute(started) ||
-          (log.seconds === seconds && !reports.some(report => report.from === time && !isReport(report, row))))
-      })) throw Error(HAS_HOURS + ': ' + issue)
+      const others = reports.filter(report => !isReport(report, row))
+      const byHand = lost ? undefined : mine.find(log => {
+        const said = text(log.comment), [day, time] = clockAt(log.started, started)
+        // It says what another report of this day says.
+        if (said && said !== text(comment) && others.some(report => log.seconds === lasts(report) && text(report.comment).includes(said))) return false
+        return minute(log.started) === minute(started) || (day === edit.date && log.seconds === seconds && !others.some(report => report.from === time))
+      })
+      if (byHand) {
+        // From now on it stands for this report, so the next one that waits with as many hours does not stop at it as well.
+        if (!old()) await steps.link({ issueKey: issue, worklogId: byHand.id, loggedAt: new Date().toISOString() })
+        throw Error(HAS_HOURS + ': ' + issue)
+      }
       mark(old() ? { copy: 'sent' } : { step: 'adding' })
       const added = lost ? lost.id : await steps.add({ issueKey: issue, started, seconds, comment }).catch(error => {
         if (old() && refused(error)) mark({ copy: 'refused' })
@@ -294,6 +306,13 @@ export function keepOldWorklog(links: Links, { issueKey, worklogId, date, move }
 /** What a worklog says, or has to say for a report. started is null when HRS keeps only the hours. */
 export type Said = { started: string | null; seconds: number; comment: string }
 const minute = (time?: string | null) => Math.floor(Date.parse(time ?? '') / 60_000)
+const lasts = ({ hours_HHMM }: Report) => { const [hours, minutes] = hours_HHMM.split(':').map(Number); return (hours * 60 + minutes) * 60 }
+/** The day and the time that the clock showed where the report was written. The computer can be in another time zone now. */
+function clockAt(time: string | null | undefined, written: string) {
+  const at = minute(time) * 60_000, [, sign, hours, minutes] = /([+-])(\d\d):?(\d\d)$/.exec(written) ?? []
+  if (!Number.isFinite(at)) return ['', '']
+  return (sign ? new Date(at + Number(sign + 1) * (Number(hours) * 60 + Number(minutes)) * 60_000).toISOString() : dayjs(at).format('YYYY-MM-DDTHH:mm')).slice(0, 16).split('T')
+}
 const says = (log: Worklog, said: Said) => log.seconds === said.seconds && text(log.comment) === text(said.comment) &&
   // The computer can be in another time zone now. What the clock showed is what the report says.
   (!said.started || minute(log.started) === minute(said.started) || log.started?.slice(0, 16) === said.started.slice(0, 16))

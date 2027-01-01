@@ -1742,6 +1742,20 @@ function getMissionIdFromCommentMarker(comment?: string | null) {
   return match?.[1]?.trim() || null
 }
 
+/** What somebody has to know of changes that waited. It stays over a restart, for the person whom HRS named. */
+type News = {date: string; text: string; owner?: string}
+const NEWS = 'hrs.news.v1'
+function keptNews(): News[] {
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(NEWS) ?? '[]')
+    return Array.isArray(kept) ? kept.filter((item): item is News => [item?.date, item?.text, item?.owner].every(one => typeof one === 'string' && one)) : []
+  } catch { return [] }
+}
+function keepNews(all: News[]) {
+  const kept = all.filter(({owner}) => owner)
+  try { if (kept.length) localStorage.setItem(NEWS, JSON.stringify(kept)); else localStorage.removeItem(NEWS) } catch { /* It counts for this run. */ }
+}
+
 function stripMissionCommentMarkers(comment?: string | null) {
   return (comment ?? '')
     .replace(/\s*\[HRS-PM:[^\]]+\]\s*/gi, ' ')
@@ -2237,7 +2251,7 @@ export default function App() {
   // date: what it is about. A check can answer when another day is open already.
   const [deleteNotice, setDeleteNotice] = useState<{error: boolean; text: string; date?: string} | null>(null)
   /** What a person has to know of changes and deletions that waited, each with its day. It stays until it was seen. */
-  const [news, setNews] = useState<{date: string; text: string}[]>([])
+  const [allNews, setAllNews] = useState(keptNews)
   const [editingEntry, setEditingEntry] = useState<{ dateKey: string; index: number } | null>(null)
   const [editHours, setEditHours] = useState('')
   // The day of the open tray edit as HRS confirmed it. null = its original times are still being read.
@@ -2355,6 +2369,13 @@ export default function App() {
     [what]: people.of(reportSession.current) || (all[what] && 'session-' + reportSession.current) }))
   useEffect(() => { if (hrsPerson) setConnectedBy(all => ({ jira: all.jira || hrsPerson, calendar: all.calendar || hrsPerson })) }, [hrsPerson])
   useEffect(() => { try { localStorage.setItem(CONNECTED_BY, JSON.stringify(connectedBy)) } catch { /* It counts for this run. */ } }, [connectedBy])
+  // Each person sees their own. What was said before HRS named anybody is only for this run.
+  const news = useMemo(() => allNews.filter(({ owner }) => !owner || owner === hrsPerson), [allNews, hrsPerson])
+  const setNews = (change: (all: News[]) => News[]) => setAllNews(all => {
+    const others = all.filter(({ owner }) => owner && owner !== hrsPerson)
+    return [...others, ...change(all.filter(item => !others.includes(item)))]
+  })
+  useEffect(() => keepNews(allNews), [allNews])
   const [savedJira, setJiraStatus] = useState<JiraStatus | null>(null)
   const jiraForeign = foreign('jira')
   const jiraStatus = useMemo(() => savedJira && jiraForeign ? { ...savedJira, configured: false, hasCredentials: false, email: null, problem: null } : savedJira, [savedJira, jiraForeign])
@@ -3938,7 +3959,7 @@ export default function App() {
     onNewAccount: () => {
       // Nothing that the person before was writing is left for the next one, and no word about a day that only that person can check.
       setLogError(said => /This is checked by itself/.test(said ?? '') ? null : said)
-      setNews([])
+      setAllNews(all => all.filter(({ owner }) => owner))
       forgetNewTasks()
       setSmartOpen(false)
       setIntegrationComposerOpen(false)
@@ -3953,7 +3974,7 @@ export default function App() {
   const smartShown = trayPanel === 'log' && !trayClosingAnimating
   const goneNote = useGone(smart.store)
   const toKnow = [unnoted.length ? keepOpen(unnoted) : '', goneNote, ...news.map(item => item.text)].filter(Boolean).join(' ')
-  const knowSeen = () => { smart.store.set({ gone: '' }); setNews([]) }
+  const knowSeen = () => { smart.store.set({ gone: '' }); setNews(() => []) }
   // While a report is under review the calendar outlines its day, until another day is clicked. The day that is
   // chosen for the next report does not move with it.
   const draftDay = useDraftDay(smart.store)
@@ -10380,7 +10401,7 @@ export default function App() {
     return done
   }
   const brought = (date: string) => bringing.current.date === date ? bringing.current.done : undefined
-  const sayOnLog = (date: string, text: string) => setNews(all => all.some(item => item.text === text) ? all : [...all, {date, text}])
+  const sayOnLog = (date: string, text: string) => setNews(all => all.some(item => item.text === text) ? all : [...all, {date, text, ...(hrsPerson ? {owner: hrsPerson} : {})}])
   async function endDeletion({guessed, ...owner}: DeleteOwner & {date: string; guessed: boolean}) {
     const {date} = owner, told = toldOfDeletion.current[date]
     // What was said of it goes on with this. `news`: the person has to know it, also after a restart.
@@ -10654,7 +10675,8 @@ export default function App() {
   async function bringToJira(edit: PendingJiraEdit) {
     try { await finishJiraEdit(edit).catch(sawJira) }
     catch (error) {
-      const {later, why, text} = await missedByJira(edit, error, [niceDate(edit.date)])
+      // Several reports of a day can wait for one work item, and each of them is named.
+      const {later, why, text} = await missedByJira(edit, error, [[niceDate(edit.date), edit.move?.row.from].filter(Boolean).join(' ')])
       if (later) throw why
       if (!waitingForJira().length) retell(said => said.replace(/ Jira gets it [^.]*\./, ''))
       sayOnLog(edit.date, text)

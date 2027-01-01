@@ -62,15 +62,17 @@ export function Botti({ month, today, scopeKey, months, onRetry, kept, source, s
   const { ask, grouping } = kept, entries = useSyncExternalStore(months.subscribe, () => months.of(scopeKey))
   // Only this one of the conversation: whatever is typed must not draw the whole screen again.
   const answered = useSyncExternalStore(ask.subscribe, () => ask.get().shown !== null)
-  const [ai] = useAi(), engine = ai?.engine && ai.engine !== 'local' ? ai.engine : null
+  const [ai] = useAi(), engine = ai?.engine && ai.engine !== 'local' ? ai.engine : null, aiKnown = Boolean(ai)
   const reading = mail && readingOf(mail)
   // What was allowed once happens by itself from then on: when this screen comes, and when the window with it is opened again.
   useEffect(() => {
+    // Without an engine there is no card for the mail, so a question does not wait for it either.
+    if (aiKnown && !engine) reading?.leave()
     if (!engine || !reading) return
     const refresh = () => { void reading.refresh(engine) }
     refresh()
     return window.hrs.onTrayOpened?.(refresh)
-  }, [engine, reading])
+  }, [engine, aiKnown, reading])
 
   const known = useMemo(() => recentMonths(month).reverse(), [month]), all = useMemo(() => rowsOf(entries, known, today), [entries, known, today])
   // A customer keeps its colour while further months arrive.

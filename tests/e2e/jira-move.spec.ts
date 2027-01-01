@@ -21,7 +21,7 @@ const NO = 'JIRA 403: {"errorMessages":["You do not have the permission"]}'
 type Fault = 'refuse' | 'lose' | 'before'
 async function setup(move: Partial<JiraMove> = {}, more: Partial<PendingJiraEdit> = {}) {
   const store = storage(), sent: string[] = [], links: string[] = []
-  const jira = { logs: [{ id: '9', issue: 'OLD-1', started, seconds: 3600, comment: 'Prepared slides' }], faults: [] as (Fault | null)[], day: [report] as object[], linked: undefined as string | undefined, locked: false }
+  const jira = { logs: [{ id: '9', issue: 'OLD-1', started, seconds: 3600, comment: 'Prepared slides' }], faults: [] as (Fault | null)[], day: [report] as object[], linked: undefined as string | undefined, locked: false, hidden: '' }
   const edit = await queueJiraEdit(store, { issueKey: 'OLD-1', worklogId: '9', owner: 'me', date, expectedAccount: 'account', seconds: 3600, comment: 'Prepared slides',
     move: { issue: 'NEW-2', started, step: 'delete', row: report, ...move }, ...more })
   const step = () => { const now = pendingJiraEdits(store, 'me')[0]?.move; return now ? [now.step, now.copy].filter(Boolean).join(' ') : 'done' }
@@ -49,7 +49,10 @@ async function setup(move: Partial<JiraMove> = {}, more: Partial<PendingJiraEdit
     // A link whose worklog is gone counts for nothing.
     linked: async () => links.some(link => link.endsWith('/' + jira.linked)) && !jira.logs.some(log => log.id === jira.linked) ? undefined : jira.linked,
     day: async () => jira.day as (typeof report)[],
-    own: async issue => jira.logs.filter(log => log.issue === issue && !links.includes(issue + '/' + log.id)),
+    own: async issue => {
+      if (jira.hidden === issue) throw Error('JIRA 404: {"errorMessages":["Issue does not exist"]}')
+      return jira.logs.filter(log => log.issue === issue && !links.includes(issue + '/' + log.id))
+    },
     add: async ({ issueKey, ...log }) => {
       const id = String(10 + sent.length)
       call('add ' + issueKey, () => { jira.logs.push({ id, issue: issueKey, ...log }) })
@@ -218,29 +221,48 @@ test('a move that an older version left half done comes to its end', async () =>
 })
 
 test('a report that is another one in HRS by now: nothing is added or deleted on a guess, and it is said', async () => {
-  const CHANGED = 'this report was changed in HRS since.'
+  const CHANGED = 'because this report was changed in HRS since.'
   const x = await setup()
   x.jira.faults = ['before']
   await expect(x.run(true)).rejects.toThrow(/hang up/)
   x.jira.day = [{ ...report, from: '13:00', to: '14:00' }]
   const why = await x.run().catch(String) as string
   expect([refused(why), x.at(), x.step(), x.sent.length]).toEqual([true, ['OLD-1'], 'delete sent', 1])
-  expect(x.leave(why)).toBe(`Jira NEW-2 did not get the hours, because ${CHANGED} Jira OLD-1 stays as it is. Look at both in Jira yourself.`)
+  expect(x.leave(why)).toBe(`Jira NEW-2 may not have the right hours, ${CHANGED} Jira OLD-1 stays as it is. Look at both in Jira yourself.`)
+  // An older version began with the deletion, and its answer was lost.
+  const half = await setup({ step: 'deleting' })
+  half.jira.day = []
+  expect(half.leave(await half.run().catch(String) as string)).toBe(`Jira NEW-2 may not have the right hours, ${CHANGED} Jira OLD-1 may still have them. Look at both in Jira yourself.`)
   // The old worklog is gone already, or there never was one.
   for (const more of [{}, { issueKey: 'NEW-2', worklogId: addOnly(date, report) }]) {
     const one = await setup({ step: 'add' }, more)
     one.jira.logs = []
     one.jira.day = []
     const reason = await one.run().catch(String) as string
-    expect([one.sent, jiraRefused(leaveJiraEdit(one.store, pendingJiraEdits(one.store, 'me')[0]), reason, ['Tue 15 Dec'])]).toEqual([[], `Jira NEW-2 did not get the hours for Tue 15 Dec, because ${CHANGED} Look there yourself.`])
+    expect([one.sent, jiraRefused(leaveJiraEdit(one.store, pendingJiraEdits(one.store, 'me')[0]), reason, ['Tue 15 Dec 09:00'])]).toEqual([[], `Jira NEW-2 may not have the right hours for Tue 15 Dec 09:00, ${CHANGED} Look there yourself.`])
   }
-  // HRS may have kept only the hours. That is still the report.
-  const hourly = await setup()
-  hourly.jira.faults = ['before']
-  await expect(hourly.run(true)).rejects.toThrow()
-  hourly.jira.day = [{ ...report, from: '', to: '' }]
-  await hourly.run()
-  expect(hourly.at()).toEqual(['NEW-2'])
+  // HRS may have kept only the hours, and then it shows them without times or from midnight on. It writes blanks in its own way, too. That is still the report.
+  for (const shown of [{ from: '', to: '' }, { from: '00:00', to: '01:00' }, { comment: 'Prepared  slides ' }]) {
+    const hourly = await setup()
+    hourly.jira.faults = ['before']
+    await expect(hourly.run(true)).rejects.toThrow()
+    hourly.jira.day = [{ ...report, ...shown }]
+    await hourly.run()
+    expect(hourly.at()).toEqual(['NEW-2'])
+    expect(hasPendingMove((await setup()).store, 'me', date, { ...report, ...shown })).toBe(true)
+  }
+  // From midnight on with other hours is another report.
+  const other = await setup({ step: 'add' })
+  other.jira.day = [{ ...report, hours_HHMM: '02:00', from: '00:00', to: '02:00' }]
+  await expect(other.run()).rejects.toThrow('JIRA_REPORT_CHANGED')
+})
+
+test('a new work item that is gone by now is named, and the old one keeps the hours', async () => {
+  const x = await setup()
+  x.jira.hidden = 'NEW-2'
+  const why = await x.run().catch(String) as string
+  expect([x.sent, x.at(), x.step()]).toEqual([[], ['OLD-1'], 'delete refused'])
+  expect(x.leave(why)).toBe('Jira OLD-1 stays as it is, because Jira NEW-2 did not take the hours. Jira does not have this work item or worklog any more.')
 })
 
 test('hours that the person added in Jira while the change waited are not added a second time', async () => {
@@ -260,6 +282,30 @@ test('hours that the person added in Jira while the change waited are not added 
       expect(near.leave(why)).toBe('Jira NEW-2 already has hours that may be this report, so nothing was added. ' + (step === 'delete' ? 'Jira OLD-1 stays as it is. Look at both in Jira yourself.' : 'Look there yourself.'))
     }
   }
+  // What was typed stands for one report. The next one with as many hours goes to Jira.
+  const first = await setup({ step: 'adding' }, { issueKey: 'NEW-2', worklogId: addOnly(date, report) })
+  first.jira.logs = [mine({ started: at('15:20'), comment: '' })]
+  first.jira.day = [report, { ...report, from: '10:00', to: '11:00' }]
+  await expect(first.run()).rejects.toThrow('JIRA_HAS_HOURS')
+  expect(first.links).toEqual(['NEW-2/50'])
+  leaveJiraEdit(first.store, pendingJiraEdits(first.store, 'me')[0])
+  const row = { ...report, from: '10:00', to: '11:00' }
+  first.jira.linked = undefined
+  await queueJiraEdit(first.store, { issueKey: 'NEW-2', worklogId: addOnly(date, row), owner: 'me', date, expectedAccount: 'account', seconds: 3600, comment: report.comment, move: { issue: 'NEW-2', started: at('10:00'), step: 'adding', row } })
+  await first.run()
+  expect([first.at(), first.step()]).toEqual([['NEW-2', 'NEW-2'], 'done'])
+  // What plainly says another report of this day is not it, also at the same time or when HRS keeps only the hours.
+  for (const review of [{ from: '09:00', to: '10:00' }, { from: '', to: '' }]) {
+    const both = await setup({ step: 'add' })
+    both.jira.day = [report, { ...report, taskId: 104, comment: 'Review [HRS-PM:7]', ...review }]
+    both.jira.logs = [mine({ comment: 'Review' })]
+    await both.run()
+    expect(both.at()).toEqual(['NEW-2', 'NEW-2'])
+  }
+  // The clock is the one of the report, wherever the computer is now: 02:00 on the next day in Tokyo is still this day.
+  const away = await setup({ step: 'add' })
+  away.jira.logs = [mine({ started: '2026-12-16T02:00:00.000+0900', comment: '' })]
+  await expect(away.run()).rejects.toThrow('JIRA_HAS_HOURS')
   // Another day, other hours, or the worklog of another report of this day is none of it.
   const x = await setup({ step: 'add' })
   x.jira.day = [report, { ...report, comment: 'Review', from: '14:00', to: '15:00' }]
@@ -267,10 +313,10 @@ test('hours that the person added in Jira while the change waited are not added 
   await x.run()
   expect([x.sent, x.step()]).toEqual([['add NEW-2 adding'], 'done'])
   // Right after the save nobody had the time for that, so Jira is not asked.
-  const first = await setup()
-  first.jira.logs.push(mine({ comment: '' }))
-  await first.run(true)
-  expect(first.at()).toEqual(['NEW-2', 'NEW-2'])
+  const now = await setup()
+  now.jira.logs.push(mine({ comment: '' }))
+  await now.run(true)
+  expect(now.at()).toEqual(['NEW-2', 'NEW-2'])
 })
 
 test('a report that was deleted and logged again has its worklog already, so the change that waited adds no second one', async () => {

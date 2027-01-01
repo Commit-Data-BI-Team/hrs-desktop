@@ -100,10 +100,11 @@ export function jiraRefused({ issueKey, worklogId, move }: Pick<PendingJiraEdit,
   const why = plainAnswer(reason, 'Jira'), days = when.length ? ` for ${when.join(', ')}` : ''
   const changed = /\bJIRA_REPORT_CHANGED\b/.test(reason)
   if (move?.issue && (changed || /\bJIRA_HAS_HOURS\b/.test(reason))) {
-    const two = !worklogId.startsWith('new:') && issueKey !== move.issue && (move.step === 'delete' || move.step === 'deleting')
-    return (changed ? `Jira ${move.issue} did not get the hours${days}, because this report was changed in HRS since.`
+    const two = !worklogId.startsWith('new:') && (move.step === 'delete' || move.step === 'deleting')
+    // Nobody looked at Jira for a report that was changed. After a lost answer either of them can have the hours.
+    return (changed ? `Jira ${move.issue} may not have the right hours${days}, because this report was changed in HRS since.`
       : `Jira ${move.issue} already has hours${days} that may be this report, so nothing was added.`) +
-      (two ? ` Jira ${issueKey} stays as it is. Look at both in Jira yourself.` : ' Look there yourself.')
+      (two ? ` Jira ${issueKey} ${changed && move.step === 'deleting' ? 'may still have them' : 'stays as it is'}. Look at both in Jira yourself.` : ' Look there yourself.')
   }
   if (!move?.issue || worklogId.startsWith('new:')) return jiraLater(issueKey, reason, when)
   if (move.step === 'add' || move.step === 'adding')

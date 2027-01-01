@@ -3,7 +3,7 @@ import { messageOf } from '../loads'
 import type { DuoMethod, DuoState } from '../logOverview'
 import { failed } from '../plainWords'
 import type { MailApi, MailMark, MailState, MailStep } from './contract'
-import { duoAfter, passes, problemFor, readBefore, type MailProblem } from './view'
+import { duoAfter, passes, problemFor, readBefore, sayOf, type MailProblem } from './view'
 
 // What this window knows of the mail, and when it is read. It lives beside the screen: a reading goes on, a question waits and a tick stays a tick
 // while the person looks at something else.
@@ -164,6 +164,8 @@ function createReading(mail: MailApi) {
     },
     /** Botti opens: what is new is read without a word, when it was allowed before and that was a while ago. */
     async refresh(engine: EngineId) {
+      // The service was changed back while a question waited at the card that asks for the new one. That card is gone, so it goes on.
+      if (waiting && now.asked && !now.step && now.state && !sayOf(now, engine)) return look(engine)
       if (now.step || waiting) return
       set({ kept: '', wrong: null })
       await known()

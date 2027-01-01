@@ -284,7 +284,8 @@ test('what waits is no matter of Settings: nothing is listed, nothing asks for a
   expect(await sentDays(screen)).toEqual([])
   // Jira gets no report that HRS does not have. That is said on Log, and it is no question either.
   await tab(page, 'Log').click()
-  await expect(page.getByText('Jira VDA-147 did not get the hours for Thu 17 Dec, because this report was changed in HRS since. Look there yourself.')).toBeVisible()
+  const told = page.getByText('Jira VDA-147 may not have the right hours for Thu 17 Dec 09:00, because this report was changed in HRS since. Look there yourself.')
+  await expect(told).toBeVisible()
 
   await set({ away: '' })
   await page.reload()
@@ -297,6 +298,15 @@ test('what waits is no matter of Settings: nothing is listed, nothing asks for a
   expect(await kept()).toBe(0)
   await settings(page)
   await expect(needsYou(page)).toHaveCount(0)
+  // What was said on Log is there after a restart as well, until it was seen.
+  await tab(page, 'Log').click()
+  await expect(told).toBeVisible()
+  await page.getByRole('button', { name: 'OK', exact: true }).click()
+  await expect(told).toHaveCount(0)
+  await page.reload()
+  await expect(tab(page, 'Log')).toBeVisible()
+  await page.waitForTimeout(1500)
+  await expect(told).toHaveCount(0)
 }, {
   pending: DAYS.map(waits), world: { away: 'fetch failed' },
   store: { [`hrs.jira-edit.v1:e2e-manager:${JSON.stringify([ACCOUNT, 'VDA-12', '9001'])}`]: GONE }

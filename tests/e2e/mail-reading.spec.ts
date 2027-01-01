@@ -527,6 +527,14 @@ test('new mail goes to another service only after a press for that one', async (
   expect([fresh.at.asked, sayOf(fresh.reading.get(), 'gemini')]).toEqual([[], asks])
   fresh.reading.leave()
   expect((await soon)?.tasks).toHaveLength(1)
+  // Whoever goes back to the service before has no card any more, so the question goes on.
+  const back = fresh.reading.ready('gemini')
+  expect(await has(back)).toBe('waits')
+  await fresh.reading.refresh('gemini')
+  expect(await has(back)).toBe('waits')
+  await fresh.reading.refresh('claude')
+  expect((await back)?.tasks).toHaveLength(1)
+  expect(fresh.at.asked).toEqual([])
 })
 test('what the person stopped halfway does not go on by itself, only for a question', async () => {
   const { at, reading, ends } = program(NEVER)

@@ -175,7 +175,7 @@ test('a link is forgotten when the team has the report at other times, and never
   const later = {from_time:'14:00',to_time:'15:00',shared_fictive_task_id:'other'}
   // The phone moved the report to two o'clock and into another shared task, or deleted the first of two equal ones.
   for (const known of [{[nine]:SHARED},{[nine]:SHARED,[two]:'other'}]) expect(learn(known,[kept(later)])).toEqual({[two]:'other'})
-  // Logged here and not in the team data yet: the day waits. Another day, another report and one without times say nothing about it.
+  // Logged here and not in Supabase yet: the day waits. Another day, another report and one without times say nothing about it.
   const links = {[nine]:SHARED}
   expect(learn(links,[kept(later)],date => date === day)).toBe(links)
   for (const rows of [[],[made({report_date:'2026-01-03'})],[made({comment:'mail'})],[{...made(later),employee_id:8}],[made({...later,shared_fictive_task_id:null}),kept(noTimes)]])

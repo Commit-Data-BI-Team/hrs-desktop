@@ -25,16 +25,17 @@
   - Edit reports opens the reports of the day; Edit (customer and task, times, comment) and Delete work.
   - Tooltip on day hover shows grouped customer info + total hours.
   - A half-written Smart Log sentence stays after another tab and after the window was hidden.
-- My month:
-  - Totals, comparison and the six bars match HRS.
-  - Shared projects show contributors and progress; Export writes the XLSX.
+  - A project in My projects opens in place; Rename customer there changes the name across the UI.
+- Botti:
+  - Opens with one field; a question about the month gets an answer.
+- My month and Sprint are hidden (`src/trayTabs.ts`): no tab and no link leads there.
 - Team (managers only):
   - People and Projects render; one person who cannot be read does not hide the others.
 - Settings:
   - One page: connections, then the app itself. What needs you stands on top. Everything closed fits without scrolling.
   - One row opens at a time; typed text stays when it closes.
   - Every theme: Dark, OLED Black, Black&White, H4C37. See `docs/DESIGN.md`.
-  - Customer display-name rename reflects across UI.
+  - Nothing in it lists days that wait. They go by themselves.
 - Meetings (box on Log):
   - Fetch progress is visible.
   - Meeting rows render and can log.

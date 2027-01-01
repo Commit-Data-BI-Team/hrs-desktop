@@ -196,6 +196,26 @@ test('the dialog of a day: one title, and Edit and Delete at the same place unde
   await point(page, 14)
 }))
 
+test('a customer that was renamed here has its new name on the card, in the reports and in the question before deleting', () => start(async page => {
+  await page.evaluate(() => localStorage.setItem('hrs-report-customer-aliases-v1', JSON.stringify({ 'orchid bank': 'Blue Harbor', 'maple foods international holdings': 'Blue Harbor' })))
+  await page.reload()
+  await page.evaluate(() => {
+    Object.assign(window, { confirm: (text: string) => { Object.assign(window, { asked: text }); return false } })
+    return window.hrs.setTrayPinned(true)
+  })
+  await expect(page.locator('.tray-day-button.is-selected .tray-day-number')).toHaveText('23')
+  await point(page, 7)
+  // Two customers with one name stay two, each with its own hours.
+  await expect(cards(page).last().locator('li > .tu-row:first-child')).toHaveText(['Blue Harbor3:50', 'Blue Harbor3:20', 'סופרמרקט הדגמה הגדול1:50'])
+  await day(page, 7).click({ button: 'right' })
+  const dialog = page.getByRole('dialog', { name: /^Mon 7 Dec/ })
+  await expect(dialog.locator('.re-report .tu-title')).toHaveText(['Blue Harbor', 'סופרמרקט הדגמה הגדול', 'Blue Harbor'])
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).first().click()
+  const asked = await page.evaluate(() => (window as any).asked as string)
+  expect(asked).toMatch(/Blue Harbor.*Architecture/)
+  expect(asked).not.toContain('Orchid')
+}))
+
 test('when neither the tasks nor the reports come, one message says so and has the one way out', () => start(async (page, app) => {
   const retry = page.getByRole('button', { name: /^(?:try again|retry)/i })
   await expect(page.locator('.tray-no-tasks')).toContainText('Your HRS tasks and reports did not load')

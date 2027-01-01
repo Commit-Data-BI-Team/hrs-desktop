@@ -33,8 +33,27 @@ contextBridge.exposeInMainWorld('hrs', {
     forget: (engine: string) => ipcRenderer.invoke('ai:forget', engine),
     signIn: (other?: boolean) => ipcRenderer.invoke('ai:signIn', other),
     signedIn: (pasted: string) => ipcRenderer.invoke('ai:signedIn', pasted),
+    signInClaude: (join?: boolean) => ipcRenderer.invoke('ai:signInClaude', join),
+    signInCode: (code: string) => ipcRenderer.invoke('ai:signInCode', code),
     turn: (call: unknown) => ipcRenderer.invoke('ai:turn', call),
-    stop: () => ipcRenderer.invoke('ai:stop')
+    think: (call: unknown) => ipcRenderer.invoke('ai:think', call),
+    stop: (what: string) => ipcRenderer.invoke('ai:stop', what),
+    threads: (items: unknown) => ipcRenderer.invoke('ai:threads', items),
+    stopThreads: () => ipcRenderer.invoke('ai:stopThreads'),
+    plan: (files: string[]) => ipcRenderer.invoke('ai:plan', files),
+    stopPlan: () => ipcRenderer.invoke('ai:stopPlan')
+  },
+  mail: {
+    state: () => ipcRenderer.invoke('mail:state'),
+    read: (how?: { again?: boolean; ask?: boolean; quiet?: boolean }) => ipcRenderer.invoke('mail:read', how),
+    stop: () => ipcRenderer.invoke('mail:stop'),
+    mark: (id: string, mark: string) => ipcRenderer.invoke('mail:mark', id, mark),
+    open: (id: string) => ipcRenderer.invoke('mail:open', id),
+    onStep: (handler: (step: unknown) => void) => {
+      const listener = (_event: unknown, step: unknown) => handler(step)
+      ipcRenderer.on('mail:step', listener)
+      return () => { ipcRenderer.removeListener('mail:step', listener) }
+    }
   },
   login: () => ipcRenderer.invoke('hrs:connectViaAdminLogin'),
   connectViaAdminLogin: () => ipcRenderer.invoke('hrs:connectViaAdminLogin'),
@@ -124,6 +143,7 @@ contextBridge.exposeInMainWorld('hrs', {
     estimateSeconds?: number | null
     issueKey?: string
     again?: boolean
+    taken?: string[]
   }) => ipcRenderer.invoke('jira:createIssue', payload),
   addJiraWorklog: (payload: {
     issueKey: string
@@ -134,6 +154,7 @@ contextBridge.exposeInMainWorld('hrs', {
   getJiraWorklogHistory: (issueKey: string) =>
     ipcRenderer.invoke('jira:getWorklogHistory', issueKey),
   updateJiraWorklog: (payload: unknown) => ipcRenderer.invoke('jira:updateWorklog', payload),
+  canDeleteJiraWorklog: (payload: unknown) => ipcRenderer.invoke('jira:canDeleteWorklog', payload),
   deleteJiraWorklog: (payload: unknown) =>
     ipcRenderer.invoke('jira:deleteWorklog', payload),
   getSupabaseStatus: (again?: boolean) => ipcRenderer.invoke('supabase:getStatus', again),
@@ -218,7 +239,7 @@ contextBridge.exposeInMainWorld('hrs', {
     attachmentIds?: string[]
     threadTs?: string | null
   }) => ipcRenderer.invoke('slack:postMessage', payload),
-  selectIntegrationAttachments: (options?: { imagesOnly?: boolean }) =>
+  selectIntegrationAttachments: (options?: { imagesOnly?: boolean; documents?: boolean }) =>
     ipcRenderer.invoke('integration:selectAttachments', options),
   setSlackCustomerMapping: (payload: {
     customerName: string
@@ -349,6 +370,8 @@ contextBridge.exposeInMainWorld('hrs', {
     encoding?: 'utf8' | 'base64'
   }) =>
     ipcRenderer.invoke('app:saveExport', payload),
+  saveDownload: (file: { name: string; content: string; choose?: boolean }) => ipcRenderer.invoke('app:saveDownload', file),
+  openDownload: (id: string, where?: 'folder') => ipcRenderer.invoke('app:openDownload', id, where),
   exportPdf: (payload: { defaultPath: string; html: string }) =>
     ipcRenderer.invoke('app:exportPdf', payload),
   notify: (payload: { title: string; body: string; open?: 'log' }) => ipcRenderer.invoke('app:notify', payload),

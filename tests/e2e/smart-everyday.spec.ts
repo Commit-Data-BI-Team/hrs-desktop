@@ -63,7 +63,7 @@ test('after a stopped save the text does not forbid the rows that were never sen
   const { createSmartStore } = await import('../../src/smartStore'), { checkDays, saveBatch } = await import('../../src/smartRun')
   const dates = ['2026-12-06', '2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10'], sent: string[] = []
   const api = { account: () => 'one', settle: async () => {}, inspect: async (d: string[]) => Object.fromEntries(d.map(x => [x, 'free'])),
-    save: async (fill: { date: string }) => { sent.push(fill.date); return sent.length === 2 ? { saved: true, warning: 'Hours saved in HRS. Do not log them again. Not in the team data yet. HRS_DAY_CHANGED: This day changed. Refresh it.' }
+    save: async (fill: { date: string }) => { sent.push(fill.date); return sent.length === 2 ? { saved: true, warning: 'Saved in HRS. Jira DEMO-7 stays as it is. HRS_DAY_CHANGED: This day changed. Refresh it.' }
       : sent.length === 3 ? { saved: false, warning: 'The day is closed.' } : { saved: true } } } as never
   const store = createSmartStore()
   store.set({ batch: newBatch(dates.map(date => ({ date, from: '19:00', to: '20:00', comment: 'דוח', routeId: 'r103', defaultHours: false }))) })

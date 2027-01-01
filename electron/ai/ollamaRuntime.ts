@@ -1,146 +1,34 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { accessSync, constants, createWriteStream, lstatSync } from 'node:fs'
-import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import path from 'node:path'
-import { pipeline } from 'node:stream/promises'
 import { setTimeout as delay } from 'node:timers/promises'
+import { install, system32, usable, windows, type Fetching, type Release } from './program'
 
 const version = '0.40.22'
-const windows = process.platform === 'win32'
 const executable = windows ? 'ollama.exe' : 'ollama'
-const system32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32')
-const release = windows && process.arch === 'x64'
+const from = `https://github.com/ollama/ollama/releases/download/v${version}/`
+const release: Release | null = windows && process.arch === 'x64'
   ? {
-      asset: 'ollama-windows-amd64.zip',
+      url: from + 'ollama-windows-amd64.zip',
       bytes: 1770695005,
-      sha256: '8c07d3b7cdc20d8d5a5e129b44f2001e1bd55a06623c448ddcfa91673103f0a8'
+      sha256: '8c07d3b7cdc20d8d5a5e129b44f2001e1bd55a06623c448ddcfa91673103f0a8',
+      file: executable
     }
   : process.platform === 'darwin' && ['arm64', 'x64'].includes(process.arch)
     ? {
-        asset: 'ollama-darwin.tgz',
+        url: from + 'ollama-darwin.tgz',
         bytes: 193525367,
-        sha256: '52d17a0e4611b998c30aab437361a93503e0a9d0c9dc89e8f7eec21794aaa042'
+        sha256: '52d17a0e4611b998c30aab437361a93503e0a9d0c9dc89e8f7eec21794aaa042',
+        file: executable,
+        team: '3MU9H2V9Y9'
       }
     : null
 
 export function runtimeBytes() { return release?.bytes ?? 0 }
 
-type StartOptions = {
-  allowInstall: boolean
-  signal: AbortSignal
-  onProgress: (completed: number, total: number) => void
-}
-
-function usable(root: string) {
-  try {
-    const file = path.join(root, executable)
-    if (!lstatSync(root).isDirectory() || !lstatSync(file).isFile()) return false
-    accessSync(file, constants.X_OK)
-    return true
-  } catch {
-    return false
-  }
-}
-
-async function download(file: string, { signal, onProgress }: StartOptions) {
-  if (!release) throw new Error('Unsupported platform for local Ollama')
-  const { asset, bytes, sha256 } = release
-  const url = `https://github.com/ollama/ollama/releases/download/v${version}/${asset}`
-  const options = { signal, redirect: 'manual', credentials: 'omit' } as const
-  onProgress(0, bytes)
-  let response = await fetch(url, options)
-  if (response.status === 302) {
-    await response.body?.cancel()
-    const target = new URL(response.headers.get('location') || '', url)
-    if (target.origin !== 'https://release-assets.githubusercontent.com') {
-      throw new Error('Unexpected Ollama download destination')
-    }
-    response = await fetch(target, options)
-  }
-  const length = response.headers.get('content-length')
-  if (response.status !== 200 || !response.body || (length !== null && Number(length) !== bytes)) {
-    await response.body?.cancel()
-    throw new Error('Unexpected Ollama release response')
-  }
-
-  const hash = createHash('sha256')
-  let received = 0, last = 0
-  const reader = response.body.getReader()
-  async function* chunks() {
-    try {
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        received += value.byteLength
-        if (received > bytes) throw new Error('Oversized Ollama archive')
-        hash.update(value)
-        yield value
-        if (Date.now() - last >= 120 && received < bytes) {
-          last = Date.now()
-          onProgress(received, bytes)
-        }
-      }
-    } finally {
-      await reader.cancel().catch(() => {})
-    }
-  }
-  await pipeline(chunks(), createWriteStream(file, { flags: 'wx', mode: 0o600 }), { signal })
-  if (received !== bytes || hash.digest('hex') !== sha256) {
-    throw new Error('Ollama archive verification failed')
-  }
-  onProgress(bytes, bytes)
-}
-
-async function runTool(bin: string, args: string[], signal: AbortSignal) {
-  signal.throwIfAborted()
-  const child = spawn(bin, args, {
-    windowsHide: true, stdio: 'ignore', env: windows ? { SystemRoot: path.dirname(system32) } : {}
-  })
-  const cancel = () => child.kill('SIGKILL')
-  signal.addEventListener('abort', cancel, { once: true })
-  try {
-    const [code] = await once(child, 'close')
-    signal.throwIfAborted()
-    if (code !== 0) throw new Error('Ollama runtime preparation failed')
-  } finally {
-    signal.removeEventListener('abort', cancel)
-  }
-}
-
-async function install(root: string, options: StartOptions) {
-  const { signal } = options
-  const parent = path.dirname(root)
-  await mkdir(parent, { recursive: true, mode: 0o700 })
-  const temp = await mkdtemp(path.join(parent, '.install-'))
-  try {
-    const archive = path.join(temp, 'archive')
-    const staging = path.join(temp, 'runtime')
-    await download(archive, options)
-    await mkdir(staging, { mode: 0o700 })
-    const tar = windows ? path.join(system32, 'tar.exe') : '/usr/bin/tar'
-    await runTool(tar, ['-xf', archive, '-C', staging], signal)
-    if (!usable(staging)) throw new Error('Missing Ollama executable')
-    if (!windows) {
-      await runTool('/usr/bin/codesign', [
-        '--verify', '--strict', '--verbose=1',
-        '-R=anchor apple generic and certificate leaf[subject.OU] = "3MU9H2V9Y9"',
-        path.join(staging, executable)
-      ], signal)
-    }
-    signal.throwIfAborted()
-    // Only publish a complete tree. Another instance may have finished first.
-    try {
-      await rename(staging, root)
-    } catch (error) {
-      if (!usable(root)) throw error
-    }
-  } finally {
-    await rm(temp, { recursive: true, force: true, maxRetries: 3 })
-  }
-}
+type StartOptions = Omit<Fetching, 'root'> & { allowInstall: boolean }
 
 async function loopbackAddress() {
   const server = createServer()
@@ -186,7 +74,7 @@ export class OllamaRuntime {
     this.root = path.join(this.dir, 'ollama', version)
   }
 
-  installed() { return !!release && usable(this.root) }
+  installed() { return !!release && usable(this.root, executable) }
 
   async ensureServer(options: StartOptions): Promise<string> {
     options.signal.throwIfAborted()
@@ -198,7 +86,7 @@ export class OllamaRuntime {
     try {
       if (!this.installed()) {
         if (!options.allowInstall) throw new Error('Local Ollama installation requires consent')
-        await install(this.root, { ...options, signal })
+        await install(this.root, release, { ...options, signal })
       }
       signal.throwIfAborted()
       const home = path.join(this.dir, 'home')

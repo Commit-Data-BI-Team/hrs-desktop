@@ -298,6 +298,9 @@ test('every step of a sync fits in one line of half the window', () => {
   const waiting = (seconds: number) => `Waiting for DUO approval and Microsoft redirect (${seconds}s remaining).`
   expect([null, waiting(75), waiting(46)].map(line => syncHint('push', null, line))).toEqual(Array(3).fill('Open Duo Mobile now'))
   expect(duo.map(state => syncHint(state, null, waiting(45)))).toEqual(['', 'Continue below', 'Still waiting for approval', 'Still waiting for approval', ''])
+  // The page for a permission, and Duo beside it, stand in a window of their own.
+  expect(['Microsoft asks for your permission. Answer in its window.', 'DUO asks for your approval. Answer in its window.', 'Microsoft has your permission.']
+    .map(line => syncHint(null, null, line))).toEqual(['Answer in the browser window', 'Answer in the browser window', ''])
 })
 
 test('a failed sync is explained in plain words, and points to the saved sign-in only when that can help', () => {
@@ -310,6 +313,8 @@ test('a failed sync is explained in plain words, and points to the saved sign-in
     ['The Microsoft account is locked. Unlock it before trying meeting sync again.', /locked/, false],
     ['Microsoft temporarily blocked sign-in after too many attempts. Wait a few minutes, update the saved password, and try again.', /too many sign-in attempts/, true],
     ['Microsoft blocked this background sign-in because of an organizational access policy.', /organization/, false],
+    ['Microsoft asks for your permission before the calendar can be read. Nothing was accepted for you.', /accept it, then sync again/, false],
+    ['Microsoft needs the approval of an administrator before the calendar can be read.', /organization has to allow/, false],
     ['Microsoft calendar authentication could not be completed in the background. Verify the Microsoft credentials, then try again and approve the DUO choice shown in HRS Desktop.', /sign-in did not finish/, true],
     ['Graph Explorer returned an invalid Microsoft Graph access token. reason=expired', /sign-in did not finish/, true],
     ['The DUO verification request was denied. Start meeting sync again.', /declined/, false],

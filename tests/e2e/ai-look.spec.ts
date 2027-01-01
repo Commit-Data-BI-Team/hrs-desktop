@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { NOW, PEOPLE, QUESTIONS, RETAIL, ROUTES, TODAY, monthOf, sourceOf } from '../ai/questions'
 import type { Query, Table } from '../../src/ai/contract'
 import { lookUp, type LookMeeting, type LookSource } from '../../src/ai/look'
-import { apart, findName, hasWords, type Known } from '../../src/ai/names'
+import { apart, findName, hasEither, hasWords, type Known } from '../../src/ai/names'
 import { spanOf } from '../../src/ai/tables'
 import { clock } from '../../src/clock'
 import { meetingKey, meetingsInHrs } from '../../src/meetingsToReport'
@@ -169,6 +169,15 @@ test('words of a comment are found with prefixes and endings, and only as whole 
   for (const [asked, comment] of [['test', 'latest build'], ['ai', 'said'], ['bug', 'debugging'], ['PROJ-12', 'PROJ-123'], ['sprint planning', 'sprint review'], ['product', 'to production'], ['use', 'user']]) expect(hasWords(asked)(comment), `${asked} in ${comment}`).toBe(false)
 })
 
+test('of several words with a line between them one is enough', async () => {
+  for (const [asked, comment] of [['migration | הסבה', 'הסבת נתונים לענן'], ['migration | הסבה', 'Data migration'], ['sprint planning | release', 'The release'], ['fix |', 'Login fix'], [' | ', 'anything']]) expect(hasEither(asked)(comment), `${asked} in ${comment}`).toBe(true)
+  for (const [asked, comment] of [['migration | הסבה', 'Login fix'], ['sprint planning | release', 'sprint review'], ['fix |', 'anything']]) expect(hasEither(asked)(comment), `${asked} in ${comment}`).toBe(false)
+  const both = await look({ words: 'planning | import', list: true }), each = await Promise.all(['planning', 'import'].map(words => look({ words, list: true })))
+  expect(both.title).toContain('with "planning" or "import"')
+  expect(both.rows.map(row => row.join()).sort()).toEqual([...new Set(each.flatMap(({ rows }) => rows.map(row => row.join())))].sort())
+  expect((await look({ words: 'nowhere | never' })).notes[0]).toBe('No comment has "nowhere" or "never".')
+})
+
 test('a name in the wrong list, a nickname and the name of this device find the same customer', async () => {
   const source = { ...sourceOf(), shown: (name: string) => (name === 'Globex' ? 'The Globe' : name), routes: ROUTES.map(route => ({ ...route, alias: route.customerName === 'Globex' ? 'The Globe' : '', learnedAliases: route.customerName === 'Globex' ? ['סגולים'] : [] })) }
   for (const name of ['Globex', 'the globe', 'סגולים']) expect((await look({ customers: [name] }, source)).rows[0].slice(0, 2), name).toEqual(['The Globe', '18:30'])
@@ -242,6 +251,9 @@ test('what did not load is said and is never a zero', async () => {
 
   const month = { ...monthOf('2026-12'), holidaysKnown: false }
   expect((await look({ about: 'days' }, { ...sourceOf(), month: async () => month })).notes).toContain('The holidays of December 2026 did not load, so one may count as a workday.')
+  // HRS did not name the closed tasks, so their projects stand as customers. Every table of these reports says so.
+  const unnamed = { ...sourceOf(), month: async () => ({ ...monthOf('2026-12'), namesKnown: false as const }) }
+  expect((await look({ about: 'reports', by: 'customer' }, unnamed)).notes).toContain('Some customers of December 2026 did not load, so their projects stand in their place.')
   const caps = await look({ about: 'caps', from: '', to: '' }, sourceOf({ manager: true, without: ['caps'] }))
   expect(caps.notes).toContain('The caps are not known.')
   expect(column(caps, 'Kind')).toEqual(['Your goal, December 2026, behind'])
@@ -408,4 +420,25 @@ test('a meeting that is reported, open, past midnight or still to come is told a
   expect((await look({ about: 'meetings', list: true }, source)).rows.map(row => [row[2], row[4]])).toEqual([['Standup', 'To report'], ['Done', 'Reported'], ['Over', 'To report'], ['Now', 'Later']])
   expect(await look({ about: 'meetings', only: 'toReport', by: 'day' }, source)).toMatchObject({ rows: [['Sun 20 Dec', '1', '0:15', '20%', '1'], ['Wed 23 Dec', '1', '1:00', '80%', '1']] })
   expect(await look({ about: 'meetings', from: '2026-12-01', to: '2026-12-10' }, { ...source, meetings: () => [] })).toMatchObject({ rows: [['All', '0', '0:00']], notes: [] })
+})
+
+test('a meeting that was reported ahead is still to come, whatever the meetings are added up by', async () => {
+  const talk = (day: string, reported = true): LookMeeting => ({ subject: 'Talk', startTime: `2026-12-${day} 09:00`, endTime: `2026-12-${day} 11:00`, customer: 'Globex', people: ['Dana Levi'], reported })
+  const source = { ...sourceOf(), meetings: (month: string) => (month === '2026-12' ? [talk('08'), talk('15'), talk('29'), talk('30', false)] : []) }, year = { about: 'meetings', to: '2026-12-31' } as const
+  for (const by of ['', 'customer', 'person', 'day', 'week', 'month'] as const) {
+    const { rows, total, notes } = await look({ ...year, by }, source)
+    expect((total.length ? total : rows[0]).slice(1, 3), by).toEqual(['2', '4:00'])
+    expect(notes, by).toEqual(expect.arrayContaining(['2 more are still to come: 4:00.']))
+  }
+  expect(column(await look({ ...year, by: 'day' }, source), 'Day')).toEqual(['Tue 8 Dec', 'Tue 15 Dec'])
+  expect((await look({ ...year, versusFrom: NOV.from, versusTo: NOV.to }, source)).rows[1].slice(0, 3)).toEqual(['Hours', '4:00', '0:00'])
+  // One by one they are all there, and so they are for whoever asks for what is to come.
+  const list = await look({ ...year, list: true }, source)
+  expect([list.rows.map(row => row[4]), list.notes, list.title]).toEqual([['Reported', 'Reported', 'Reported', 'Later'], ['2 of them are still to come: 4:00.'], 'Meetings, 1–31 Dec 2026'])
+  const past = { ...source, meetings: (month: string) => (month === '2026-12' ? [talk('08'), talk('15', false)] : []) }
+  expect((await look({ ...year, list: true }, past)).notes).toEqual(['None after today.'])
+  expect(await look({ ...year, only: 'toReport' }, past)).toMatchObject({ title: 'Meetings to report, 1–23 Dec 2026', notes: [] })
+  expect(await look({ ...year, from: '2026-12-24', by: 'customer' }, source)).toMatchObject({ rows: [['Globex', '2', '4:00', '0']], notes: [] })
+  // What was reported ahead for later today is in the reports of today, too.
+  expect(await look({ about: 'meetings', by: 'customer' }, { ...source, meetings: () => [{ ...talk('23'), startTime: '2026-12-23 16:00', endTime: '2026-12-23 17:00' }] })).toMatchObject({ rows: [['Globex', '1', '1:00', '0']], notes: [] })
 })

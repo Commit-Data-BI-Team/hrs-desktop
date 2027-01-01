@@ -1,5 +1,16 @@
 # HRS Desktop Changelog
 
+## 1.0.37
+
+- **Botti** is a new tab where you ask about your work in your own words. With an AI engine from **Settings, AI** the engine decides how the answer looks: a sentence, a pie, columns, a timeline or a table. It can also follow a piece of work through the comments of your reports, from how it began to what came out of it. The app computes every number, and a press on it shows the reports behind it. When something is not clear, Botti asks you.
+- Ask Botti for an Excel file, such as `Export December to Excel` or `תייצא את זה לאקסל`, and it is in your Downloads folder: every report in a row of its own, or the tables of the answer, with real dates and hours, filters and totals. It works without an AI engine, too.
+- Ask Botti what you still have to do, and it finds it in your mail. It reads the last two weeks with their whole threads, sees whether you answered, and says in one sentence what is open, for whom and until when. Nothing is read before you press **Read my mail**. The mail is sent to the AI engine that you connected, and from then on new mail follows when you open Botti.
+- **Add a task…** makes all the shared tasks of a project from its documents, such as a statement of work. Press **From documents**, choose the files, and check the tasks with their hours and descriptions before you add them. Word, Excel, PowerPoint, mail (.eml) and text are read, and with ChatGPT, Claude, Gemini, OpenAI or Azure also PDF and pictures. This needs an engine in **Settings, AI** other than the one on this computer, and the documents are sent to it.
+- Claude connects with a sign-in in the browser as well: **Settings, AI, Claude, Sign in with the browser**, on the Mac and on Windows. It is for a Claude Console account and paid per use. It is not part of a Claude plan. An API key works as before.
+- The tabs are **Log**, **Botti** and **Settings**, and **Team** for managers. My month and Sprint are hidden. What is missing, your projects, goals and caps are on **Log**. **Rename customer** is in **My projects**: the calendar, the reports of a day and Botti show the new name, and HRS keeps its own. Team data is now called **Supabase**. When it is not clear whether HRS and Supabase belong to the same person, the app asks.
+- Settings no longer lists days that wait. What HRS did not confirm, or what Jira or Supabase did not get yet, is checked or sent again by itself, without a second report in HRS. When Jira refuses a change, or already has hours that may be the same, nothing is added and **Log** says so. A report that goes to another customer is added to its new Jira item first, and only then taken out of the old one.
+- Also new: an evening that you name for several reports in **Smart Log** stays for each of them. A report that ends at midnight can be changed. **Manual report** offers the work of the month before as well. The Slack message about new shared tasks names each one with its Jira item and hours. The calendar sync signs in faster. Hebrew letters in the H4C37 theme can be read.
+
 ## 1.0.36
 
 - Hours that you do not name never go past 18:00, also on a day that is already full. They overlap the reports that are there, of the same customer or of another one, as little as possible. Hours that you name stay as you wrote them.

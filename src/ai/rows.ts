@@ -9,7 +9,8 @@ import { LIST_MAX, oneMore, type ListRow } from '../smartRequest'
 import type { VMeeting, VReport } from '../smartV2Types'
 import type { Guess, Step, StepEdit, StepRow, Table } from './contract'
 import { byNumber, type Facts } from './facts'
-import { asksRandom, hoursOfEdit, namesHours, oddEdit, saidAbout, timesOf, timesOfRows, type Times, withoutDays } from './hours'
+import { asksRandom, hoursOfEdit, namesHours, oddEdit, saidOfEach, timesOf, timesOfRows, type Times, untilLast, withoutDays } from './hours'
+import { slip } from './names'
 
 // From the step of an engine to what the app shows. Every value is checked here, and nothing is corrected silently: a mistake
 // goes back to the engine once, in words. What is only doubtful the second time is shown to the person as a guess.
@@ -32,14 +33,6 @@ function alike(a: string, b: string) {
     while (same < short && x[same] === y[same]) same++
     return same >= Math.min(short, Math.max(/\p{Script=Hebrew}/u.test(x) ? 3 : 4, short - 2)) && same >= long / 2
   })
-}
-/** One letter too many, too few, another one, or two of them swapped: the slip that the engine corrects. */
-function slip(a: string, b: string) {
-  const short = Math.min(a.length, b.length), long = Math.max(a.length, b.length)
-  let from = 0, end = 0
-  while (from < short && a[from] === b[from]) from++
-  while (end < short - from && a[a.length - 1 - end] === b[b.length - 1 - end]) end++
-  return long - from - end < 2 || (a.length === b.length && long - from - end === 2 && a[from] === b[from + 1] && a[from + 1] === b[from])
 }
 /** "ומרגנית" says "מרגנית", too. */
 const within = (heard: string, word: string) => heard === word || (heard.endsWith(word) && /^[ושבכלמה]{1,3}$/.test(heard.slice(0, -word.length)))
@@ -236,12 +229,18 @@ const optionOf = (route?: Route) => !route ? '' : route.taskValue.startsWith('pm
  */
 export function editsOf(step: Step, facts: Facts, said: string, asked = said): { rows: ListRow[]; requests: EditRequest[] } {
   const rows: ListRow[] = [], days = new Map<string, ExactEdit[]>()
-  const count = (date: string) => [...facts.reports.values()].filter(report => report.date === date).length, about = saidAbout(asked, facts.routes)
-  for (const edit of step.edits) {
-    const report = byNumber(facts.reports, 'r', edit.report) as VReport, task = byNumber(facts.tasks, 't', edit.task), comment = wholeOf(edit.comment, facts)
+  const count = (date: string) => [...facts.reports.values()].filter(report => report.date === date).length
+  // "Change the meeting with Northwind to 19-20": another customer can stand in the comment of the report.
+  const about = saidOfEach(asked, facts, step.edits.flatMap((edit, of) => {
+    const { taskId, routeId, date } = byNumber(facts.reports, 'r', edit.report) as VReport, task = byNumber(facts.tasks, 't', edit.task)
+    const known = facts.routes.filter(route => route.taskId === taskId), own = known.some(({ id }) => id === routeId)
+    const names = [...known.map(route => own && route.id !== routeId ? { customer: route.customerName, task: routeId } : { customer: route.customerName, task: route.id, route }), ...(task ? [{ customer: task.customerName, task: task.id, route: task }] : [])]
+    return [date, ...(edit.date && edit.date !== date ? [edit.date] : [])].flatMap(date => (names.length ? names : [{ customer: '', task: '' }]).map(name => ({ of, date, ...name })))
+  }), step.edits.map(edit => timesOf(edit)))
+  for (const [i, edit] of step.edits.entries()) {
+    const report = untilLast(byNumber(facts.reports, 'r', edit.report) as VReport), task = byNumber(facts.tasks, 't', edit.task), comment = wholeOf(edit.comment, facts)
     const was = { at: report.at, of: count(report.date), taskId: report.taskId, minutes: report.durationMinutes ?? 0, comment: report.comment }
-    // "Change the meeting with Northwind to 19-20": another customer can stand in the comment of the report.
-    const words = about(...[...facts.routes.filter(route => route.taskId === report.taskId), ...(task ? [task] : [])].map(route => route.customerName)) || about(), hours = hoursOfEdit(edit, report, words)
+    const words = about(i), hours = hoursOfEdit(edit, report, words)
     if (!edit.remove && edit.date && edit.date !== report.date) {
       const minutes = hours.minutes || was.minutes, routeId = task?.id ?? report.routeId
       const from = hours.from || (hours.to && hours.minutes ? '' : report.from), to = hours.to || (hours.from && !hours.minutes ? report.to : '')

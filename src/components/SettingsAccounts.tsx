@@ -104,11 +104,14 @@ export type TeamSettings = {
   onSendLink: () => Promise<void>
   onSignOut: () => Promise<void>
   onRefresh: () => Promise<void>
+  /** HRS did not say that this account is of the same person, so the person says it. */
+  unconfirmed: boolean
+  onConfirm: () => Promise<void>
   onCopy: (date: Date, wholeMonth: boolean) => Promise<{ synced: number; error: string | null }>
 }
-const SERVICE = 'the team data'
+const SERVICE = 'Supabase'
 const NOT_LINKED = 'Your hours are not copied until an administrator links your account.'
-/** Every press for the team data answers in one place, so the matters on top use the same `ask`. */
+/** Every press for Supabase answers in one place. */
 export function TeamAccount({ team, matter, first, ask, today, onOpen }: Need & { team: TeamSettings; ask: Ask; today: string; onOpen: () => void }) {
   const why = need(matter)
   const { email, password } = team.draft
@@ -118,7 +121,7 @@ export function TeamAccount({ team, matter, first, ask, today, onOpen }: Need & 
   /** The error of the last press stands where it was made. One from before Settings was opened has no press. */
   const trouble = (...places: string[]) => <Trouble error={!refused && places.includes(ask.last) ? team.error : null} service={SERVICE} running={running} />
   const refresh = (word: string, wait: string, kind: 'link' | 'go' | 'btn' = 'link') => (
-    <Press look={kind} word={word} wait={wait} about="team data" busy={ask.busy === 'team refresh'} disabled={busy}
+    <Press look={kind} word={word} wait={wait} about="Supabase" busy={ask.busy === 'team refresh'} disabled={busy}
       onPress={() => void ask.press('team refresh', team.onRefresh)} />
   )
   const role = `${team.manager ? 'Manager, employee' : 'Employee'} number ${team.number}`
@@ -127,20 +130,29 @@ export function TeamAccount({ team, matter, first, ask, today, onOpen }: Need & 
     <div className="set-line is-tall"><p className="tu-muted">{NOT_LINKED}</p>{refresh('Refresh', 'Refreshing…')}</div>
   ) : why === 'unread' ? (
     <div className="set-line is-tall">
-      <p className="tu-muted" role="status">{plainAnswer(team.error, SERVICE) || 'The team data did not answer.'} Your hours are copied later.</p>
+      <p className="tu-muted" role="status">{plainAnswer(team.error, SERVICE) || 'Supabase did not answer.'} Your hours are copied later.</p>
       {refresh('Try again', 'Trying…', look(first))}
     </div>
   ) : why === 'foreign' ? (
     <div className="set-line is-tall">
       <p className="tu-muted">Somebody else is signed in to HRS. Sign in here as the same person.</p>
-      <Press look={look(first)} word="Sign in" about="team data" onPress={onOpen} />
+      <Press look={look(first)} word="Sign in" about="Supabase" onPress={onOpen} />
     </div>
+  ) : why === 'same' ? (
+    <>
+      <div className="set-line is-tall">
+        <p className="tu-muted"><bdi>{team.email}</bdi>, employee {team.number}</p>
+        <Press look={look(first)} word="Yes, it is mine" wait="Confirming…" about="Supabase" busy={ask.busy === 'team same'} disabled={busy}
+          onPress={() => void ask.press('team same', team.onConfirm)} />
+      </div>
+      {trouble('team same')}
+    </>
   ) : matter?.done && team.email ? (
     <p className="tu-muted">{role}</p>
   ) : null
 
   return (
-    <Row id="team" name="Team data" below={below} connect={team.known && !team.email && !why}
+    <Row id="team" name="Supabase" below={below} connect={team.known && !team.email && !why}
       fact={<Who matter={matter} known={team.known} who={team.email} use="Shared projects" />}
       end={matter?.done && team.email && <Said>Connected</Said>}>
       {/* Without an answer nobody has to sign in again. */}
@@ -156,7 +168,7 @@ export function TeamAccount({ team, matter, first, ask, today, onOpen }: Need & 
           <div className="set-part">
             {trouble('team out')}
             <div className="set-foot">
-              <Press look="quiet" word="Sign out" wait="Signing out…" about="team data" busy={ask.busy === 'team out'} disabled={busy}
+              <Press look="quiet" word="Sign out" wait="Signing out…" about="Supabase" busy={ask.busy === 'team out'} disabled={busy}
                 onPress={() => void ask.press('team out', team.onSignOut)} />
             </div>
           </div>
@@ -369,7 +381,7 @@ export function JiraAccount({ jira, matter, first, onOpen }: Need & { jira: Jira
   ))
   return (
     <Row id="jira" name="Jira" below={below} connect={jira.known && !jira.connected && !why} end={matter?.done && jira.connected && <Said>Connected</Said>}
-      fact={<Who matter={matter} known={jira.known} who={jira.connected ? jira.email || 'Connected' : null} use="Sprint board" />}>
+      fact={<Who matter={matter} known={jira.known} who={jira.connected ? jira.email || 'Connected' : null} use="Worklogs" />}>
       {jira.connected ? (
         <div className="set-part">
           {why && <p><bdi>{jira.email}</bdi></p>}

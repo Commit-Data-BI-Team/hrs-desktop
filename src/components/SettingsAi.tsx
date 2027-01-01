@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Select } from '@mantine/core'
 import type { AiModel, AiProblem, AiState, EngineId } from '../ai/contract'
-import { SERVICES, USAGE, azureOf, type Service } from '../ai/engines'
+import { BILLING, SERVICES, USAGE, azureOf, type Service } from '../ai/engines'
 import { useAi } from '../ai/useAi'
+import { problemText } from '../ai/words'
 import logo from '../assets/chatgpt.svg'
+import { readingOf } from '../mail/reading'
 import { isWeb, keepText } from '../shell'
 import { downloadSize, type ModelState, type SetupAction } from '../smartLogContract'
 import { glide, Slide } from './motion'
@@ -20,26 +22,38 @@ const ALL = Object.keys(SERVICES) as Service[], FIRST: Service[] = ['claude', 'c
 const COMPUTER = isWeb ? 'the computer' : 'this computer'
 
 const title = (id: Service, model: string) => { const { name } = SERVICES[id]; return !model ? name : model.startsWith(name) ? model : `${name}, ${model}` }
-const where = (id: Service, team: boolean) => `Text, tasks, meetings${team ? ', hours and the team' : ' and hours'} go to ${SERVICES[id].to}.${id === 'gemini' ? ' Google uses what is sent with a free key.' : ''}`
+const never = () => () => {}
+/** Where the text goes, and what goes with it: the mail as soon as the person allowed that this service reads it. */
+function Where({ id, team }: Pick<Panel, 'id' | 'team'>) {
+  const mail = window.hrs.mail ? readingOf(window.hrs.mail) : null, isRead = useSyncExternalStore(mail?.subscribe ?? never, () => { const { read, engine = id } = mail?.get().state ?? {}; return Boolean(read) && engine === id })
+  useEffect(() => { void mail?.load() }, [mail])
+  return <p className="tu-muted">{`Text, tasks, meetings${isRead ? ', mail' : ''}${team ? ', hours and the team' : ' and hours'} go to ${SERVICES[id].to}.${id === 'gemini' ? ' Google uses what is sent with a free key.' : ''}`}</p>
+}
 /** For the closed row: only what does not pass by itself. */
-const needs = (id: Service, problem: AiProblem | null) => {
-  const what = problem === 'key' ? `needs a new ${id === 'chatgpt' ? 'sign-in' : 'key'}` : problem === 'credit' ? 'has no credit left' : problem === 'limit' && 'has reached its limit'
+const needs = (id: Service, { problem, signedIn }: AiState) => {
+  if (problem === 'withheld' || problem === 'off' || problem === 'billing') return problemText(problem, id)
+  const what = problem === 'key' ? `needs a new ${signedIn ? 'sign-in' : 'key'}` : problem === 'credit' ? 'has no credit left' : problem === 'limit' && 'has reached its limit'
   return what && `${SERVICES[id].name} ${what}`
 }
 /** What a press met. 'lost': the app behind this page did not answer, as on a phone without a network. */
 type Met = AiProblem | 'lost'
 /** In words, above the press that helps. */
-const happened = (id: Service, problem: Met) => {
+const happened = (id: Service, problem: Met, signedIn = false) => {
   const { name } = SERVICES[id]
   return {
-    key: `${name} did not accept this ${id === 'chatgpt' ? 'sign-in' : 'key'}.`,
-    credit: `The key is right, but ${name} has no credit left.`,
+    key: `${name} did not accept this ${signedIn ? 'sign-in' : 'key'}.`,
+    credit: `${signedIn ? '' : 'The key is right, but '}${name} has no credit left.`,
     limit: `${name} has reached its limit.${id === 'chatgpt' ? '' : ' Try again later.'}`,
     busy: `${name} has a problem at the moment. Try again later.`,
     network: id === 'azure' ? 'Not reached. Check the address and the deployment.' : `There is no connection to ${name}.`,
-    refused: id === 'chatgpt' ? 'ChatGPT did not allow it.' : 'This key has no model that can do this.',
+    refused: signedIn ? `${name} did not allow it.` : 'This key has no model that can do this.',
     form: 'The last answer could not be read. Try another model.',
+    program: 'The sign-in did not work on this computer. An API key works too.',
+    withheld: `HRS did not get the saved ${signedIn ? 'sign-in' : 'key'} from ${COMPUTER}. Allow it the next time, or disconnect and connect again.`,
+    off: 'The Gemini API is turned off in the Google project.',
+    billing: 'The Google project has no billing.',
     lost: 'There is no connection.',
+    file: '',
     stopped: ''
   }[problem]
 }
@@ -84,7 +98,7 @@ export function AiRow({ model, change, team }: LocalModel & { team: boolean }) {
   const kept = state?.kept ?? []
   const main = ALL.filter(id => FIRST.includes(id) || kept.includes(id)), rest = ALL.filter(id => !main.includes(id) && id !== 'openai')
   const line = (id: Service) => {
-    const used = engine === id, opened = shown === id, ready = kept.includes(id) && !(used && state?.problem === 'key')
+    const used = engine === id, opened = shown === id, ready = kept.includes(id) && !(used && state!.problem === 'key')
     const end = <Press look="quiet" word="Disconnect" wait="Disconnecting…" about={SERVICES[id].name} busy={ask.busy === 'forget'} disabled={Boolean(ask.busy)} onPress={() => void forget(id)} />
     return (
       <Line key={id} name={SERVICES[id].name} open={opened} word={used ? 'In use' : kept.includes(id) ? 'Use' : opened ? '' : 'Connect'}
@@ -92,12 +106,12 @@ export function AiRow({ model, change, team }: LocalModel & { team: boolean }) {
         {!opened || !state ? note(id) : <>
           {note(id)}
           {ready ? <Used {...{ id, run, team, state }} end={<><Press look="link" word="Turn off" about={SERVICES[id].name} disabled={Boolean(ask.busy)} onPress={() => void off()} />{end}</>} />
-            : <Connect {...{ id, ask, run, team }} ended={kept.includes(id)} end={kept.includes(id) && end} onDone={() => setOpen(now => (now === id ? undefined : now))} />}
+            : <Connect {...{ id, ask, run, team, state }} ended={kept.includes(id)} end={kept.includes(id) && end} onDone={() => setOpen(now => (now === id ? undefined : now))} />}
         </>}
       </Line>
     )
   }
-  const said = engine && engine !== 'local' && needs(engine, state!.problem)
+  const said = engine && engine !== 'local' && needs(engine, state!)
   const layout = JSON.stringify([state, phase, met, ask.last])
   return (
     <Slide when={layout}>
@@ -140,7 +154,7 @@ function Used({ id, state, run, team, end }: Pick<Panel, 'id' | 'run' | 'team'> 
     return () => { here = false }
   }, [id])
   const all = models.some(one => one.id === state.model) ? models : [{ id: state.model, name: state.modelName }, ...models]
-  const { problem } = state, note = problem && problem !== 'refused' && happened(id, problem)
+  const { problem, signedIn } = state, note = problem && problem !== 'refused' && happened(id, problem, signedIn)
   return (
     <div className="set-part">
       {note && <div className="tu-note is-warn" role="status">{note}</div>}
@@ -150,18 +164,27 @@ function Used({ id, state, run, team, end }: Pick<Panel, 'id' | 'run' | 'team'> 
           onChange={model => { if (model) void run('model', id, () => api().model(model)) }} />
       )}
       {id === 'chatgpt' && <div className="set-line"><span>Using your ChatGPT plan</span><Link look={problem === 'limit' ? 'go' : 'link'} word="Manage usage" to={USAGE} /></div>}
-      <p className="tu-muted">{where(id, team)}</p>
+      {id === 'claude' && signedIn && <Paid isEmpty={problem === 'credit'} />}
+      <Where id={id} team={team} />
       <div className="set-foot">{end}</div>
     </div>
   )
 }
 
-type Connecting = Panel & { /** It was connected, and its key or its sign-in does not count any more. */ ended: boolean; end: ReactNode; onDone: () => void }
+/** What a sign-in to Claude costs. It is no part of a Claude plan. */
+const Paid = ({ isEmpty = false }: { isEmpty?: boolean }) => (
+  <div className="set-line"><span className="tu-muted">Claude Console account, paid per use.</span><Link look={isEmpty ? 'go' : 'link'} word="Billing" to={BILLING} /></div>
+)
+
+type Connecting = Panel & { state: AiState; /** It was connected, and its key or its sign-in does not count any more. */ ended: boolean; end: ReactNode; onDone: () => void }
 function Connect(props: Connecting) {
-  const [byKey, setByKey] = useState(false)
-  if (props.id !== 'chatgpt') return <Key {...props} />
-  return byKey ? <Key {...props} id="openai" ended={false} end={<Press look="link" word="ChatGPT plan" onPress={() => glide(() => setByKey(false))} />} />
-    : <SignIn {...props} onKey={() => glide(() => setByKey(true))} />
+  const { id, ended, end, state } = props, either = id === 'claude', keyEnded = either && ended && !state.signedIn
+  const [byKey, setByKey] = useState(keyEnded && !state.signingIn)
+  if (id !== 'chatgpt' && (!either || isWeb)) return <Key {...props} />
+  const turn = (on: boolean) => () => glide(() => setByKey(on)), signing = { ...props, ended: ended && !keyEnded, onKey: turn(true) }
+  if (!byKey) return either ? <ClaudeSignIn {...signing} /> : <SignIn {...signing} />
+  return either ? <Key {...props} ended={keyEnded} end={<><Press look="link" word="Sign in with the browser" onPress={turn(false)} />{end}</>} />
+    : <Key {...props} id="openai" ended={false} end={<Press look="link" word="ChatGPT plan" onPress={turn(false)} />} />
 }
 
 function Key({ id, ask, run, team, ended, end, onDone }: Connecting) {
@@ -185,23 +208,35 @@ function Key({ id, ask, run, team, ended, end, onDone }: Connecting) {
       )}
       <Field label={ended ? 'New API key' : 'API key'} token value={key} onChange={setKey} />
       {met && <Wrong running={busy}>{met}</Wrong>}
-      <p className="tu-muted">{where(id, team)}</p>
+      <Where id={id} team={team} />
       <div className="set-foot">
         <Press submit look="go" word="Connect" wait="Connecting…" about={name} busy={busy} disabled={!ready || Boolean(ask.busy)} />
-        {busy ? <Press look="quiet" word="Cancel" about={name} onPress={() => void api().stop()} /> : <Link word="Get a key" to={page} />}
+        {busy ? <Press look="quiet" word="Cancel" about={name} onPress={() => void api().stop('connect')} /> : <Link word="Get a key" to={page} />}
         {!busy && end}
       </div>
     </form>
   )
 }
 
+type Signing = Connecting & { onKey: () => void }
+/** A sign-in in the browser of this computer: what starts it or what it waits for, and below it what belongs to it. */
+const Browser = ({ id, team, wrong, foot, children }: Pick<Panel, 'id' | 'team'> & { wrong: ReactNode; foot: ReactNode; children?: ReactNode }) => (
+  <div className="set-part">
+    {wrong}
+    <div className="set-foot">{foot}</div>
+    {children}
+    <Where id={id} team={team} />
+  </div>
+)
+const WAITING = <span role="status">Waiting for the browser…</span>, LATE = 'That took too long. Start again.', ENDED = 'This sign-in has ended.'
+
 /** "Continue with ChatGPT". On the computer the browser comes back by itself. On a phone its last page cannot be opened, and its address is pasted here. */
-function SignIn({ ask, run, team, ended, end, onDone, onKey }: Connecting & { onKey: () => void }) {
+function SignIn({ ask, run, team, ended, end, onDone, onKey }: Signing) {
   const [way, setWay] = useState<{ address: string; who: string } | null>(null)
   const [pasted, setPasted] = useState('')
-  const [met, setMet] = useState(ended ? 'This sign-in has ended.' : '')
+  const [met, setMet] = useState(ended ? ENDED : '')
   const last = useRef(0), busy = ask.busy === 'connect'
-  const said = (problem: Met | null) => setMet(!problem ? '' : problem === 'form' ? 'This is not the address of the last page.' : problem === 'stopped' ? 'That took too long. Start again.' : happened('chatgpt', problem))
+  const said = (problem: Met | null) => setMet(!problem ? '' : problem === 'form' ? 'This is not the address of the last page.' : problem === 'stopped' ? LATE : happened('chatgpt', problem, true))
   const begin = async (other = false) => {
     const mine = ++last.current
     try {
@@ -231,12 +266,7 @@ function SignIn({ ask, run, team, ended, end, onDone, onKey }: Connecting & { on
   const wrong = met && <Wrong running={busy}>{met}</Wrong>
   const other = <Press look="link" word="API key" about="ChatGPT" onPress={onKey} />
   if (!isWeb) return (
-    <div className="set-part">
-      {wrong}
-      <div className="set-foot">{way ? <><span role="status">Waiting for the browser…</span><Link word="Open again" to={way.address} /></> : <>{go}{other}{end}</>}</div>
-      {who}
-      <p className="tu-muted">{where('chatgpt', team)}</p>
-    </div>
+    <Browser id="chatgpt" team={team} wrong={wrong} foot={way ? <>{WAITING}<Link word="Open again" to={way.address} /></> : <>{go}{other}{end}</>}>{who}</Browser>
   )
   return (
     <form className="set-part" onSubmit={event => { event.preventDefault(); if (pasted.trim() && !ask.busy) void paste() }}>
@@ -246,12 +276,53 @@ function SignIn({ ask, run, team, ended, end, onDone, onKey }: Connecting & { on
       </ol>
       <Field label="Address of the last page" value={pasted} onChange={setPasted} />
       {wrong}
-      <p className="tu-muted">{where('chatgpt', team)}</p>
+      <Where id="chatgpt" team={team} />
       <div className="set-foot">
         <Press submit look="go" word="Connect" wait="Connecting…" about="ChatGPT" busy={busy} disabled={!pasted.trim() || Boolean(ask.busy)} />
         {other}{end}
       </div>
     </form>
+  )
+}
+
+/** The sign-in to Claude. The program that does it is fetched the first time. How far it is stands in the state, so a page that was loaded again still shows it. */
+function ClaudeSignIn({ state, ask, team, ended, end, onDone, onKey }: Signing) {
+  const now = state.signingIn, page = now?.at === 'browser' ? now.page : ''
+  const [met, setMet] = useState(ended ? ENDED : '')
+  const [code, setCode] = useState<string | null>(null), [isWrong, setWrong] = useState(false), [isLong, setLong] = useState(false)
+  const cancelled = useRef(false), fetches = now?.at === 'program'
+  useEffect(() => {
+    if (!fetches) return setLong(false)
+    const timer = setTimeout(() => setLong(true), 1000)
+    return () => clearTimeout(timer)
+  }, [fetches])
+  const wait = async (join: boolean) => {
+    cancelled.current = false; setMet(''); setCode(null); setWrong(false)
+    const problem = await api().signInClaude(join).then((next): Met | null => next.problem, (): Met => 'lost')
+    if (!problem) return onDone()
+    setMet(cancelled.current ? '' : problem === 'stopped' ? LATE : problem === 'form' ? 'This code did not work. Start again.' : problem === 'network' ? 'That did not work. Check your internet.' : happened('claude', problem, true))
+  }
+  // The line was closed, or the page loaded again, in the middle of it.
+  useEffect(() => { if (now) void wait(true) }, [])
+  const enter = async (code: string) => setWrong(!await api().signInCode(code))
+  const cancel = <Press look="quiet" word="Cancel" about="Claude" onPress={() => { cancelled.current = true; void api().stop('connect') }} />
+  const typed = code?.trim()
+  return (
+    <Browser id="claude" team={team} wrong={met && !now && <Wrong running={false}>{met}</Wrong>} foot={
+      !now ? <><Press look="go" word="Sign in with the browser" disabled={Boolean(ask.busy)} onPress={() => void wait(false)} /><Press look="link" word="API key" about="Claude" onPress={onKey} />{end}</>
+        : now.at !== 'browser' ? <><span role="status">{fetches ? 'Getting ready…' : 'Connecting…'}</span>{cancel}</>
+          : <>{WAITING}{cancel}{code === null && <Press look="quiet" word="Enter a code" onPress={() => glide(() => setCode(''))} />}</>
+    }>
+      {now?.at === 'program' && isLong && <div className="set-progress"><Bar label="Getting ready" percent={now.percent} /><span className="tu-num tu-muted">{now.percent}%</span></div>}
+      {now?.at === 'browser' && code !== null && (
+        <form className="set-part" onSubmit={event => { event.preventDefault(); if (typed) void enter(typed) }}>
+          <Field label="Code from the browser" value={code} onChange={text => { setCode(text); setWrong(false) }} />
+          {isWrong && <Wrong running={false}>This code did not work.</Wrong>}
+          <div className="set-foot"><Press submit look="go" word="Continue" about="Claude" disabled={!typed} />{page && <Link word="Get a code" to={page} />}</div>
+        </form>
+      )}
+      <Paid />
+    </Browser>
   )
 }
 

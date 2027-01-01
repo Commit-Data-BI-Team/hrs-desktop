@@ -7,10 +7,12 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import test from 'node:test'
-import ts from 'typescript'
+import { fileURLToPath } from 'node:url'
 
 const require = createRequire(import.meta.url)
-const source = readFileSync(new URL('../electron/ai/ollamaRuntime.ts', import.meta.url), 'utf8')
+const source = require('esbuild').buildSync({
+  entryPoints: [fileURLToPath(new URL('../electron/ai/ollamaRuntime.ts', import.meta.url))], bundle: true, write: false, platform: 'node', format: 'cjs', target: 'node20'
+}).outputFiles[0].text
 const fixture = 'tiny-test-archive'
 const digest = createHash('sha256').update(fixture).digest('hex')
 
@@ -81,16 +83,15 @@ function setup(t, { platform = 'darwin', arch = 'arm64', tiny = false } = {}) {
     assert.equal(options.redirect, 'error')
     return Response.json({ version: fake.version })
   }
-  const compiled = ts.transpileModule(tiny ? source
+  const compiled = tiny ? source
     .replace('193525367', String(fixture.length))
     .replace('52d17a0e4611b998c30aab437361a93503e0a9d0c9dc89e8f7eec21794aaa042', digest)
-    : source, { compilerOptions: {
-      target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true
-    } }).outputText
-  const exports = {}
-  new Function('require', 'exports', 'process', 'fetch', compiled)(
-    name => modules[name] ?? require(name), exports, proc, fetch
+    : source
+  const module = { exports: {} }
+  new Function('require', 'module', 'process', 'fetch', compiled)(
+    name => modules[name] ?? require(name), module, proc, fetch
   )
+  const { exports } = module
   fake.runtime = new exports.OllamaRuntime(dir)
   fake.bytes = exports.runtimeBytes()
   fake.start = (allowInstall = false) => fake.runtime.ensureServer({

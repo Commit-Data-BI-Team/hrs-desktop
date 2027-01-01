@@ -30,7 +30,7 @@ export function useReportRoutes(owner:string, warn:(message:string)=>void) {
     catch { warn('Task assignments could not be saved locally. Check the report before closing.') }
     bump(n=>n+1)
   },[memory, owner, warn])
-  // A copy to the team data that waited or is tried again reads the day when its turn comes. The links of what came meanwhile belong to it.
+  // A copy to Supabase that waited or is tried again reads the day when its turn comes. The links of what came meanwhile belong to it.
   const now = useCallback(() => memory.get(owner) ?? readRoutes(owner),[memory, owner])
   return [current,update,changes,now] as const
 }
@@ -47,7 +47,7 @@ type TeamReport = {
 }
 /**
  * HRS does not know shared tasks. A person who reports on two computers, or here and on the phone, finds the shared task of
- * a report in the team data, where the other one has put it. Only own reports with times are told apart for certain, and a
+ * a report in Supabase, where the other one has put it. Only own reports with times are told apart for certain, and a
  * day in `waiting` has changes of this computer that the team does not have yet.
  */
 export function routesFromTeam<T extends TeamReport>(routes:Routes, rows:T[], employee:number|string,

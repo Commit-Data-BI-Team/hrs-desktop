@@ -2,17 +2,19 @@ import { useId, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { glide, Tick } from './motion'
 import { Names } from './Names'
+import { Renamable, type Naming } from './Renamable'
 import { clock } from '../clock'
 import type { ProjectMission } from '../types/hrs'
 import type { Goal } from '../commitments'
 import { NOT_SET_UP } from '../plainWords'
+import { projectNames } from '../monthModel'
 import { capPercent, capTone, useProjectUsage } from '../projectUsage'
 import { getGlobalProjectCapMinutes, getSharedProjectKey } from '../sharedProjects'
 import type { Cap } from './CapNotes'
 import './QuickProjectCaps.css'
 
 type OwnRow = { date: string; customer: string; project: string; minutes: number; task: string; taskId: string | null; missionId: string | null }
-type QuickProjectCapsProps = {
+type QuickProjectCapsProps = Partial<Naming> & {
   month: string
   /** The Israel calendar day. In a month that is over nothing is "left" any more, it is short. */
   today: string
@@ -32,7 +34,7 @@ type QuickProjectCapsProps = {
   onCap?: (cap: Cap, used: number | null) => void
 }
 type TaskLine = { key: string; /** The shared task that it is. */ id?: string; name: string; minutes: number; capMinutes: number | null; usedMinutes: number | null }
-type ProjectLine = { key: string; names: string[]; customer: string; project: string; minutes: number; capMinutes: number | null; tasks: TaskLine[] }
+type ProjectLine = { key: string; customer: string; project: string; minutes: number; capMinutes: number | null; tasks: TaskLine[] }
 
 const MAX_PROJECTS = 6
 const NO_GOALS: Goal[] = []
@@ -64,8 +66,7 @@ function buildProjects(month: string, today: string, rows: OwnRow[], missions: P
     let tasks = taskMaps.get(key)
     if (!project || !tasks) {
       const cap = getGlobalProjectCapMinutes(live, customer, projectName)
-      const names = [customer, fold(projectName) !== fold(customer) ? projectName : ''].filter(Boolean)
-      project = { key, names: names.length ? names : ['Unassigned'], customer, project: projectName, minutes: 0, capMinutes: isPositive(cap) ? cap : null, tasks: [] }
+      project = { key, customer, project: projectName, minutes: 0, capMinutes: isPositive(cap) ? cap : null, tasks: [] }
       tasks = new Map<string, TaskLine>()
       projects.set(key, project)
       taskMaps.set(key, tasks)
@@ -110,8 +111,7 @@ function withGoals(projects: ProjectLine[], goals: Goal[], missions: ProjectMiss
     const customer = text(goal.customer)
     const projectName = text(goal.project)
     const cap = getGlobalProjectCapMinutes(live, customer, projectName)
-    const names = [customer, fold(projectName) !== fold(customer) ? projectName : ''].filter(Boolean)
-    extra.push({ key: goal.key, names: names.length ? names : ['Unassigned'], customer, project: projectName, minutes: 0, capMinutes: isPositive(cap) ? cap : null, tasks: [] })
+    extra.push({ key: goal.key, customer, project: projectName, minutes: 0, capMinutes: isPositive(cap) ? cap : null, tasks: [] })
   }
   if (!extra.length) return { projects, goalByKey }
   const targetOf = (line: ProjectLine) => {
@@ -191,7 +191,7 @@ function goalLeft(goal: Goal, monthOver: boolean) {
 }
 
 /** What one click adds: everything behind the two bars in words, and the tasks. */
-function Details({ project, name, goal, outside, used, monthOver, capOf, onCap }: Pick<QuickProjectCapsProps, 'capOf' | 'onCap'> & { project: ProjectLine; name: string; goal?: Goal; outside: number; used: number | null | undefined; monthOver: boolean }) {
+function Details({ project, name, goal, outside, used, monthOver, capOf, onCap, customerName, onRenameCustomer }: Pick<QuickProjectCapsProps, 'capOf' | 'onCap' | keyof Naming> & { project: ProjectLine; name: string; goal?: Goal; outside: number; used: number | null | undefined; monthOver: boolean }) {
   const facts: [term: string, value: ReactNode][] = []
   // Who set a cap or is a manager changes it here.
   const change = (spent: number | null | undefined, taskId?: string) => {
@@ -243,6 +243,12 @@ function Details({ project, name, goal, outside, used, monthOver, capOf, onCap }
           ))}
         </ul>
       )}
+      {project.customer && customerName && onRenameCustomer && (
+        <Renamable customer={project.customer} customerName={customerName} onRenameCustomer={onRenameCustomer}>
+          {/* The name that HRS keeps, once there is another one. */}
+          {customerName(project.customer) !== project.customer && <span className="tu-muted">In HRS: <bdi>{project.customer}</bdi></span>}
+        </Renamable>
+      )}
     </>
   )
 }
@@ -257,7 +263,7 @@ function fullestTask(tasks: TaskLine[]) {
   return best
 }
 
-type ProjectRowProps = Pick<QuickProjectCapsProps, 'capOf' | 'onCap'> & {
+type ProjectRowProps = Pick<QuickProjectCapsProps, 'capOf' | 'onCap' | keyof Naming> & {
   project: ProjectLine
   goal?: Goal
   /** My minutes of the month before or after the dates of my allocation. */
@@ -269,9 +275,10 @@ type ProjectRowProps = Pick<QuickProjectCapsProps, 'capOf' | 'onCap'> & {
   onToggle: () => void
 }
 
-function ProjectRow({ project, goal, outside, used, monthOver, isOpen, onToggle, capOf, onCap }: ProjectRowProps) {
+function ProjectRow({ project, goal, outside, used, monthOver, isOpen, onToggle, capOf, onCap, customerName, onRenameCustomer }: ProjectRowProps) {
   const detailId = useId()
-  const name = project.names.join(' / ')
+  const names = projectNames(project.customer, project.project, customerName)
+  const name = names.join(' / ')
   const target = goal && goal.target > 0 ? goal : null
   // The first line is always the month, so the lines add up to the title. A goal for a part of the month has its own numbers.
   const partly = target !== null && outside > 0
@@ -284,7 +291,7 @@ function ProjectRow({ project, goal, outside, used, monthOver, isOpen, onToggle,
       {/* The whole block opens the details; the button in it serves the keyboard and screen readers. */}
       <div className="quick-project-head" onClick={onToggle}>
         <button type="button" className="quick-project-toggle" aria-expanded={isOpen} aria-controls={isOpen ? detailId : undefined}>
-          <Names names={project.names} whole={isOpen} />
+          <Names names={names} whole={isOpen} />
           <span className="quick-project-hours tu-num tu-end" title={target && !partly ? 'My hours this month / my goal' : 'My hours this month'}>
             {clock(project.minutes)}
             {target && !partly && <span className="tu-muted"> / {clock(target.target)}</span>}
@@ -310,14 +317,14 @@ function ProjectRow({ project, goal, outside, used, monthOver, isOpen, onToggle,
       </div>
       {isOpen && (
         <div id={detailId} className="tu-inside quick-project-details">
-          <Details project={project} name={name} goal={goal} outside={outside} used={used} monthOver={monthOver} capOf={capOf} onCap={onCap} />
+          <Details project={project} name={name} goal={goal} outside={outside} used={used} monthOver={monthOver} capOf={capOf} onCap={onCap} customerName={customerName} onRenameCustomer={onRenameCustomer} />
         </div>
       )}
     </li>
   )
 }
 
-export function QuickProjectCaps({ month, today, owner, rows, missions, revision, taskUsage, goals, goalsError = '', onRetryGoals, folded = false, capOf, onCap }: QuickProjectCapsProps) {
+export function QuickProjectCaps({ month, today, owner, rows, missions, revision, taskUsage, goals, goalsError = '', onRetryGoals, folded = false, capOf, onCap, customerName, onRenameCustomer }: QuickProjectCapsProps) {
   const baseId = useId()
   const built = useMemo(() => buildProjects(month, today, rows, missions, taskUsage), [month, today, rows, missions, taskUsage])
   const later = useMemo(
@@ -381,6 +388,8 @@ export function QuickProjectCaps({ month, today, owner, rows, missions, revision
                 isOpen={Boolean(open[key])}
                 capOf={capOf}
                 onCap={onCap}
+                customerName={customerName}
+                onRenameCustomer={onRenameCustomer}
                 onToggle={() => glide(() => setOpen(previous => ({ ...previous, [key]: !previous[key] })))}
               />
             )

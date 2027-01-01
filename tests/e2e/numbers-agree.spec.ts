@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from 'playwright'
 import { defaultWork, people, withTeam } from './team-app'
+import { hiddenTest } from './hidden-screens'
 
 const minutes = (text: string) => { const [, h, m] = /(\d+):(\d\d)/.exec(text) ?? ['', '0', '0']; return Number(h) * 60 + Number(m) }
 const read = async (page: Page, selector: string) => minutes(await page.locator(selector).first().innerText())
@@ -12,7 +13,7 @@ const work = () => [
   { employeeId: people.dana, date: '2026-12-27', customer: 'Orchid Bank', project: 'Payments', task: 'Architecture', from: '09:00', to: '18:00', comment: 'Planned', synced: true }
 ]
 
-test('My projects adds up to its title and to My month', async () => {
+hiddenTest('My projects adds up to its title and to My month', async () => {
   await withTeam(async (page, app) => {
     await app.evaluate(({ ipcMain }) => {
       ipcMain.removeHandler('supabase:getCommitments')

@@ -3,6 +3,7 @@ import { buildSync } from 'esbuild'
 import type { Page } from 'playwright'
 import type { Query, Table } from '../../src/ai/contract'
 import { change, defaultWork, people, server, withTeam } from './team-app'
+import { hiddenTest } from './hidden-screens'
 
 // What the app hands to Smart Log for questions about the data, taken from the running app: the tables that come out of it have the
 // numbers of My month, Team and Log.
@@ -33,7 +34,7 @@ const work = () => [
   mine('2026-11-03', 'Orchid Bank', 'Payments', 'Architecture', '09:00', '12:00', 'Interfaces'), mine('2026-11-04', 'Orchid Bank', 'Payments', 'Architecture', '09:00', '12:00', 'Interfaces')
 ]
 
-test('My month and Team show a manager the same numbers', async () => withTeam(async page => {
+hiddenTest('My month and Team show a manager the same numbers', async () => withTeam(async page => {
   await tab(page, 'My month')
   await expect(page.locator('.mm > section').first()).toContainText('days reported')
   const [month, projects, missing] = await ask(page, {}, { by: 'project' }, { about: 'days', only: 'missing' })
@@ -88,7 +89,7 @@ test('Log counts the same meetings, also those that were reported in other words
   expect(await server(app, 'writes')).toEqual([])
 }, { work: work(), noTimes: true }))
 
-test('nobody but a manager gets the hours of others, and what does not load is said', async () => {
+hiddenTest('nobody but a manager gets the hours of others, and what does not load is said', async () => {
   await withTeam(async page => {
     await tab(page, 'My month')
     await expect(page.locator('.mm > section').first()).toContainText('days reported')
@@ -109,7 +110,7 @@ test('nobody but a manager gets the hours of others, and what does not load is s
   }, { work: work() })
 })
 
-test('My month leads to the field where it is asked', async ({}, info) => withTeam(async page => {
+hiddenTest('My month leads to the field where it is asked', async ({}, info) => withTeam(async page => {
   const last = page.locator('.mm-last > button')
   await tab(page, 'My month')
   await expect(last).toHaveText(['Export', 'Ask'])

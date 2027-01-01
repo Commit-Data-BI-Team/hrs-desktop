@@ -10,6 +10,8 @@ type PythonCommand = {
 
 /** `env`: what the program may see instead of the environment of the app. */
 export type PythonRunner = PythonCommand & { env?: NodeJS.ProcessEnv }
+/** Whether the person is at this computer and sees a window that a program opens. On the phone they are not (web/server/engine.ts). */
+export const canShowWindow = true
 
 type PythonInfo = {
   executable: string

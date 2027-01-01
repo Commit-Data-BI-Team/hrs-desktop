@@ -119,3 +119,5 @@ export function capPercent(usedMinutes: number | null | undefined, capMinutes: n
 export function capTone(percent: number | null): CapTone {
   return percent === null ? 'unknown' : percent > 75 ? 'over' : percent > 50 ? 'warn' : 'ok'
 }
+/** Among the caps stand the goals of the person. A goal is there to be reached, so nothing is wrong when it is full. */
+export const isGoal = (kind = '') => /\bgoal\b/i.test(kind)

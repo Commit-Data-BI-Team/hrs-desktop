@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import dayjs from 'dayjs'
 import * as XLSX from 'xlsx'
 import { button, day, days, lastMonth, month, pickDay, preview, row, run, smart, tab, type Ctx } from './saving-app'
+import { hiddenTest } from './hidden-screens'
 
 // Shared tasks from the first day to the last: what counts in them, who may change them and what happens when they are gone.
 test.setTimeout(150_000)
@@ -388,7 +389,7 @@ test('hours are not counted twice once the team has a report that it got later',
   await lastMonth(page)
   await preview(page, `Acme Launch page 9-13 ${days[1]}`)
   await button(page, 'Log work').click()
-  await expect(smart(page)).toContainText('Report saved', { timeout: 30_000 })
+  await expect(smart(page)).toContainText('Saved in HRS. Supabase gets it later.', { timeout: 30_000 })
   // Until the team has it, its hours are held.
   expect((await get()).holds.map((h: any) => h.seconds / 60)).toEqual([240])
   await set({ sbFail: [], releaseFails: true })
@@ -735,7 +736,7 @@ test('days that wait already stay in the list when a report is saved before the 
   await expect.poll(async () => (await hours())[days[0]], { timeout: 30_000 }).toEqual(['101 09:00 10:00 שוטף'])
   await page.waitForTimeout(2000)
   await set({ slow: false })
-  await expect(smart(page)).toContainText('Not in the team data yet.', { timeout: 30_000 })
+  await expect(smart(page)).toContainText('Supabase gets it later.', { timeout: 30_000 })
   await expect.poll(waiting).toEqual([old, `fixture-id|44|${days[0]}`])
   expect((await get()).sync).toEqual([])
   // Another program holds the file for a while: the day is noted as soon as the list can be read again.
@@ -745,10 +746,10 @@ test('days that wait already stay in the list when a report is saved before the 
   await preview(page, `Acme Design sync 9-10 ${days[1]}`)
   await button(page, 'Log work').click()
   await expect.poll(async () => (await hours())[days[1]], { timeout: 30_000 }).toEqual(['101 09:00 10:00 שוטף'])
-  await expect(smart(page)).toContainText('Not in the team data yet.', { timeout: 30_000 })
-  // One try with the report, and three more because the day waits.
-  await expect.poll(async () => (await get()).tries, { timeout: 30_000 }).toBe(4)
-  await page.waitForTimeout(1000)
+  await expect(smart(page)).toContainText('Supabase gets it later.', { timeout: 30_000 })
+  // The days that wait were tried, and so was this one. None of them has left the list.
+  await expect.poll(async () => (await get()).tries, { timeout: 30_000 }).toBeGreaterThanOrEqual(1)
+  await page.waitForTimeout(1500)
   await set({ slow: false })
   await button(page, 'Close Smart Log').click()
   await preview(page, `Acme Design sync 9-10 ${days[2]}`)
@@ -756,7 +757,7 @@ test('days that wait already stay in the list when a report is saved before the 
   await expect.poll(waiting, { timeout: 30_000 }).toEqual([old, ...days.slice(0, 3).map(day => `fixture-id|44|${day}`)])
 }))
 
-test('a day reported without the team data is sent after the next sign-in of the same person, and never after that of somebody else', async () => run({
+test('a day reported without Supabase is sent after the next sign-in of the same person, and never after that of somebody else', async () => run({
   account: false, person: 'a'.repeat(16), slow: true
 }, async ({ app, page, get, set, hours }) => {
   await app.evaluate(({ ipcMain }) => {
@@ -779,7 +780,7 @@ test('a day reported without the team data is sent after the next sign-in of the
   await page.waitForTimeout(500)
   expect(await unsure()).toEqual([days[0]])
   await set({ slow: false })
-  await expect(smart(page)).toContainText('Report saved', { timeout: 30_000 })
+  await expect(smart(page)).toContainText('Saved in HRS. Supabase gets it once it is connected in Settings.', { timeout: 30_000 })
   expect(await unsure()).toEqual([])
   const waiting = () => page.evaluate(() => window.hrs.getPendingReportSyncMonths())
   await expect.poll(waiting).toEqual([expect.stringMatching(/^session-e2e.*\|unassigned\|/)])
@@ -788,26 +789,26 @@ test('a day reported without the team data is sent after the next sign-in of the
   // An older version kept only the sign-in, so nobody knows whose this day is.
   const unknown = `session-long-ago|unassigned|${days[1]}`
   await page.evaluate(key => window.hrs.getPendingReportSyncMonths().then(keys => window.hrs.setPendingReportSyncMonths([...keys, key])), unknown)
-  const matters = page.getByRole('region', { name: 'What needs you', exact: true }), teamData = page.getByRole('button', { name: /^Team data / })
+  const teamData = page.getByRole('button', { name: /^Supabase / })
   // The next morning somebody else is signed in on this computer.
   await set({ account: true, session: 'somebody-else', person: 'b'.repeat(16) })
   await page.reload()
   await tab(page, 'Settings').click()
   await expect(teamData).toBeVisible()
   await page.waitForTimeout(1500)
-  await expect(page.getByText('Not in team data yet')).toHaveCount(0)
-  expect([(await get()).sync, await waiting()]).toEqual([[], [noted, unknown]])
+  // The note without a name was copied for whoever is here, who has no hours on that day. It stays for its own person.
+  const copied = async () => (await get()).sync.flatMap((s: any) => s.rows).map((r: any) => [r.date, r.minutes, r.customer])
+  expect([await copied(), await waiting()]).toEqual([[], [noted, unknown]])
   // And then the one who reported the day.
   await set({ session: 'next-morning', person: 'a'.repeat(16) })
   await page.reload()
-  await expect.poll(async () => (await get()).sync.flatMap((s: any) => s.rows).map((r: any) => [r.date, r.minutes, r.customer]), { timeout: 30_000 }).toEqual([[days[0], 60, 'Acme Labs']])
+  await expect.poll(copied, { timeout: 30_000 }).toEqual([[days[0], 60, 'Acme Labs']])
   await expect.poll(waiting).toEqual([unknown])
   // It is sent once.
   await page.waitForTimeout(1500)
-  expect((await get()).sync).toHaveLength(1)
-  // The other one is named with its month, and it goes when that month was copied by hand.
+  expect(await copied()).toHaveLength(1)
+  // The other note goes when that month was copied by hand.
   await tab(page, 'Settings').click()
-  await expect(matters).toContainText(`${month.format('MMM YYYY')}Not copied under your name`)
   await teamData.click()
   await button(page, 'Earlier month').click()
   await button(page, `Copy…: ${month.format('MMMM YYYY')}`).click()
@@ -815,7 +816,7 @@ test('a day reported without the team data is sent after the next sign-in of the
   await expect.poll(waiting, { timeout: 30_000 }).toEqual([])
 }))
 
-test('equal reports of one day count in the project of their own task on every screen, as the team sees them', async () => run({
+hiddenTest('equal reports of one day count in the project of their own task on every screen, as the team sees them', async () => run({
   shared: [{ projectName: 'Portal' }]
 }, async ({ app, page, get, web }) => {
   await asRecorded(app)

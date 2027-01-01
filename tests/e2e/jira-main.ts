@@ -38,7 +38,7 @@ export async function loadMain<T>(entry: string, stand: Record<string, unknown>,
   return module.exports
 }
 
-/** `more`: what else the module loads from a stand-in, such as the client of the team data. */
+/** `more`: what else the module loads from a stand-in, such as the client of Supabase. */
 export async function jiraMain(jira: FakeJira, { token = 'invented-token' as string | null, more = {} as Record<string, unknown> } = {}) {
   const handlers = new Map<string, (...args: unknown[]) => unknown>()
   const stores: Record<string, Record<string, unknown>> = { 'jira-config': { baseUrl: SITE, email: EMAIL } }

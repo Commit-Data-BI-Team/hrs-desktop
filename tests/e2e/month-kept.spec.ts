@@ -1,11 +1,14 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test as base, type Page } from '@playwright/test'
 import dayjs from 'dayjs'
 import { buildSync } from 'esbuild'
 import { clock } from '../../src/clock'
 import { createMonths } from '../../src/months'
 import { recentMonths } from '../../src/personalInsights'
-import { onPhone, phoneTest } from './phone-look'
+import { onPhone, phoneTest as anyPhone } from './phone-look'
 import { button, days, lastMonth, month, pickDay, preview, row, run, smart, tab, workdays, type Ctx } from './saving-app'
+import { hiddenTest as test } from './hidden-screens'
+
+const phoneTest = anyPhone === base ? test : test.skip
 
 // The months of My month are read before it is opened and stay when it is closed. First the rules alone, then in the app.
 

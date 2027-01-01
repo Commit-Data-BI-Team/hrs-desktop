@@ -39,13 +39,15 @@ const shortName = (name: string) => (name.length > 14 ? 'tu-name' : 'tu-num')
 type ListProps = {
   reports: DayReport[]; empty: ReactNode; status: ReactNode; error: string | null
   notice: { error: boolean; text: string } | null
+  /** What the person has to know of this day besides the last answer. */
+  toKnow: string
   editing: number | null; editor: ReactNode
   /** The reports that are being deleted now. */
   leaving: number[]
   canEdit: boolean; canDelete: boolean
   onEdit: (index: number) => void; onDelete: (index: number) => void
 }
-export function DayReports({ reports, empty, status, error, notice, editing, editor, leaving, canEdit, canDelete, onEdit, onDelete }: ListProps) {
+export function DayReports({ reports, empty, status, error, notice, toKnow, editing, editor, leaving, canEdit, canDelete, onEdit, onDelete }: ListProps) {
   const edits = useRef(new Map<number, HTMLButtonElement>()), id = useId()
   // Every report has the same two buttons: what they belong to is read with them.
   const about = (report: DayReport) => ({ 'aria-describedby': `${id}${report.index}who ${id}${report.index}what` })
@@ -61,6 +63,7 @@ export function DayReports({ reports, empty, status, error, notice, editing, edi
   return <div className="tu re-day" lang="en" dir="ltr">
     {error && <div className="tu-note is-bad re-note" role="alert">{readable(error)}</div>}
     {notice && <div ref={said} tabIndex={-1} className={'re-note ' + (notice.error ? 'tu-note is-bad' : 'tu-row tu-ok')} role="status">{!notice.error && <DoneMark />}{readable(notice.text)}</div>}
+    {toKnow && <p className="tu-warn re-note" role="alert">{toKnow}</p>}
     {status && <p className="tu-muted re-note" role="status">{status}</p>}
     {!reports.length && <p className="tu-muted">{empty}</p>}
     {reports.length > 0 && <div className="re-reports">

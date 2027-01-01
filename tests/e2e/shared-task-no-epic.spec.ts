@@ -47,11 +47,6 @@ test('shared Jira task can be logged without a customer Epic mapping', async () 
     await expect(tray.getByRole('textbox', { name: 'Task' })).toHaveValue(/Discovery shared task/)
     // Without a cap there is nothing to say about it.
     await expect(tray.locator('.manual-report')).not.toContainText(/cap/i)
-    // My projects is folded while a report is written; a click opens it anyway.
-    await tray.getByRole('button', { name: /^My projects/ }).click()
-    const acmeCap = tray.locator('.quick-project-cap').filter({ hasText: 'Acme Labs' })
-    await expect(acmeCap.locator('.quick-project-hours').first()).toHaveText(/\d{1,3}:\d{2}/)
-    await expect(acmeCap).not.toContainText('%')
     await expect(tray.locator('.manual-report').getByRole('meter')).toHaveCount(0)
     // Fixture days may already include 09:00–10:30 and 11:00–13:00.
     await tray.getByLabel('Start',{exact:true}).fill('14:00')
@@ -63,6 +58,12 @@ test('shared Jira task can be logged without a customer Epic mapping', async () 
     await expect(tray.getByRole('button', { name: 'Log work' })).toBeEnabled()
     await tray.getByRole('button', { name: 'Log work' }).click()
     await expect(tray.getByLabel('Comment', { exact: true })).toHaveValue('')
+    // It counts in My projects, which has nothing before the first report of a month. It is folded while a report is written.
+    const projects = tray.getByRole('button', { name: /^My projects/ })
+    if (await projects.getAttribute('aria-expanded') === 'false') await projects.click()
+    const acmeCap = tray.locator('.quick-project-cap').filter({ hasText: 'Acme Labs' })
+    await expect(acmeCap.locator('.quick-project-hours').first()).toHaveText(/\d{1,3}:\d{2}/)
+    await expect(acmeCap).not.toContainText('%')
   } finally {
     await app.close()
     await fs.rm(userDataDir, { recursive: true, force: true })

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, nativeImage } from 'electron'
+import { KINDS } from '../../src/ai/engines'
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024
 const MAX_TOTAL_BYTES = 75 * 1024 * 1024
@@ -116,16 +117,21 @@ export async function resolveIntegrationAttachments(value: unknown) {
   return resolved
 }
 
-export function registerIntegrationAttachmentsIpc() {
+/** Documents for the AI engine. Old Word and PowerPoint files can be chosen too, so that the app can say what to do with them. */
+const DOCUMENTS = [...Object.values(KINDS).flat(), 'doc', 'ppt']
+
+/** hold: runs what opens the file window. The window that asked stays open meanwhile. */
+export function registerIntegrationAttachmentsIpc(hold: <T>(open: () => Promise<T>) => Promise<T> = open => open()) {
   ipcMain.handle('integration:selectAttachments', async (event, options?: unknown) => {
     pruneExpiredAttachments()
-    const imagesOnly = Boolean(
+    const asked = (name: 'imagesOnly' | 'documents') => Boolean(
       options &&
       typeof options === 'object' &&
       !Array.isArray(options) &&
-      (options as Record<string, unknown>).imagesOnly === true
+      (options as Record<string, unknown>)[name] === true
     )
-    if (!app.isPackaged && process.env.HRS_E2E === '1') {
+    const imagesOnly = asked('imagesOnly'), documents = asked('documents')
+    if (!app.isPackaged && process.env.HRS_E2E === '1' && !documents) {
       const fileName = imagesOnly ? 'hrs-e2e-image.png' : 'hrs-e2e-attachment.txt'
       const filePath = path.join(app.getPath('temp'), fileName)
       if (imagesOnly) {
@@ -162,10 +168,10 @@ export function registerIntegrationAttachmentsIpc() {
     }
     const owner = BrowserWindow.fromWebContents(event.sender) ?? undefined
     const dialogOptions = {
-      title: 'Attach files to Jira and Slack',
+      title: documents ? 'Choose the documents' : 'Attach files to Jira and Slack',
       defaultPath: lastFolder,
-      buttonLabel: imagesOnly ? 'Insert image' : 'Attach',
-      ...(imagesOnly
+      buttonLabel: documents ? 'Choose' : imagesOnly ? 'Insert image' : 'Attach',
+      ...(documents ? { filters: [{ name: 'Documents', extensions: DOCUMENTS }] } : imagesOnly
         ? {
             filters: [
               {
@@ -177,13 +183,15 @@ export function registerIntegrationAttachmentsIpc() {
         : {}),
       properties: ['openFile', 'multiSelections'] as Array<'openFile' | 'multiSelections'>
     }
-    const result = owner
-      ? await dialog.showOpenDialog(owner, dialogOptions)
-      : await dialog.showOpenDialog(dialogOptions)
+    const result = await hold(() => owner
+      ? dialog.showOpenDialog(owner, dialogOptions)
+      : dialog.showOpenDialog(dialogOptions))
     if (result.canceled) return []
     if (result.filePaths[0]) lastFolder = path.dirname(result.filePaths[0])
     if (result.filePaths.length > MAX_FILES) {
-      throw new Error(`None of the ${result.filePaths.length} files was added. An update can have ${MAX_FILES} files at most.`)
+      throw new Error(documents
+        ? `Choose ${MAX_FILES} documents at most.`
+        : `None of the ${result.filePaths.length} files was added. An update can have ${MAX_FILES} files at most.`)
     }
     const attachments: SelectedIntegrationAttachment[] = []
     let totalBytes = 0
@@ -195,11 +203,11 @@ export function registerIntegrationAttachmentsIpc() {
       const mimeType = inferMimeType(filePath)
       if (imagesOnly && !mimeType.startsWith('image/')) continue
       if (fileStats.size > MAX_FILE_BYTES) {
-        throw new Error(`${name} exceeds the 25 MB attachment limit.`)
+        throw new Error(documents ? `${name} has more than 25 MB.` : `${name} exceeds the 25 MB attachment limit.`)
       }
       totalBytes += fileStats.size
       if (totalBytes > MAX_TOTAL_BYTES) {
-        throw new Error('The selected attachments exceed the 75 MB total limit.')
+        throw new Error(documents ? 'These documents have more than 75 MB together.' : 'The selected attachments exceed the 75 MB total limit.')
       }
       const id = randomUUID()
       const attachment: StoredIntegrationAttachment = {
@@ -208,7 +216,7 @@ export function registerIntegrationAttachmentsIpc() {
         name,
         size: fileStats.size,
         mimeType,
-        previewDataUrl: createImagePreview(filePath, mimeType),
+        previewDataUrl: documents ? undefined : createImagePreview(filePath, mimeType),
         expiresAt: Date.now() + ATTACHMENT_TTL_MS
       }
       selectedAttachments.set(id, attachment)

@@ -22,10 +22,12 @@ import {
 import { registerHrsIpc, type LoginEnd } from './ipc/hrs'
 import { registerSmartLogIpc } from './ipc/smartLog'
 import { registerAiIpc } from './ipc/ai'
+import { registerMailIpc } from './ipc/mail'
 import { mayOpen } from './ai/account'
 import { registerJiraIpc } from './ipc/jira'
 import { registerPreferencesIpc } from './ipc/preferences'
 import { registerExportIpc } from './ipc/export'
+import { registerDownloadsIpc } from './ipc/downloads'
 import { registerNotificationIpc } from './ipc/notifications'
 import { registerMeetingsIpc } from './ipc/meetings'
 import { registerAgendaIpc } from './ipc/agenda'
@@ -881,7 +883,7 @@ function loadRendererWindow(
     mode === 'floating'
       ? { floating: '1' }
       : mode === 'tray'
-        ? { tray: '1' }
+        ? { tray: '1', ...(!app.isPackaged && process.env.HRS_E2E_HIDDEN_SCREENS === '1' ? { hidden: 'shown' } : {}) }
         : mode === 'reports'
           ? { reports: '1' }
           : mode === 'settings'
@@ -1209,9 +1211,19 @@ function setTrayPinnedPreference(next: boolean) {
   return trayPinned
 }
 
+/** The window for choosing or saving files takes the focus. The tray stays open behind it and gets the focus back. */
+let trayHolds = 0
+async function holdTray<T>(open: () => Promise<T>): Promise<T> {
+  trayHolds += 1
+  try { return await open() } finally {
+    trayHolds -= 1
+    if (trayWindow?.isVisible() && !trayWindow.isFocused()) trayWindow.focus()
+  }
+}
+
 function beginHideTrayWindow(reason: TrayCloseReason = 'blur') {
   if (!trayWindow || !trayWindow.isVisible()) return
-  if (reason === 'blur' && trayPinned) return
+  if (reason === 'blur' && (trayPinned || trayHolds)) return
   if (trayHideTimer) {
     clearTimeout(trayHideTimer)
     trayHideTimer = null
@@ -1334,9 +1346,11 @@ app.whenReady().then(() => {
   registerHrsIpc(openLoginWindow, closeActiveLoginWindow, requireSupabaseManager)
   registerSmartLogIpc(() => trayWindow?.webContents)
   registerAiIpc(() => trayWindow?.webContents, () => showTrayWindow())
+  registerMailIpc(() => trayWindow?.webContents)
   registerJiraIpc()
   registerPreferencesIpc()
-  registerExportIpc()
+  registerExportIpc(holdTray)
+  registerDownloadsIpc(holdTray)
   registerNotificationIpc(() => (trayWindow ? showTrayWindow('log') : toggleTrayWindow()))
   registerMeetingsIpc()
   registerAgendaIpc()
@@ -1344,7 +1358,7 @@ app.whenReady().then(() => {
   registerSupabaseIpc()
   registerSlackIpc()
   registerIsraeliHolidaysIpc()
-  registerIntegrationAttachmentsIpc()
+  registerIntegrationAttachmentsIpc(holdTray)
   if (damagedFiles().length) logWarn('[settings] damaged files begin anew, the old ones are kept as', damagedFiles())
   updaterSetupPromise = setupAutoUpdater()
   ipcMain.handle('app:getTrayPinned', () => trayPinned)

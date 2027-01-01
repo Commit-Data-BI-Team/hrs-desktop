@@ -1,0 +1,25 @@
+/* A page of Botti: the answer on the ground of the screen, and below it whatever shows it, card by card. */
+.bp { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--tu-gap-block); min-width: 0; transition: opacity 200ms ease; }
+.bp.is-busy { opacity: 0.6; }
+/* They are as faint as the rest of the page then, not twice. */
+.bp.is-busy .bp-next > :disabled { opacity: 1; }
+.bp .tu-card + .tu-card { margin-top: 0; }
+/* What stands on the ground begins where the text of the cards begins. */
+.bp-say { padding: 4px 16px 6px; }
+.bp-heading { padding: 10px 16px 0; }
+.bp-next { display: flex; flex-wrap: wrap; gap: 7px; min-width: 0; padding: 2px 16px 0; }
+.bp-next > .tu-btn { min-width: 0; max-width: 100%; overflow-wrap: anywhere; text-align: start; white-space: normal; }
+/* Both halves are as high as the higher one. What stands open belongs to one of them and has the room of both. */
+.bp-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--tu-gap-block); min-width: 0; }
+.bp-pair > :nth-child(3) { grid-column: 1 / -1; }
+/* Columns and lines stand on the ground of a card that is higher than they are. */
+.bp-pair > .bv:has(.bc-sheet:is(.is-up, .is-along), .bc.is-upright) { align-content: stretch; grid-template-rows: auto minmax(0, 1fr); }
+.bp-pair > .bv > div:has(> .bc:not(.is-upright) .bc-sheet:is(.is-up, .is-along)) { align-self: end; }
+/* Upright ones grow into the room that is left, and the card does not count what they grow. */
+.bp-pair > .bv > div:has(> .bc.is-upright) { --bc-fill: 1; display: grid; grid-template-columns: minmax(0, 1fr); align-content: end; }
+@media (prefers-reduced-motion: no-preference) {
+  .bp > *, .bp-pair > :nth-child(3) { animation: tu-fade 280ms var(--tu-ease) backwards; }
+  .bp > :nth-child(2) { animation-delay: 50ms; }
+  .bp > :nth-child(3) { animation-delay: 100ms; }
+  .bp > :nth-child(n + 4) { animation-delay: 150ms; }
+}

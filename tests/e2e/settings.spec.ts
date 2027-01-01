@@ -5,10 +5,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { stageDay } from '../../src/dayRecovery'
 import { onPhone, phoneTest } from './phone-look'
+import { hiddenTest } from './hidden-screens'
 
 // The Settings screen in the real app, with invented data only. For the window it is always Wednesday 23 December 2026, 15:00.
 const TODAY = '2026-12-23'
-const ACCOUNTS = ['HRS', 'Team data', 'Calendar', 'Jira', 'Slack']
+const ACCOUNTS = ['HRS', 'Supabase', 'Calendar', 'Jira', 'Slack']
 const LONG = 'Maple Foods International Holdings and Partners'
 const REJECTED = 'Microsoft rejected the saved username or password. Open Settings, Calendar, save the current Microsoft password, then sync again.'
 const NEWS = ['Reports load faster.', 'The calendar shows holidays by name.', 'Fixes for the Jira connection.']
@@ -17,7 +18,7 @@ type Seed = {
   /** Values of the invented services, see `x` below. */
   world?: Record<string, unknown>
   hidden?: string[]
-  /** Days that wait for the team data, and what else the window remembers. */
+  /** Days that wait for Supabase, and what else the window remembers. */
   pending?: string[]
   store?: Record<string, unknown>
 }
@@ -41,7 +42,7 @@ async function start(run: (screen: Screen) => Promise<void>, seed: Seed = {}) {
     await page.clock.setFixedTime(new Date(`${TODAY}T15:00:00`))
     await app.evaluate(({ ipcMain }, { world, long, report }) => {
       const x: any = {
-        storing: true, number: 1, signedIn: true, away: '', tries: 0, // `away`: the text of an error of the team data
+        storing: true, number: 1, signedIn: true, away: '', tries: 0, // `away`: the text of an error of Supabase
         jira: true, sync: 'ok', calls: [], held: [], hold: false,
         slack: { 'Orchid Bank': 'orchid-ledger', 'סופרמרקט הדגמה': 'retail-demo' },
         update: { state: 'idle', message: 'You are up to date.', currentVersion: '1.0.31' },
@@ -159,10 +160,8 @@ const inside = (page: Page, name: string) => page.getByRole('group', { name, exa
 const needsYou = (page: Page) => page.getByRole('region', { name: 'What needs you', exact: true })
 const openRows = (page: Page) => page.locator('.set button[aria-expanded="true"]')
 const calls = async (screen: Screen, name: string) => (await screen.get('calls') as unknown[][]).filter(call => call[0] === name).map(call => call.slice(1))
-/** The days that were sent to the team data. */
+/** The days that were sent to Supabase. */
 const sentDays = async (screen: Screen) => (await calls(screen, 'supabase:syncWorkReports') as { startDate: string; endDate: string; coveredDates: string[] }[][]).map(([sent]) => sent)
-/** At its start the app tries a waiting day three times by itself. After that it waits for a press. */
-const givenUp = (screen: Screen) => expect.poll(() => screen.get('tries')).toBe(3)
 const settings = async (page: Page) => {
   await tab(page, 'Settings').click()
   await expect(page.getByRole('region', { name: 'HRS Desktop', exact: true })).toBeVisible()
@@ -188,7 +187,7 @@ test('in the usual state everything is closed, said in one line each, and nothin
   const connections = page.getByRole('region', { name: 'Connections', exact: true })
   await expect(connections).toContainText('All connected')
   await expect(connections.getByRole('button')).toHaveText([
-    'HRSdana.example', 'Team datadana@example.invalid', 'Calendardana@example.invalid', 'Jiradana@example.invalid', 'Slack2 customer channels'
+    'HRSdana.example', 'Supabasedana@example.invalid', 'Calendardana@example.invalid', 'Jiradana@example.invalid', 'Slack2 customer channels'
   ])
   const app = page.getByRole('region', { name: 'HRS Desktop', exact: true })
   await expect(app).toContainText('1.0.31, up to date')
@@ -244,41 +243,6 @@ test('one row is open at a time; what was typed stays, Escape closes it and the 
   await expect(password).toHaveAttribute('type', 'password')
 }, { hidden: ['Website revamp'] }))
 
-test('a day that did not reach the team data stands on top, is sent again by its press, and stays until Settings is left', () => start(async screen => {
-  const { page, set } = screen
-  await givenUp(screen)
-  await settings(page)
-  const matters = needsYou(page)
-  const send = press(page, 'Send again: Sun 20 Dec, Not in team data yet')
-  await expect(send).toBeVisible()
-  await expect(send).toHaveClass(/tu-go/)
-  await expect(page.getByRole('region', { name: 'Connections', exact: true })).toContainText('All connected')
-  await expectFit(page)
-
-  await send.click()
-  await expect(matters.getByRole('alert')).toHaveText('There is no connection to the team data. Check your internet.')
-  await expect(send).toBeEnabled()
-  const before = (await sentDays(screen)).length
-
-  await set({ away: '', hold: true })
-  await send.click()
-  const sending = press(page, 'Sending…: Sun 20 Dec, Not in team data yet')
-  await expect(sending).toBeFocused()
-  await expect(matters.getByRole('alert')).toHaveCount(0)
-  await sending.click({ force: true })
-  await expect.poll(async () => (await screen.get('held')).length).toBe(1)
-  await screen.app.evaluate(() => { const { fixture } = globalThis as any; fixture.hold = false; fixture.held.forEach((done: () => void) => done()) })
-  await expect(matters).toContainText('In the team data')
-  await expect(matters.getByRole('status')).toHaveText('Copied')
-  await expect(send).toHaveCount(0)
-  // One press, one day, once.
-  expect((await sentDays(screen)).slice(before).map(day => [day.startDate, day.endDate, day.coveredDates])).toEqual([['2026-12-20', '2026-12-20', ['2026-12-20']]])
-
-  await tab(page, 'Log').click()
-  await settings(page)
-  await expect(needsYou(page)).toHaveCount(0)
-}, { pending: [waits('2026-12-20')], world: { away: 'fetch failed' } }))
-
 /** What stays on this computer when the answer of HRS got lost. */
 async function unsure(date: string, before: (typeof REPORT)[], after: (typeof REPORT)[]) {
   const store = new Map<string, string>()
@@ -286,14 +250,14 @@ async function unsure(date: string, before: (typeof REPORT)[], after: (typeof RE
   await stageDay(storage as unknown as Storage, 'e2e', date, 'e2e-manager', before, after, {})
   return Object.fromEntries([...store].map(([key, value]) => [key, JSON.parse(value)]))
 }
-test('a day that HRS may have saved is looked up by itself: nothing is asked, and the team data gets it', async () => {
+test('a day that HRS may have saved is looked up by itself: nothing is asked, and Supabase gets it', async () => {
   const more = { ...REPORT, comment: 'Another hour', hours_HHMM: '01:00', from: '18:00', to: '19:00' }
   await start(async screen => {
     const { page } = screen
     await page.evaluate(() => { window.confirm = text => { (window as any).asked = text; return false } })
     await settings(page)
     await expect.poll(async () => [...new Set((await sentDays(screen)).map(day => day.startDate))].sort(), { timeout: 15_000 }).toEqual(['2026-12-21', '2026-12-22'])
-    await expect(page.getByRole('button', { name: /Not sure HRS saved it$/ })).toHaveCount(0)
+    await expect(needsYou(page)).toHaveCount(0)
     expect(await page.evaluate(() => (window as any).asked)).toBeUndefined()
   }, { store: { ...await unsure('2026-12-22', [REPORT], [REPORT, more]), ...await unsure('2026-12-21', [], [REPORT]) } })
 })
@@ -304,58 +268,38 @@ const GONE = {
   owner: 'e2e-manager', date: '2026-12-17', issueKey: 'VDA-12', worklogId: '9001', seconds: 3600, comment: 'Not in HRS any more', expectedAccount: ACCOUNT,
   move: { issue: 'VDA-147', started: '2026-12-17T09:00:00', step: 'add', row: { taskId: 102, hours_HHMM: '01:00', comment: 'Not in HRS any more', from: '09:00', to: '10:00' } }
 }
-test('each row keeps its own reason, and a change that Jira never got waits until the user gives it up', () => start(async screen => {
+const DAYS = ['14', '15', '16', '17', '20', '21'].map(day => `2026-12-${day}`)
+test('what waits is no matter of Settings: nothing is listed, nothing asks for a press, and it goes by itself', () => start(async screen => {
   const { page, set } = screen
-  await givenUp(screen)
+  const tries = () => screen.get('tries') as Promise<number>, kept = () => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('hrs.jira-edit.v1:')).length)
+  await expect.poll(tries, { timeout: 20_000 }).toBeGreaterThan(0)
   await settings(page)
-  const matters = needsYou(page)
-  const send = press(page, 'Send again: Sun 20 Dec, Not in team data yet')
-  await send.click()
-  await expect(matters.getByRole('alert')).toHaveText('There is no connection to the team data. Check your internet.')
-  const change = press(page, 'Send again: Thu 17 Dec, VDA-147 not changed in Jira yet')
-  await expect(change).toBeEnabled()
-  await change.click()
-  const leave = press(page, 'Leave Jira as it is: Thu 17 Dec, VDA-147 not changed in Jira yet')
-  await expect(leave).toBeVisible()
-  await expect(change).toBeEnabled()
-  await expect(matters.getByRole('alert')).toHaveText([
-    'This report is no longer in HRS, so nothing was added to Jira VDA-147. Leave Jira as it is', 'There is no connection to the team data. Check your internet.'
-  ])
-  await expect(matters.getByRole('status')).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Connections', exact: true })).toContainText('All connected')
+  await expect(needsYou(page)).toHaveCount(0)
+  await expect(page.locator('.set')).not.toContainText(/\d Dec|VDA-|Send again|not confirmed/i)
   await expectFit(page)
+  // Six days wait, and a service that is away is asked for the first one only, once for each thing that the start gets to know.
+  await page.waitForTimeout(2000)
+  expect(await tries()).toBeLessThan(DAYS.length)
+  expect(await sentDays(screen)).toEqual([])
 
-  // The other day arrives. What was said about the change for Jira stays true, also when Settings is opened again.
   await set({ away: '' })
-  await send.click()
-  await expect(matters.getByRole('status')).toHaveText('Copied')
-  await expect(matters.getByRole('alert')).toHaveCount(1)
+  await page.reload()
+  const sent = async () => (await sentDays(screen)).map(day => [day.startDate, day.endDate, ...day.coveredDates].join(' ')).sort()
+  await expect.poll(sent, { timeout: 30_000 }).toEqual(DAYS.map(date => [date, date, date].join(' ')))
+  // Every day once, and nothing of it is left. Jira gets no report that HRS does not have. That is said once on Log, and it is no question either.
+  await page.waitForTimeout(1500)
+  expect(await sent()).toHaveLength(DAYS.length)
+  expect(await page.evaluate(() => window.hrs.getPendingReportSyncMonths())).toEqual([])
+  expect(await kept()).toBe(0)
   await tab(page, 'Log').click()
-  await settings(page)
-  await expect(leave).toHaveCount(0)
-  await change.press('Enter')
-  await leave.press('Enter')
-  await expect(matters).toContainText('Jira stays as it is')
-  await expect(matters.getByRole('alert')).toHaveCount(0)
-  await expect(change).toHaveCount(0)
-  await tab(page, 'Log').click()
+  await expect(page.getByText('Jira VDA-147 did not get the hours for Thu 17 Dec, because this report was changed in HRS since. Look there yourself.')).toBeVisible()
   await settings(page)
   await expect(needsYou(page)).toHaveCount(0)
 }, {
-  pending: [waits('2026-12-20')], world: { away: 'fetch failed' },
+  pending: DAYS.map(waits), world: { away: 'fetch failed' },
   store: { [`hrs.jira-edit.v1:e2e-manager:${JSON.stringify([ACCOUNT, 'VDA-12', '9001'])}`]: GONE }
 }))
-
-test('more than four days: four of them, the oldest first, and the rest on request', () => start(async ({ page }) => {
-  await settings(page)
-  const sends = needsYou(page).getByRole('button', { name: /^Send again: / })
-  await expect(sends).toHaveCount(4)
-  await expect(sends.first()).toHaveAccessibleName('Send again: Mon 14 Dec, Not in team data yet')
-  await expect(needsYou(page).locator('.tu-go')).toHaveCount(1)
-  await expectFit(page)
-  await press(page, 'Show all 6: days').click()
-  await expect(sends).toHaveCount(6)
-  await expect(sends.nth(4)).toBeVisible()
-}, { pending: ['14', '15', '16', '17', '20', '21'].map(day => waits(`2026-12-${day}`)), world: { away: 'fetch failed' } }))
 
 test('a password that Microsoft rejected is typed on top, without opening anything', () => start(async screen => {
   const { page } = screen
@@ -408,7 +352,7 @@ test('another Microsoft user, or nobody, leaves no browser of the last one on th
   await expect.poll(browsers).toEqual([])
 }))
 
-test('a press on another screen opens the row it needs, with the focus in its first field', () => start(async screen => {
+hiddenTest('a press on another screen opens the row it needs, with the focus in its first field', () => start(async screen => {
   const { page } = screen
   await tab(page, 'Sprint').click()
   const link = press(page, 'Open Settings')
@@ -426,26 +370,26 @@ test('a press on another screen opens the row it needs, with the focus in its fi
 test('an account without an employee number says what is missing, and Refresh shows the answer in its place', () => start(async screen => {
   const { page, set } = screen
   await settings(page)
-  await expect(row(page, 'Team data')).toContainText('No employee number yet')
+  await expect(row(page, 'Supabase')).toContainText('No employee number yet')
   await expect(needsYou(page)).toContainText('Your hours are not copied until an administrator links your account.')
-  const refresh = press(page, 'Refresh: team data')
+  const refresh = press(page, 'Refresh: Supabase')
   await refresh.click()
   await expect(refresh).toBeEnabled()
-  await expect(row(page, 'Team data')).toContainText('No employee number yet')
+  await expect(row(page, 'Supabase')).toContainText('No employee number yet')
   await set({ number: 17 })
   await refresh.click()
   await expect(needsYou(page)).toContainText('Employee number 17')
   await expect(needsYou(page).getByRole('status').filter({ hasText: 'Connected' })).toBeVisible()
-  await expect(row(page, 'Team data')).toContainText('dana@example.invalid')
+  await expect(row(page, 'Supabase')).toContainText('dana@example.invalid')
 }, { world: { number: null } }))
 
-test('signing in to the team data: the wrong password is said plainly, a new account waits for its link', () => start(async screen => {
+test('signing in to Supabase: the wrong password is said plainly, a new account waits for its link', () => start(async screen => {
   const { page } = screen
   await settings(page)
-  await expect(row(page, 'Team data')).toHaveText('Team dataShared projectsConnect')
+  await expect(row(page, 'Supabase')).toHaveText('SupabaseShared projectsConnect')
   await expect(page.getByRole('region', { name: 'Connections', exact: true })).toContainText('4 of 5 connected')
-  await row(page, 'Team data').click()
-  const form = inside(page, 'Team data')
+  await row(page, 'Supabase').click()
+  const form = inside(page, 'Supabase')
   await expect(form.getByRole('button', { name: 'Sign in', exact: true })).toBeDisabled()
   await form.getByLabel('Supabase e-mail', { exact: true }).fill('dana@example.invalid')
   await form.getByLabel('Password', { exact: true }).fill('not the right one')
@@ -463,8 +407,8 @@ test('signing in to the team data: the wrong password is said plainly, a new acc
 test('a whole month is copied again only after a yes in its own place', () => start(async screen => {
   const { page } = screen
   await settings(page)
-  await row(page, 'Team data').click()
-  const team = inside(page, 'Team data')
+  await row(page, 'Supabase').click()
+  const team = inside(page, 'Supabase')
   const copies = () => sentDays(screen)
   await press(page, 'Copy: Wed 23 Dec').click()
   await expect(team).toContainText('No reports to copy')
@@ -482,7 +426,7 @@ test('a whole month is copied again only after a yes in its own place', () => st
   await press(page, 'Copy…: November 2026').click()
   await page.keyboard.press('Escape')
   await expect(question).toHaveCount(0)
-  await expect(row(page, 'Team data')).toHaveAttribute('aria-expanded', 'true')
+  await expect(row(page, 'Supabase')).toHaveAttribute('aria-expanded', 'true')
   expect(await copies()).toHaveLength(1)
 
   await press(page, 'Copy…: November 2026').click()
@@ -622,7 +566,7 @@ test('customer channels: add one with the keyboard, remove one, and the row coun
 test('Jira: a token that is not accepted is said above the button, and the right one connects', () => start(async screen => {
   const { page } = screen
   await settings(page)
-  await expect(row(page, 'Jira')).toHaveText('JiraSprint boardConnect')
+  await expect(row(page, 'Jira')).toHaveText('JiraWorklogsConnect')
   await row(page, 'Jira').click()
   const jira = inside(page, 'Jira')
   await expect(jira).toContainText('Create an API token (not the one with scopes)')
@@ -651,7 +595,7 @@ test('an account that was not disconnected says why, and the next press disconne
     }
   })
   await settings(page)
-  for (const [name, word, service] of [['Team data', 'Sign out: team data', 'the team data'], ['Jira', 'Disconnect: Jira', 'Jira'], ['Slack', 'Disconnect: Slack', 'Slack']]) {
+  for (const [name, word, service] of [['Supabase', 'Sign out: Supabase', 'Supabase'], ['Jira', 'Disconnect: Jira', 'Jira'], ['Slack', 'Disconnect: Slack', 'Slack']]) {
     await row(page, name).click()
     await press(page, word).click()
     await expect(inside(page, name).getByRole('alert')).toHaveText(`There is no connection to ${service}. Check your internet.`)
@@ -683,7 +627,7 @@ phoneTest('on a phone the fields suit its keyboard, a token is no password for i
   })
   const link = (words: Locator) => words.evaluate((el: HTMLAnchorElement) => [el.href, el.target, el.rel].join(' '))
 
-  const team = await phone(page, 'Team data')
+  const team = await phone(page, 'Supabase')
   expect(await how(team.getByLabel('Supabase e-mail', { exact: true }))).toBe('text email username none off 16px none')
   expect(await how(team.getByLabel('Password', { exact: true }))).toBe('password  current-password none off 16px disc')
   await team.getByLabel('Supabase e-mail', { exact: true }).fill('dana@example.invalid')
@@ -727,7 +671,7 @@ phoneTest('on a phone the account that was being connected is still open when th
   await hide(page, true)
   await hide(page, false)
   await expect(row(page, 'Jira')).toHaveText('Jiradana@example.invalid')
-  await expect(row(page, 'Team data')).toHaveText('Team datadana@example.invalid')
+  await expect(row(page, 'Supabase')).toHaveText('Supabasedana@example.invalid')
   // Connected, there is nothing to come back to.
   await hide(page, true)
   await page.reload()

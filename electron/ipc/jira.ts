@@ -320,6 +320,8 @@ type JiraIssueCreatePayload = {
   estimateSeconds?: number | null
   issueKey?: string
   again?: boolean
+  /** The issues of other tasks. None of them is the one of an earlier try. */
+  taken?: string[]
 }
 
 type JiraCreatedIssue = {
@@ -1107,9 +1109,10 @@ function validateCreateIssuePayload(payload: unknown): JiraIssueCreatePayload {
     estimateSeconds?: unknown
     issueKey?: unknown
     again?: unknown
+    taken?: unknown
   }>(
     payload ?? {},
-    ['parentIssueKey', 'summary', 'description', 'estimateSeconds', 'issueKey', 'again'],
+    ['parentIssueKey', 'summary', 'description', 'estimateSeconds', 'issueKey', 'again', 'taken'],
     'jira issue create payload'
   )
   const estimateSeconds =
@@ -1122,7 +1125,9 @@ function validateCreateIssuePayload(payload: unknown): JiraIssueCreatePayload {
     description: safe.description === undefined || safe.description === null ? undefined : validateJiraText(safe.description, 'Jira description'),
     estimateSeconds,
     issueKey: safe.issueKey === undefined || safe.issueKey === null ? undefined : validateJiraIssueKey(safe.issueKey),
-    again: safe.again === true
+    again: safe.again === true,
+    // They are only compared, so an old task with a key of another form stops nobody.
+    taken: Array.isArray(safe.taken) ? safe.taken.filter((key): key is string => typeof key === 'string') : []
   }
 }
 
@@ -1191,15 +1196,16 @@ let lastCreated: { parentIssueKey: string; summary: string; key?: string; at: nu
 /** Jira's search shows a new issue only after some seconds: https://developer.atlassian.com/cloud/jira/platform/search-and-reconcile/ */
 const SEARCH_LAG_MS = 10_000
 
-/** An earlier try can have made the issue without an answer that says so. */
-async function findCreatedIssue({ parentIssueKey, summary }: JiraIssueCreatePayload) {
-  const last = lastCreated?.parentIssueKey === parentIssueKey && lastCreated.summary === summary ? lastCreated : null
+/** An earlier try can have made the issue without an answer that says so. Only the name tells it, and one epic can have several tasks of that name. */
+async function findCreatedIssue({ parentIssueKey, summary, taken = [] }: JiraIssueCreatePayload) {
+  const free = (key?: string) => !key || !taken.includes(key)
+  const last = lastCreated?.parentIssueKey === parentIssueKey && lastCreated.summary === summary && free(lastCreated.key) ? lastCreated : null
   if (last?.key) return last.key
   for (;;) {
     const early = last !== null && performance.now() - last.at < SEARCH_LAG_MS
     const { issues } = await searchIssuesWithLimit(
       `parent = ${parentIssueKey} AND creator = currentUser() AND created >= "-1d" ORDER BY created DESC`, ['summary'], 100)
-    const key = issues.find(issue => issue.fields?.summary?.trim() === summary)?.key
+    const key = issues.find(issue => issue.fields?.summary?.trim() === summary && free(issue.key))?.key
     if (key || !early) return key
     await sleep(2000)
   }
@@ -1237,7 +1243,7 @@ async function postJiraIssue(payload: JiraIssueCreatePayload): Promise<string> {
     // Refused, so there is no issue. After any other failure there can be one.
     if (/^JIRA(?: 4\d\d:|_AUTH_REQUIRED)/.test(reasonOf(error))) throw error
     lastCreated = { parentIssueKey: payload.parentIssueKey, summary: payload.summary, at: performance.now() }
-    throw new Error('Jira did not say whether it made the task. Press Add task again. If it is there, no second one is made.')
+    throw new Error('Jira did not say whether it made the task. Try again. If it is there, no second one is made.')
   }
 }
 
@@ -1356,6 +1362,7 @@ export function registerJiraIpc() {
       authorName: 'E2E',
       authorId: 'e2e'
     }))
+    ipcMain.handle('jira:canDeleteWorklog', async () => true)
     ipcMain.handle('jira:deleteWorklog', async () => true)
     ipcMain.handle('jira:updateWorklog', async () => true)
     ipcMain.handle('jira:getWorklogHistory', async () => [])
@@ -2618,6 +2625,12 @@ export function registerJiraIpc() {
     return true
   })
 
+  // False: Jira does not have it any more. It throws when this account may not delete it.
+  ipcMain.handle('jira:canDeleteWorklog', async (_event, payload: unknown) => {
+    const { request, target } = await worklogContext(payload, false)
+    return Boolean(await verifyWorklog(request, target, 'DELETE'))
+  })
+
   ipcMain.handle('jira:deleteWorklog', async (_event, payload: unknown) => {
     const { request, target } = await worklogContext(payload, false)
     const verified = await verifyWorklog(request, target, 'DELETE')
@@ -2933,9 +2946,11 @@ async function jiraRequest(path: string, options: RequestInit = {}, attempt = 0,
     const text = await res.text()
     // It answers a token that it no longer takes like nobody: 404 for every issue. Only /myself says 401 then, so a worklog is not
     // called missing before Jira has said who asks. Somebody without access is known, and stays with this answer.
+    // A site that is switched off also says 404 to everything. That is no answer about this worklog either.
     if (res.status === 404 && path.includes('/worklog')) {
       await jiraRequest('/rest/api/3/myself', {}, 0, { baseUrl, email, token }).catch(error => {
-        if (!reasonOf(error).startsWith('JIRA 403:')) throw error
+        const reason = reasonOf(error)
+        if (!reason.startsWith('JIRA 403:')) throw Error(reason.replace(/^JIRA 4(?:04|10):/, 'JIRA 503:'))
       })
     }
     throw new Error(`JIRA ${res.status}: ${safeLogLine(text)}`)

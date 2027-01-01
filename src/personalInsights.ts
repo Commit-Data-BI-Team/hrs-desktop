@@ -15,6 +15,9 @@ export type InsightRow = OwnTime & {
   comment?: string
   from?: string
   to?: string
+  /** The shared task that it counts in, and the Jira issue of that task or of its work log. */
+  missionId?: string
+  issueKey?: string
 }
 /** calendar: whether the meeting source for this month was readable. */
 export type InsightMonth = {
@@ -25,6 +28,8 @@ export type InsightMonth = {
   calendar: boolean
   /** false when the no-work holiday list could not be read; goals are then withheld. */
   holidaysKnown?: boolean
+  /** HRS did not name some of the tasks. Their hours stand under their project, as if that were a customer. */
+  namesKnown?: false
   /** Dates with at least one HRS report, a zero-minute one included. Without it the dates of `rows` count. */
   reported?: string[]
   /** Fingerprint of the month as HRS returned it, so an edit elsewhere is noticed. */

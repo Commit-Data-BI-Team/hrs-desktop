@@ -19,6 +19,8 @@ type Props = {
   busy?: boolean
   /** Stays open while it is busy, so that nobody closes it over a save that is still running. */
   holds?: boolean
+  /** There is work in it. A press beside it does not close it then. */
+  keeps?: boolean
   /** What went wrong, when no field is to blame for it. */
   error?: string | null
   /** A quiet action at the start of the last line. */
@@ -43,10 +45,10 @@ export function useSettled(opened: boolean) {
 }
 
 /** A dialog of the tray: its fields, what will happen in one line, and the action at the end of the last line. */
-export function TrayDialog({ opened, title, onClose, onCancel = onClose, action, doing, onAction, removes, ready = true, busy = false, holds = false, error, aside, floating, returnFocus = true, children }: Props) {
+export function TrayDialog({ opened, title, onClose, onCancel = onClose, action, doing, onAction, removes, ready = true, busy = false, holds = false, keeps = false, error, aside, floating, returnFocus = true, children }: Props) {
   const held = holds && busy, settled = useSettled(opened)
   return (
-    <Modal opened={opened} onClose={onClose} title={title} centered closeOnClickOutside={!held && settled} closeOnEscape={!held} returnFocus={returnFocus}
+    <Modal opened={opened} onClose={onClose} title={title} centered closeOnClickOutside={!held && !keeps && settled} closeOnEscape={!held} returnFocus={returnFocus}
       classNames={{ content: `tray-dialog${floating ? ' floating-modal' : ''}` }}>
       <div className="td tu">
         {children}

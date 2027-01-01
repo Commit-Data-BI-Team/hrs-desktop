@@ -167,17 +167,17 @@ test('a deletion that did not work names who did not help and says what is safe'
   await lastMonth(page)
   await pickDay(page, date)
   await button(page, 'Edit reports').click()
-  const deletion = async (world: object, says: string, left = 1) => {
+  const deletion = async (world: object, says: string, left = 1, day = `${name}: `) => {
     await set(world)
     await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click()
-    await expect(page.getByRole('dialog').getByRole('status')).toHaveText(`${name}: ${says}`)
+    await expect(page.getByRole('dialog').getByRole('status')).toHaveText(day + says)
     expect((await hours())[date]).toHaveLength(left)
   }
   await deletion({ jiraDown: 'fetch failed' }, 'There is no connection to Jira. Nothing was deleted. Check your internet.')
   await deletion({ jiraDown: 'JIRA_REQUEST_TIMEOUT' }, 'Jira did not answer in time. Nothing was deleted. Try again.')
   await deletion({ jiraDown: '', mode: { [date]: 'refuse' } }, 'HRS refused the deletion. Nothing was deleted.')
   await deletion({ mode: { [date]: 'lost' } }, 'HRS did not answer, so it is not clear yet whether this was deleted. This is checked by itself.')
-  await deletion({ mode: {}, sbFail: [date] }, `Deleted in HRS, but not in the team data yet. The team data did not accept this. Press Check for ${name} in Settings.`, 0)
+  await deletion({ mode: {}, sbFail: [date] }, 'Deleted in HRS. Supabase gets it later.', 0, '')
 }))
 
 test('after a crash the window says what to do, keeps the error of the program for support, and can be closed', async () => run({}, async ({ app, page }) => {
@@ -192,7 +192,7 @@ test('after a crash the window says what to do, keeps the error of the program f
   const before = await place()
   await page.evaluate(() => {
     Date.prototype.getDate = () => { throw new Error('reading reports of nothing') }
-    document.getElementById('tray-tab-reports')?.click()
+    document.getElementById('tray-tab-botti')?.click()
   })
   await expect(page.getByText('This window stopped working.', { exact: true })).toBeVisible()
   await expect(page.getByText('Quit HRS Desktop and open it again. Your saved reports are safe.', { exact: true })).toBeVisible()

@@ -158,6 +158,35 @@ test('a long comment reaches Slack shortened, also when it is cut at an emoji', 
   expect(blocks[1].rows[1].map((cell: any) => cell.text)).toContain('a'.repeat(158) + '...')
 })
 
+test('tasks out of documents are written down in Slack one by one, however many they are', async () => {
+  const { call, calls } = services(), head = ['Reporter: Dana Levi', 'Original HRS task: Portal', '', 'Global project cap: 94:00']
+  const post = async (tasks: string[]) => {
+    await call('slack:postCustomerUpdate', { customer: 'Acme & Sons', title: `${tasks.length} tasks created`, channelId: 'C1', metrics: null, lines: [...head, ...tasks] })
+    const { text, blocks } = calls.pop()!.args as { text: string; blocks: { type: string; text?: { type: string; text: string } }[] }
+    // https://docs.slack.dev/reference/block-kit/blocks and its page about sections, "text" of chat.postMessage, and
+    // https://github.com/slackapi/bolt-js/issues/2509 for all blocks together.
+    expect(blocks.length).toBeLessThanOrEqual(50)
+    const parts = blocks.flatMap(({ text }) => text?.text ?? [])
+    for (const part of parts) expect(part.length).toBeLessThanOrEqual(3000)
+    expect(parts.join('').length).toBeLessThanOrEqual(13_000)
+    expect(text.length).toBeLessThanOrEqual(4000)
+    return { text, kinds: [...new Set(blocks.map(({ type }) => type))], lines: parts.flatMap(part => part.split('\n')) }
+  }
+  const lines = ['*3 TASKS CREATED*', 'Customer: Acme &amp; Sons', 'Reporter: Dana Levi', 'Original HRS task: Portal', 'Global project cap: 94:00', 'DEMO-90: Design &lt;draft&gt;, 40:00 hours', 'DEMO-91: Hours: data model, 24:00 hours', 'DEMO-92: אפיון']
+  expect(await post(['DEMO-90: Design <draft>, 40:00 hours', 'DEMO-91: Hours: data model, 24:00 hours', 'DEMO-92: אפיון'])).toEqual({ text: lines.join('\n'), kinds: ['section', 'divider'], lines })
+
+  const many = (count: number, name: string) => post(Array.from({ length: count }, (_, at) => `DEMO-${at}: ${name}, 40:00 hours`))
+  const whole = (all: string[]) => all.filter(line => /^DEMO-\d+: .+, 40:00 hours$/.test(line)).length
+  const sixty = await many(60, 'n'.repeat(120))
+  expect([whole(sixty.lines), sixty.lines.at(-1)]).toEqual([60, `DEMO-59: ${'n'.repeat(120)}, 40:00 hours`])
+  // More than Slack takes: whole lines, and how many are missing. The signs are those that Slack wants written out.
+  for (const [count, name] of [[60, '&'.repeat(240)], [300, 'n'.repeat(240)]] as const) {
+    const { lines, text } = await many(count, name)
+    for (const all of [lines, text.split('\n')]) expect(all.at(-1)).toBe(`and ${count - whole(all)} more`)
+    expect(whole(lines)).toBeGreaterThan(5)
+  }
+})
+
 test('a choice of files that cannot be taken says why, and which files Jira has is known by their names', async () => {
   const { call, chosen } = services()
   const said = async (...files: string[]) => {

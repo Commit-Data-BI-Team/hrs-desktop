@@ -244,7 +244,9 @@ export function resizeReport<T extends DayRow>(row: T, hours: string, comment: s
   const duration = minutes(hours, true)
   if (!duration) throw Error('Enter a positive duration.')
   if (durationOnly(row)) return { ...row, hours_HHMM: hours, comment }
-  return { ...row, hours_HHMM: hours, comment, to: clock(minutes(row.from) + duration) }
+  const end = minutes(row.from) + duration
+  // Midnight is an end in HRS, anything after it is another day.
+  return { ...row, hours_HHMM: hours, comment, to: end === 1440 ? '00:00' : clock(end) }
 }
 export function sameSelection(shown: DayRow[], fresh: DayRow[]) {
   return shown.length === fresh.length && shown.every((row, i) => {

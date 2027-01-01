@@ -15,7 +15,7 @@ import type { SmartStore } from './smartStore'
  */
 export type SmartRowFill = SmartFill & { meeting?: string; due?: number[]; overlap?: boolean }
 /** wait = nothing was sent, because the app is busy with something that ends by itself. The same report may be asked again. */
-export type SaveAnswer = { saved: boolean; warning?: string; wait?: boolean }
+export type SaveAnswer = { saved: boolean; warning?: string; /** All is well, and this comes later. */ later?: string; wait?: boolean }
 export type SmartApi = {
   inspect: (dates: string[]) => Promise<Record<string, SmartDay>>
   /** One report with every check of the app. It refuses when `account` is no longer the signed-in one. */
@@ -37,12 +37,12 @@ const words = (value: unknown) => (typeof value === 'string' ? value : value ins
 const tidy = (raw: string) => raw.replace(/Error invoking remote method '[^']*':\s*(?:Error:\s*)?|\s*\((?:HTTP )?[1-5]\d\d\)/g, '')
   .replace(/\[HRS-PM:[^\]]*\]|HRS_[A-Z_]+:?|\b[A-Z]+(?:_[A-Z]+)+:/g, ' ').replace(/\s+/g, ' ').trim()
 
-async function send(api: SmartApi, fill: SmartRowFill, account: number): Promise<{ stat: RowStat; raw: string }> {
+async function send(api: SmartApi, fill: SmartRowFill, account: number): Promise<{ stat: RowStat; raw: string; later?: string }> {
   const until = Date.now() + PATIENCE
   try {
     for (;;) {
       const answer = await api.save(fill, account), raw = words(answer?.warning)
-      if (answer?.saved === true) return { stat: raw ? 'saved, warning' : 'saved', raw }
+      if (answer?.saved === true) return { stat: raw ? 'saved, warning' : 'saved', raw, later: answer.later }
       if (answer?.wait !== true || Date.now() > until) return { stat: UNSURE.test(raw) ? 'check HRS' : 'not saved', raw }
       await new Promise(done => setTimeout(done, PAUSE))
       await api.settle()
@@ -68,10 +68,10 @@ export async function saveDraft(store: SmartStore, api: SmartApi, fill: SmartRow
   if (now.busy || now.unsure || !now.draft) return
   const account = api.account()
   store.set({ busy: 'save', error: '', undo: null })
-  const { stat, raw } = await send(api, { ...fill, comment: fill.comment.trim() || DEFAULT_WORK_NOTE }, account)
+  const { stat, raw, later } = await send(api, { ...fill, comment: fill.comment.trim() || DEFAULT_WORK_NOTE }, account)
   if (api.account() !== account) return left(store, api, [[fill.date, stat]])
   // Nothing is left to repeat, also when only Supabase, Jira or Slack failed.
-  if (stat === 'saved' || stat === 'saved, warning') store.clear({ saved: REPORT_SAVED, error: tidy(raw), waiting: store.get().waiting })
+  if (stat === 'saved' || stat === 'saved, warning') store.clear({ saved: later || REPORT_SAVED, error: tidy(raw), waiting: store.get().waiting })
   else {
     const refused = stat === 'check HRS' ? unconfirmedText('report', fill.date) : raw ? saveProblem('report', tidy(raw)) : 'The report was not saved. Check the details and try again.'
     store.set({ busy: '', unsure: stat === 'check HRS', error: refused, refused })
@@ -79,12 +79,12 @@ export async function saveDraft(store: SmartStore, api: SmartApi, fill: SmartRow
 }
 
 type Checked = { committed: boolean; /** HRS has neither what was sent nor what was there before. */ other: boolean }
-/** What is known about a report that HRS did not confirm, once somebody has checked its day. */
+/** What is known about a report that HRS did not confirm, once its day was checked. */
 export const checkedText = (date: string, { committed, other }: Checked) => other
   ? `HRS has something else for ${niceDate(date)}. If this report is missing there, write it again.`
   : committed ? 'HRS saved this report. Do not log it again.' : 'HRS did not save this report. You can log it now.'
 
-/** The day was checked in Settings, so the report or the list that waited for it goes on. */
+/** HRS says now what it has of this day, so the report or the list that waited for it goes on. */
 export function settleDay(store: SmartStore, date: string, checked: Checked) {
   const { unsure, draft, batch, waiting, later } = store.get(), { committed, other } = checked
   if (unsure && draft?.dateField === date) {
@@ -115,6 +115,8 @@ export async function saveBatch(store: SmartStore, api: SmartApi, routes: Route[
   let why = '', gone = false
   // Confirmed in HRS; only Supabase, Jira or Slack still needs attention.
   const later = new Map<string, string[]>()
+  // What does not come by itself: somebody has to connect or to ask for something first.
+  const todo = new Set<string>()
   // A row that is opened for a look meanwhile stays open.
   const look = () => store.get().batch?.open ?? -1
   const show = () => { if (!gone) store.set({ batch: { ...start, phase: 'run', open: look(), stat, note: '' } }) }
@@ -140,8 +142,9 @@ export async function saveBatch(store: SmartStore, api: SmartApi, routes: Route[
     const answer = await send(api, it.meeting ? { ...fill, meeting: it.meeting } : fill, account), raw = tidy(answer.raw)
     stat = { ...stat, [i]: answer.stat }
     due[it.date] = due[it.date]?.concat(len(it))
+    for (const part of (answer.later ?? '').replace(/^Saved in HRS\.\s*/, '').split(/(?<=\.) (?=(?:Jira|Supabase) )/)) if (/Settings|administrator/.test(part)) todo.add(part)
     if (answer.stat === 'saved, warning') {
-      const reason = raw.replace(/^Hours saved in HRS\. Do not log them again\.\s*/, '')
+      const reason = raw.replace(/^Saved in HRS\.\s*/, '')
       later.set(reason, [...(later.get(reason) ?? []), `${niceDate(it.date)} ${it.from}`])
     } else if (answer.stat === 'not saved') why = `Stopped at ${niceDate(it.date)} ${it.from}: ${raw || 'HRS did not save this report'}`
     else if (answer.stat === 'check HRS') {
@@ -156,8 +159,9 @@ export async function saveBatch(store: SmartStore, api: SmartApi, routes: Route[
   const inHrs = rows.flatMap(({ i, it }) => (/^saved/.test(stat[i] ?? '') ? [it] : [])), done = inHrs.map((it) => niceDate(it.date))
   const rest = later.size ? ` ${why ? `Already in HRS: ${Array.from(new Set([done[0], done[done.length - 1]])).join(' – ')}. ` : ''}Do not log them again. Needs attention: ${[...later].map(([reason, days]) => `${days.join(', ')}: ${reason}`).join(' · ')}` : ''
   const unsent = rows.some(({ i }) => stat[i] === 'not sent') ? ' The later ones were not sent.' : ''
-  const note = why ? `${why.replace(/\.+$/, '')}. Saved ${saved} of ${rows.length}.${unsent}${rest}`
-    : `${saved === 1 ? '1 report' : `All ${saved} reports`} saved${later.size ? ' in HRS' : ''}.${rest}`
+  const first = [...todo].map((text) => ` ${text}`).join('')
+  const note = why ? `${why.replace(/\.+$/, '')}. Saved ${saved} of ${rows.length}.${unsent}${first}${rest}`
+    : `${saved === 1 ? '1 report' : `All ${saved} reports`} saved${later.size ? ' in HRS' : ''}.${first}${rest}`
   // The sentence is done once every report is in HRS. After a stop it stays for another try.
   store.set({ busy: '', batch: { ...end, note }, ...(why ? {} : { sentence: '', refine: '' }), later: joinDays(store.get().later, following(end.after, inHrs)) })
 }

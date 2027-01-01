@@ -4,8 +4,9 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { openManualReport } from './manual-form'
+import { hiddenTest } from './hidden-screens'
 
-test('renders My month, its export and the quick log', async () => {
+hiddenTest('renders My month, its export and the quick log', async () => {
   const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hrs-smoke-'))
   const app = await electron.launch({
     args: ['.', `--user-data-dir=${userDataDir}`],
@@ -40,7 +41,7 @@ test('renders My month, its export and the quick log', async () => {
       })
     )
     expect(createdLsmMission.key).toMatch(/^LSM-/)
-    await expect(window.getByRole('tab', { name: 'My month', exact: true })).toBeVisible()
+    await expect(window.getByRole('tab', { name: 'Log', exact: true })).toBeVisible()
     await window.getByRole('tab', { name: 'My month', exact: true }).click()
 
     const myMonth = window.locator('.mm')

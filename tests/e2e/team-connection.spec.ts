@@ -2,13 +2,14 @@ import { expect, test, type Page } from '@playwright/test'
 import dayjs from 'dayjs'
 import { pauseAfter } from '../../src/teamConnection'
 import { failed } from '../../src/plainWords'
-import { notInTeamData } from '../../src/settingsWords'
+import { supabaseLater } from '../../src/settingsWords'
 import { profileForReportSync, requiresEmployeeAction, TEAM_DATA_AWAY } from '../../src/reportProfile'
 import { DANA, NOAM, TASK, makeClock, makeTeam, startTeamData, storedSignIn } from './team-server'
 import { days, lastMonth, pickDay, preview, row, run, smart, tab, type Ctx } from './saving-app'
 import { withTeam } from './team-app'
+import { hiddenTest } from './hidden-screens'
 
-// The connection to the team data: a server that does not answer is no sign-out, the app asks again by itself, and hours
+// The connection to Supabase: a server that does not answer is no sign-out, the app asks again by itself, and hours
 // that were logged meanwhile reach the shared task. The first half drives the real main process code against an invented
 // server; the second half is the window. All names are invented.
 
@@ -205,7 +206,7 @@ test('an answer that is no answer becomes one plain sentence', async () => {
       team.trouble = call => call.includes(part) ? trouble : null
       const { error, seconds } = await app.wait('supabase:getWorkReports', '2026-12-01', '2026-12-31')
       expect(failed('The projects could not be loaded.', error), name).toBe(`The projects could not be loaded. ${TEAM_DATA_AWAY}`)
-      expect(notInTeamData(error ?? '')).toBe('Not in the team data yet. The team data does not answer. It is copied by itself later.')
+      expect(supabaseLater(error ?? '')).toBe('Supabase gets it later.')
       expect(seconds).toBeLessThanOrEqual(60)
       expect((await app.wait('supabase:getSharedFictiveTasks')).error).toBe(TEAM_DATA_AWAY)
       expect((await app.wait('supabase:getStatus')).value).toMatchObject({ email: NOAM.email, away: {} })
@@ -225,7 +226,7 @@ test('an answer that is no answer becomes one plain sentence', async () => {
     expect((await app.wait('supabase:getProjectUsage', usage)).error).toBe(said)
     expect(team.calls.filter(call => call.includes('/rpc/'))).toHaveLength(1)
   }
-  expect(notInTeamData(TEAM_DATA_AWAY)).toBe('Not in the team data yet. The team data does not answer. It is copied by itself later.')
+  expect(supabaseLater(TEAM_DATA_AWAY)).toBe('Supabase gets it later.')
 })
 
 // The window. `x.answers` is false while the team server is away; then every question to it fails, and the status is what
@@ -259,7 +260,7 @@ async function withServer(ctx: Ctx, answers: boolean) {
       ipcMain.handle(name, async (...a) => {
         if (name.endsWith('FictiveTasks')) await new Promise(done => setTimeout(done, x.slowTasks))
         if (name.endsWith('prepareReportSync')) x.copies++
-        if (!x.answers || (x.noCopies && name.endsWith('prepareReportSync'))) throw Error('The team data does not answer.')
+        if (!x.answers || (x.noCopies && name.endsWith('prepareReportSync'))) throw Error('Supabase does not answer.')
         return real(...a)
       })
     }
@@ -282,7 +283,9 @@ async function logShared(page: Page, sentence: string) {
   await expect(smart(page).locator('select option:checked').first()).toContainText('Launch page')
   await smart(page).getByRole('button', { name: 'Log work', exact: true }).click()
 }
-const LATER = /Not in the team data yet\. The team data does not answer\. It is copied by itself later\./
+const LATER = 'Saved in HRS. Supabase gets it later.'
+/** The app tries a new day once more by itself. After that it waits a minute, so the test can change the world. */
+const triedAgain = (page: Page) => page.waitForTimeout(1500)
 const LAUNCH = [{ date: days[0], from: '09:00', customer: 'Acme Labs', task: 'Launch page', shared: '00000000-0000-4000-8000-000000000001', minutes: 60 }]
 
 test('a start without the team server asks for no password, and the hours reach the shared task later', async () => run({ signedIn: false, shared: [{}] }, async ctx => {
@@ -290,13 +293,11 @@ test('a start without the team server asks for no password, and the hours reach 
   await withServer(ctx, false)
   await tab(page, 'Settings').click()
   await expect(teamRow(page)).toContainText('Could not be reached')
-  await expect(teamRow(page)).toContainText('The team data does not answer. Your hours are copied later.')
-  await teamRow(page).getByRole('button', { name: /Team data/ }).first().click()
+  await expect(teamRow(page)).toContainText('Supabase does not answer. Your hours are copied later.')
+  await teamRow(page).getByRole('button', { name: /Supabase/ }).first().click()
   await expect(teamRow(page)).toContainText('Employee number 44')
   await expect(page.getByLabel('Supabase e-mail')).toHaveCount(0)
-  await expect(page.getByText(/team data is not connected|administrator links/i)).toHaveCount(0)
-  await tab(page, 'My month').click()
-  await expect(page.locator('.mm-row, .tu-item').filter({ hasText: 'Shared projects' }).first()).toContainText('Unavailable')
+  await expect(page.getByText(/Supabase is not connected|administrator links/i)).toHaveCount(0)
 
   await logShared(page, 'Acme 9-10 standup')
   await expect(smart(page).getByText(LATER)).toBeVisible()
@@ -311,11 +312,11 @@ test('a start without the team server asks for no password, and the hours reach 
   await expect.poll(async () => (await get()).sync.flatMap((sync: { rows: unknown[] }) => sync.rows)).toEqual(LAUNCH)
   expect((await get()).asked - asked).toBeLessThanOrEqual(3)
   await expect.poll(() => waiting(page)).toEqual([])
-  await expect(page.getByText(/Not in the team data yet/)).toHaveCount(0)
+  await expect(page.getByText(/Supabase gets it later/)).toHaveCount(0)
   await tab(page, 'Settings').click()
   await expect(teamRow(page)).not.toContainText('Could not be reached')
   await expect(teamRow(page)).toContainText('test@example.invalid')
-  await expect(page.getByText('The team data does not answer')).toHaveCount(0)
+  await expect(page.getByText('Supabase does not answer')).toHaveCount(0)
   expect((await hours())[days[0]]).toEqual(['101 09:00 10:00 standup'])
 }))
 
@@ -364,10 +365,10 @@ test('a server that goes away while the app runs gets the hours when it is back'
   await page.clock.fastForward(50_000)
   await page.clock.runFor(11_000)
   await expect.poll(async () => (await get()).sync.flatMap((sync: { rows: unknown[] }) => sync.rows)).toEqual(LAUNCH)
-  await expect(page.getByText(/Not in the team data yet/)).toHaveCount(0)
+  await expect(page.getByText(/Supabase gets it later/)).toHaveCount(0)
 }))
 
-test('a start before the team data ever answered here: the day waits for the person whose sign-in is stored', async () => run({ signedIn: false, shared: [{}], last: { employee_id: null, display_name: null } }, async ctx => {
+test('a start before Supabase ever answered here: the day waits for the person whose sign-in is stored', async () => run({ signedIn: false, shared: [{}], last: { employee_id: null, display_name: null } }, async ctx => {
   const { page, get, set } = ctx
   await withServer(ctx, false)
   await logShared(page, 'Acme 9-10 standup')
@@ -377,7 +378,7 @@ test('a start before the team data ever answered here: the day waits for the per
   await page.clock.runFor(61_000)
   await expect.poll(async () => (await get()).sync.flatMap((sync: { rows: unknown[] }) => sync.rows)).toEqual(LAUNCH)
   await expect.poll(() => waiting(page)).toEqual([])
-  await expect(page.getByText(/Not in the team data yet/)).toHaveCount(0)
+  await expect(page.getByText(/Supabase gets it later/)).toHaveCount(0)
 }))
 
 test('the network that is back right after a question is used when the minute is over, not after the long pause', async () => run({ signedIn: false, shared: [{}] }, async ctx => {
@@ -408,12 +409,11 @@ test('a server that answers and still copies nothing is left in peace, longer ea
   const { copies } = await get()
   for (let minute = 0; minute < 12; minute++) {
     await page.clock.runFor(58_000)
-    // The three attempts of one round.
     for (let step = 0; step < 4; step++) { await page.waitForTimeout(60); await page.clock.runFor(500) }
   }
-  // After 1, 2 and 4 minutes. Once a minute it would be 36.
-  expect((await get()).copies - copies).toBeGreaterThanOrEqual(6)
-  expect((await get()).copies - copies).toBeLessThanOrEqual(12)
+  // After 1, 2 and 4 minutes, and not once a minute.
+  expect((await get()).copies - copies).toBeGreaterThanOrEqual(2)
+  expect((await get()).copies - copies).toBeLessThanOrEqual(8)
   await set({ noCopies: false })
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await page.clock.runFor(61_000)
@@ -425,9 +425,9 @@ test('a day waits while HRS does not say its tasks, and not when there is none t
   await withServer(ctx, true)
   await web(days[0], [row(102, '10:00', '11:00', 'Triage')])
   await logShared(page, 'Acme 9-10 standup')
-  // Until this stands there the app still tries.
-  await expect(smart(page).getByText(/Not in the team data yet/)).toBeVisible()
+  await expect(smart(page).getByText(LATER)).toBeVisible()
   await expect.poll(() => waiting(page)).toEqual(['fixture-id|44|' + days[0]])
+  await triedAgain(page)
   await set({ sbFail: [], hrsTasks: 'fail', copies: 0 })
   await restart(page)
   await tab(page, 'Settings').click()
@@ -445,8 +445,9 @@ test('a waiting day is copied only when the shared tasks are known', async () =>
   const { page, get, set } = ctx
   await withServer(ctx, true)
   await logShared(page, 'Acme 9-10 standup')
-  await expect(smart(page).getByText(/Not in the team data yet/)).toBeVisible()
+  await expect(smart(page).getByText(LATER)).toBeVisible()
   await expect.poll(() => waiting(page)).toEqual(['fixture-id|44|' + days[0]])
+  await triedAgain(page)
   // The next start: the shared tasks come later than everything else.
   await set({ sbFail: [], slowTasks: 1500 })
   await restart(page)
@@ -468,7 +469,7 @@ test('an answer that comes after a sign-out puts no shared task on the screen', 
     ipcMain.handle('supabase:getSharedFictiveTasks', async (...a) => { x.reading = (x.reading ?? 0) + 1; try { return await tasks(...a) } finally { x.reading-- } })
   })
   await tab(page, 'Settings').click()
-  await teamRow(page).getByRole('button', { name: /Team data/ }).first().click()
+  await teamRow(page).getByRole('button', { name: /Supabase/ }).first().click()
   const reading = async () => (await ctx.get()).reading
   await expect.poll(async () => { await page.clock.runFor(5_000); return reading() }, { timeout: 20_000 }).toBeGreaterThan(0)
   await teamRow(page).getByRole('button', { name: /^Sign out/ }).click()
@@ -482,7 +483,7 @@ test('an answer that comes after a sign-out puts no shared task on the screen', 
   await expect(smart(page).locator('option', { hasText: 'Launch page' })).toHaveCount(0)
 }))
 
-test('a first read that fails does not look like "not connected", and its error goes with the next answer', async () => run({ signedIn: false, shared: [{}], broken: 'permission denied for table profiles' }, async ctx => {
+hiddenTest('a first read that fails does not look like "not connected", and its error goes with the next answer', async () => run({ signedIn: false, shared: [{}], broken: 'permission denied for table profiles' }, async ctx => {
   const { page, set } = ctx
   await withServer(ctx, true)
   await tab(page, 'My month').click()
@@ -490,8 +491,8 @@ test('a first read that fails does not look like "not connected", and its error 
   await expect(shared).toContainText('Unavailable')
   await tab(page, 'Settings').click()
   await expect(teamRow(page)).toContainText('Could not be reached')
-  await expect(teamRow(page)).toContainText('The team data did not accept this.')
-  await teamRow(page).getByRole('button', { name: /Team data/ }).first().click()
+  await expect(teamRow(page)).toContainText('Supabase did not accept this.')
+  await teamRow(page).getByRole('button', { name: /Supabase/ }).first().click()
   await expect(page.getByLabel('Supabase e-mail')).toHaveCount(0)
   await set({ broken: '' })
   await page.clock.runFor(61_000)
@@ -501,7 +502,7 @@ test('a first read that fails does not look like "not connected", and its error 
   await expect(shared).not.toContainText(/Unavailable|Not connected/)
 }))
 
-test('nobody counts as a manager while the team data does not answer, and Team is back with the first answer', async () => withTeam(async (page, app) => {
+test('nobody counts as a manager while Supabase does not answer, and Team is back with the first answer', async () => withTeam(async (page, app) => {
   await tab(page, 'Team').click()
   await expect(page.getByText('Dana Levi').first()).toBeVisible()
   await app.evaluate(({ ipcMain, BrowserWindow }) => {
@@ -525,7 +526,7 @@ test('a day of the manager that cannot be copied does not take Team away', async
   await app.evaluate(({ ipcMain }) => {
     const x = ((globalThis as any).fixture = { copies: 0 })
     ipcMain.removeHandler('supabase:prepareReportSync')
-    ipcMain.handle('supabase:prepareReportSync', () => { x.copies++; throw Error('The team data does not answer.') })
+    ipcMain.handle('supabase:prepareReportSync', () => { x.copies++; throw Error('Supabase does not answer.') })
   })
   await tab(page, 'Team').click()
   await expect(page.getByText('Dana Levi').first()).toBeVisible()
@@ -533,7 +534,7 @@ test('a day of the manager that cannot be copied does not take Team away', async
   await restart(page)
   await tab(page, 'Team').click()
   await expect(page.getByText('Dana Levi').first()).toBeVisible()
-  await expect.poll(() => app.evaluate(() => (globalThis as any).fixture.copies), { timeout: 15_000 }).toBeGreaterThanOrEqual(3)
+  await expect.poll(() => app.evaluate(() => (globalThis as any).fixture.copies), { timeout: 15_000 }).toBeGreaterThanOrEqual(1)
   await expect(page.getByText('Dana Levi').first()).toBeVisible()
   await expect(tab(page, 'Team')).toBeVisible()
 }))

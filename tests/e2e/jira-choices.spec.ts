@@ -143,13 +143,15 @@ async function start(app: ElectronApplication, page: Page, jira: Awaited<ReturnT
   await button(page, 'Manual report').click()
 }
 const recent = (page: Page, name: string) => page.locator('.quicklog-recent-shortcut').filter({ hasText: name }).click()
+/** Reports of the month before, so that the form offers both customers on the first days of a month as well. */
+const worked = { [days[0]]: [{ taskId: 101, from: '09:00', to: '12:00', comment: 'Drew the page' }, { taskId: 102, from: '13:00', to: '15:00', comment: 'Sorted tickets' }] }
 const addTask = (page: Page) => page.getByRole('dialog', { name: 'Add task', exact: true })
 const choose = async (page: Page, name: string, option: RegExp) => {
   await addTask(page).getByRole('textbox', { name, exact: true }).click()
   await page.getByRole('option', { name: option }).click()
 }
 
-test('Log to Jira says why it is off for a customer without an epic, and works as soon as there is one', async () => run({ shared: [] }, async ({ app, page }) => {
+test('Log to Jira says why it is off for a customer without an epic, and works as soon as there is one', async () => run({ held: worked, shared: [] }, async ({ app, page }) => {
   await start(app, page, await jiraWith(1, 1))
   const toggle = page.getByRole('switch', { name: 'Log to Jira', exact: true }), why = page.getByText('This customer has no Jira epic yet.')
   await expect(toggle).toBeDisabled()
@@ -236,7 +238,7 @@ test('an account without epics is not asked for them all the time', async () => 
   expect(await asks()).toBeLessThan(5)
 }))
 
-test('work items that did not load say so, and where the worklog goes without one', async () => run({ shared: [] }, async ({ app, page }) => {
+test('work items that did not load say so, and where the worklog goes without one', async () => run({ held: worked, shared: [] }, async ({ app, page }) => {
   const jira = await jiraWith(1, 3)
   await jira.call('jira:setMapping', 'Acme Labs', 'DEMO-1')
   jira.parentAway = 502

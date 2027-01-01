@@ -130,12 +130,21 @@ export function apart(a: string, b: string) {
   compared.set(key, row[y.length])
   return row[y.length]
 }
+/** One letter too many, too few, another one, or two of them swapped: the slip that the engine corrects. */
+export function slip(a: string, b: string) {
+  const short = Math.min(a.length, b.length), long = Math.max(a.length, b.length)
+  let from = 0, end = 0
+  while (from < short && a[from] === b[from]) from++
+  while (end < short - from && a[a.length - 1 - end] === b[b.length - 1 - end]) end++
+  return long - from - end < 2 || (a.length === b.length && long - from - end === 2 && a[from] === b[from + 1] && a[from + 1] === b[from])
+}
 
 // ---------- words in a comment ----------
 // "הפגישות" holds "פגישה", and "planning" holds "plan": prefixes, light endings and doubled letters do not count.
 const ENDING = /(?:ות|ימ|[התי])$|(?:ings?|ments?|ed|es|s|e)$/
 const root = (word: string) => { const cut = word.replace(ENDING, '').replace(/([a-z])\1$|([יו])\2/g, '$1$2'); return cut.length > 2 ? cut : word }
-const roots = (t: Typed, i: number) => formsAt(t, i).filter(form => form[0] !== '#' && (form.length > 2 || form === t.list[i].w)).map(root)
+/** The forms of a word without its endings. Two words are the same when they share one. */
+export const roots = (t: Typed, i: number) => formsAt(t, i).filter(form => form[0] !== '#' && (form.length > 2 || form === t.list[i].w)).map(root)
 /** Tells whether a text has every one of these words. */
 export function hasWords(asked: string) {
   const t = index(typedWords(asked)), wanted = t.list.flatMap(({ w }, i) => (LINK.has(w) ? [] : [roots(t, i)]))
@@ -143,4 +152,11 @@ export function hasWords(asked: string) {
     const words = index(typedWords(text)), there = new Set(words.list.flatMap((_, i) => roots(words, i)))
     return wanted.every(forms => forms.some(form => there.has(form)))
   }
+}
+/** The parts of "export | ייצוא". */
+export const either = (asked: string) => asked.split('|').map(part => part.trim()).filter(Boolean)
+/** The same for words of which one is enough. */
+export function hasEither(asked: string) {
+  const each = either(asked).map(hasWords)
+  return (text: string) => !each.length || each.some(has => has(text))
 }

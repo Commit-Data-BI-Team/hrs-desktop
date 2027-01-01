@@ -1,4 +1,5 @@
 import type { Author } from './people'
+import { refused } from './waiting'
 
 // HRS replaces an entire day. Journal only fingerprints and exact Jira IDs, never
 // credentials or report text. A lost response is not evidence that a write failed.
@@ -71,7 +72,7 @@ type Steps = {
   // The day as HRS has it now, and the worklogs that wait for a change of their report.
   readDay: () => Promise<{ rows: Linked[]; changing: string[] }>
   reconcile: () => Promise<void>
-  // In the place of reconcile when another deletion of the day follows, which copies the day to the team data.
+  // In the place of reconcile when another deletion of the day follows, which copies the day to Supabase.
   ended: (job: DeleteJob) => Promise<void>
   // later: not in one go with the deletion in HRS. 'left': the worklog is not the noted one any more, so it stays.
   deleteJira: (target: JiraDeleteTarget, expectedAccount: string, retryUncertain: boolean, later: boolean) => Promise<'left' | void>
@@ -114,7 +115,7 @@ async function outcome(job: DeleteJob, { rows, changing }: { rows: Linked[]; cha
   return !known || !job.removed || removed.some(mark => rest.some(row => !row.worklogId && like(mark, row))) ? 'unsure' : 'done'
 }
 
-/** HRS deleted the reports and Jira does not follow: the user leaves the worklogs there, so that the deletion can end. */
+/** HRS deleted the reports and another Jira account has the worklogs: the person leaves them there, so that the deletion can end. */
 export function leaveJiraTargets(store: Store, owner: DeleteOwner, date: string) {
   const job = readDeleteJob(store, owner, date)
   if (job?.phase !== 'hrs-confirmed') return
@@ -122,8 +123,8 @@ export function leaveJiraTargets(store: Store, owner: DeleteOwner, date: string)
   store.setItem(key(owner, date), JSON.stringify({ ...job, phase: 'supabase', completed: job.targets.length, uncertain: undefined, left }))
 }
 
-// A Settings retry is explicit. It can finish the exact frozen Jira targets
-// only after positive HRS confirmation; it can never initiate another HRS write.
+// The app goes on by itself with a deletion that stopped. Without a selection it can finish the exact frozen Jira
+// targets only after positive HRS confirmation; it can never initiate another HRS write.
 export async function runDeletionDay(s: Steps, selection?: Selection) {
   const k = key(s.owner, s.date)
   let job = readDeleteJob(s.store, s.owner, s.date)
@@ -150,7 +151,7 @@ export async function runDeletionDay(s: Steps, selection?: Selection) {
     job = null
   } else if (job && selection && (job.before !== selection.before || job.after !== selection.after ||
       JSON.stringify(job.selected) !== JSON.stringify(selection.selected))) {
-    throw Error('A different deletion is pending for this day. Finish it before selecting other reports.')
+    throw Error('HRS has not confirmed the last deletion of this day yet. Nothing was deleted. Try again in a moment.')
   }
   if (!job) {
     if (!selection) return
@@ -195,7 +196,7 @@ export async function runDeletionDay(s: Steps, selection?: Selection) {
         throw Error((writeError.includes('HRS_DIFFERENT') ? '' : 'Nothing was deleted. ') + writeError)
       }
       throw Error('HRS deletion not confirmed. ' + job.completed +
-        ' Jira deletions confirmed; the team data was not changed. Retry the original selection. ' + writeError)
+        ' Jira deletions confirmed; Supabase was not changed. Retry the original selection. ' + writeError)
     }
     job = save({ ...job, phase: 'hrs-confirmed' })
   }
@@ -207,22 +208,26 @@ export async function runDeletionDay(s: Steps, selection?: Selection) {
       job = save({ ...job, uncertain: job.completed })
       let stays: string | void
       try {
-        stays = await s.deleteJira(target, job.jiraAccount, retry, !selection)
+        stays = await s.deleteJira(target, job.jiraAccount, retry, !selection).catch(e => {
+          // Asking again would not change that, so this worklog stays and the rest goes on.
+          if (refused(e)) return 'left' as const
+          throw e
+        })
       } catch (e) {
         // A definitive preflight or HTTP rejection is not a lost DELETE response.
         if (!retry && !/JIRA_DELETE_UNCERTAIN/.test(message(e))) {
           job = save({ ...job, uncertain: undefined })
         }
         throw Error('Deleted in HRS. Jira deletion not confirmed for ' + target.issueKey + ' / ' + target.worklogId +
-          '. ' + job.completed + ' of ' + job.targets.length + ' Jira deletions confirmed. Retry in Settings. ' + message(e))
+          '. ' + job.completed + ' of ' + job.targets.length + ' Jira deletions confirmed. ' + message(e))
       }
       job = save({ ...job, completed: job.completed + 1, uncertain: undefined, ...(stays ? { left: [...job.left ?? [], target.issueKey] } : {}) })
     }
     job = save({ ...job, phase: 'supabase' })
   }
   try { await s.verifyOwner(); await s.reconcile() }
-  catch (e) { throw Error('Deleted in HRS; linked Jira worklogs are cleared. Not in the team data yet for ' +
-    s.date + '. Retry in Settings. ' + message(e)) }
+  catch (e) { throw Error('Deleted in HRS; linked Jira worklogs are cleared. Not in Supabase yet for ' +
+    s.date + '. ' + message(e)) }
   s.store.removeItem(k)
   return job
 }

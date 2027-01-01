@@ -1,0 +1,82 @@
+/* Any chart that an engine composes. The places come from src/botti/plot, here is only how things look and how they arrive. */
+.bc { --bc-small: 11px; position: relative; min-width: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+/* The only thing that matters is never darker than this, whatever its own colour is. */
+@supports (color: oklch(from red max(l, 0.62) c h)) {
+  .bc {
+    --bc-1: oklch(from var(--bo-1) max(l, 0.62) c h); --bc-2: oklch(from var(--bo-2) max(l, 0.62) c h); --bc-3: oklch(from var(--bo-3) max(l, 0.62) c h);
+    --bc-4: oklch(from var(--bo-4) max(l, 0.62) c h); --bc-5: oklch(from var(--bo-5) max(l, 0.62) c h);
+  }
+}
+.bc-stage { position: relative; touch-action: pan-y; }
+.bc-stage.is-on { cursor: pointer; }
+.bc-sheet { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.bc-under > path { fill: var(--tu-hover); }
+
+/* y is the middle of a line of text, x its beginning, its middle or its end. */
+.bc-word { position: absolute; overflow: hidden; line-height: 16px; text-align: left; text-overflow: ellipsis; white-space: nowrap; transform: translateY(-50%); pointer-events: none; }
+.bc-word.is-middle { transform: translate(-50%, -50%); }
+.bc-word.is-end { transform: translate(-100%, -50%); }
+.bc-word.is-small { color: var(--tu-muted); font-size: var(--bc-small); }
+/* The name of a small chart has no mark that says it in full when it is cut. */
+.bc-word.is-bold { font-weight: 600; pointer-events: auto; }
+.bc-word.is-large { font-size: 20px; font-weight: 600; line-height: 26px; }
+.bc-word.is-huge { font-size: 26px; font-weight: 600; line-height: 32px; }
+.bc-more { color: var(--tu-muted); }
+/* Something else matters here, or something else was chosen. What is written can still be read. */
+.bc-sheet > .is-back { opacity: 0.3; }
+.bc-sheet > .is-away { opacity: 0.26; }
+.bc-word.is-back { opacity: 0.7; }
+.bc-word.is-away { opacity: 0.5; }
+
+.bc .bc-spot { position: absolute; margin: 0; padding: 0; border: 0; border-radius: 4px; background: none; cursor: inherit; appearance: none; }
+
+.bc-keys { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 12px; color: var(--tu-muted); font-size: var(--bc-small); line-height: 16px; }
+.bc .bc-key { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; line-height: inherit; appearance: none; }
+.bc button.bc-key { cursor: pointer; }
+.bc button.bc-key:hover, .bc button.bc-key[aria-pressed='true'] { color: var(--ink); }
+.bc-keys:has(> .is-back) > :not(.is-back) { color: var(--ink); }
+.bc-key.is-back > bdi { opacity: 0.75; }
+.bc-key.is-away > bdi { opacity: 0.55; }
+.bc-key.is-back > i, .bc-key.is-away > i { opacity: 0.3; }
+.bc-key > i { flex: none; background: currentColor; }
+.bc-steps { display: inline-flex; gap: 2px; }
+.bc-steps > i { width: 10px; height: 10px; border-radius: 2.5px; }
+.bc-key > .is-dot { width: 8px; height: 8px; border-radius: 50%; }
+.bc-key > .is-line { width: 12px; height: 2px; border-radius: 1px; }
+.bc-key > .is-tick { width: 2px; height: 11px; }
+.bc-key > .is-dash { width: 13px; height: 0; border-top: 1.5px dashed currentColor; background: none; }
+.bc-key > .is-dots { width: 13px; height: 0; border-top: 2px dotted currentColor; background: none; }
+.bc .bc-all { margin-top: 10px; }
+
+.bc-tip { position: absolute; z-index: 3; top: 0; left: 0; display: grid; gap: 4px; width: max-content; min-width: 96px; max-width: 240px; padding: 8px 10px; border-radius: 9px; background: var(--tu-float); box-shadow: 0 6px 20px rgb(0 0 0 / 0.4); font-size: var(--bc-small); line-height: 16px; pointer-events: none; }
+.bc-tip > p { display: flex; align-items: flex-start; gap: 7px; min-width: 0; color: var(--tu-muted); }
+.bc-tip > .bc-first { flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.bc-tip strong, .bc-tip .is-strong { color: var(--ink); font-size: 13px; font-weight: 600; }
+.bc-tip strong { white-space: nowrap; }
+.bc-tip .is-meant { color: var(--ink); }
+.bc-tip i { flex: none; width: 8px; height: 8px; margin-top: 4px; border-radius: 50%; }
+/* A name that is cut in the chart is there in full. */
+.bc-tip bdi { min-width: 0; overflow-wrap: anywhere; }
+.bc-tip p > span { margin-inline-start: auto; padding-inline-start: 10px; white-space: nowrap; }
+
+/* How far a pie is drawn already. The mask that follows it stands in the rule: in a keyframe it would be counted once and never open. */
+@property --bc-turn { syntax: '<angle>'; inherits: false; initial-value: 361deg; }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Marks and their words glide together to where other amounts put them. A pie has no straight way for that, and what lies under a pointer is there at once. */
+  .bc-word { transition: opacity 160ms, left 320ms var(--tu-ease), top 320ms var(--tu-ease); }
+  .bc-sheet > path { transition: opacity 160ms, d 320ms var(--tu-ease); }
+  /* Its height followed another card: its ground stays where it is, so nothing glides. */
+  .bc.is-still .bc-word, .bc.is-still .bc-sheet > path { transition: opacity 160ms; }
+  .bc-key > *, .bc-sheet:is(.is-turn, .bc-under, .bc-over) > path { transition: opacity 160ms; }
+  .bc-sheet.is-up { animation: tu-rise 380ms var(--tu-ease) backwards; }
+  .bc-sheet.is-across { animation: tu-grow 380ms var(--tu-ease) backwards; }
+  .bc-sheet.is-along { animation: bc-along 400ms var(--tu-ease) backwards; }
+  .bc-sheet.is-turn { mask-image: conic-gradient(at var(--bc-x) var(--bc-y), #000 var(--bc-turn), transparent var(--bc-turn)); animation: bc-turn 400ms var(--tu-ease) backwards; }
+  .bc-sheet.is-fade { animation: tu-fade 280ms var(--tu-ease) 100ms backwards; }
+  .is-mirrored .bc-sheet.is-along { animation-name: bc-along-back; }
+  .is-mirrored .bc-sheet.is-turn { mask-image: conic-gradient(at var(--bc-x) var(--bc-y), transparent calc(360deg - var(--bc-turn)), #000 calc(360deg - var(--bc-turn))); }
+}
+@keyframes bc-turn { from { --bc-turn: 0deg; } }
+@keyframes bc-along { from { clip-path: inset(-10px 100% -10px -10px); } to { clip-path: inset(-10px); } }
+@keyframes bc-along-back { from { clip-path: inset(-10px -10px -10px 100%); } to { clip-path: inset(-10px); } }

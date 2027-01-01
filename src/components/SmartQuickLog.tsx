@@ -6,6 +6,7 @@ import type { EngineId } from '../ai/contract'
 import { readMonths, type Months } from '../ai/facts'
 import { patient, say, type Said } from '../ai/say'
 import { useAi } from '../ai/useAi'
+import { stays } from '../ai/engines'
 import { ENGINES, lookingText, notRead, problemText, readingText } from '../ai/words'
 import { clock } from '../clock'
 import { LINE_LIMIT, MODEL_LIMIT, SENTENCE_LIMIT, type ModelState, type SetupAction, type SmartRequest } from '../smartLogContract'
@@ -33,7 +34,7 @@ import { barText, CLEARED, progress, unsaved, useSmartState, type SmartState, ty
 import { onDay } from '../smartV2Context'
 import { rankByHistory } from '../smartV2Resolve'
 import type { VContext } from '../smartV2Types'
-import type { LookSource } from '../ai/look'
+import { lookUp, type LookSource } from '../ai/look'
 
 export function useSmartSetup(tray:boolean) {
   const [model,setModel]=useState<ModelState|null>(null)
@@ -140,7 +141,7 @@ export function SmartQuickLog(props:Props) {
   function cancel() {
     const {busy:now,doing}=store.get()
     store.begin()
-    if (['read','refine'].includes(now)) void (doing ? window.hrs?.ai?.stop() : window.hrs?.smartLog?.cancelExtraction())?.catch(()=>{})
+    if (['read','refine'].includes(now)) void (doing ? window.hrs?.ai?.stop('turn') : window.hrs?.smartLog?.cancelExtraction())?.catch(()=>{})
   }
   // Ends a reading or a question. The text and the draft stay as they are.
   function stop() {
@@ -193,7 +194,7 @@ export function SmartQuickLog(props:Props) {
   /** An everyday question without an engine. false: it is no question, or nobody waits any more. */
   async function askApp(text:string,ctx:VContext,was:SmartState|null,current:()=>boolean) {
     const {ranked:routes,look}=live.current
-    const got=await answerAlone(text,{today:ctx.today,routes,look,doing:queries=>{if(current()) store.set({doing:lookingText(queries,ctx.today)})}})
+    const got=await answerAlone(text,{today:ctx.today,routes,tableOf:look && (async query=>(await lookUp([query],look))[0]),doing:queries=>{if(current()) store.set({doing:lookingText(queries,ctx.today)})}})
     if (!got || !current()) return false
     const {without}=store.get()
     if ('lost' in got) store.set({busy:'',doing:'',without:without || notRead(got.lost)})
@@ -484,7 +485,7 @@ export function SmartQuickLog(props:Props) {
     {state.answer && <div ref={answered}><SmartAnswer answer={state.answer} busy={busy || !!state.busy} onAsk={askMore} onClose={()=>store.set({answer:null})}/></div>}
     {state.without && <p className="tu-muted" role="status">{state.without}{' '}
       {props.onConnect && (!connected?.engine ? <button type="button" className="tu-link" onClick={props.onConnect}>Connect AI</button>
-        : (connected.problem==='key' || connected.problem==='credit') && <button type="button" className="tu-link" onClick={props.onConnect}>Settings</button>)}</p>}
+        : stays(connected.problem) && <button type="button" className="tu-link" onClick={props.onConnect}>Settings</button>)}</p>}
   </>
   return <Slide when={look}><div className="tu sl-root" lang="en" dir="ltr" ref={root} tabIndex={-1}>
     <section className="sl-panel tu-card" aria-label="Smart Log" onKeyDown={e=>e.stopPropagation()}>
@@ -536,7 +537,7 @@ export function SmartQuickLog(props:Props) {
           <button type="button" className="tu-link is-quiet" onClick={()=>store.set({later:state.later.slice(1)})}>Skip</button></>}
       </div>}
       {state.saved && <p className="tu-row tu-ok" role="status"><DoneMark/>{state.saved}</p>}
-      {state.error && <div ref={showError} className={`tu-note ${state.error===state.refused?'is-bad':'is-warn'}`} role="alert">{state.saved ? state.error.replace(/^Hours saved in HRS\. Do not log them again\. /,'') : state.error}</div>}
+      {state.error && <div ref={showError} className={`tu-note ${state.error===state.refused?'is-bad':'is-warn'}`} role="alert">{state.saved ? state.error.replace(/^Saved in HRS\. /,'') : state.error}</div>}
     </section>
   </div></Slide>
 }

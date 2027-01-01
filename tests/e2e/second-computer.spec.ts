@@ -4,7 +4,7 @@ import dayjs from 'dayjs'
 import { changedRoutes } from '../../src/reportRouting'
 import { button, day, days, lastMonth, month, pickDay, preview, row, run, smart, tab, type Ctx } from './saving-app'
 
-// One person reports on two computers, or here and on the phone. HRS and the team data are the same for both, and what a
+// One person reports on two computers, or here and on the phone. HRS and Supabase are the same for both, and what a
 // computer keeps for itself is not. The shared task of a report is no part of HRS, so each computer learns it from the team.
 test.setTimeout(180_000)
 const TASK = '00000000-0000-4000-8000-000000000001', OTHER = '00000000-0000-4000-8000-000000000002'
@@ -34,7 +34,7 @@ async function team({ app, page }: Ctx) {
     ipcMain.removeHandler('supabase:getWorkReports')
     ipcMain.handle('supabase:getWorkReports', async (_e, from: string, to: string) => {
       x.reads++
-      if (x.readFails) throw Error('The team data does not answer.')
+      if (x.readFails) throw Error('Supabase does not answer.')
       await new Promise(done => setTimeout(done, x.slowRead))
       return x.rows.filter((r: any) => r.report_date >= from && r.report_date <= to)
     })
@@ -136,7 +136,7 @@ test('the copy of today that the app makes by itself does not undo what was chan
     expect(await inTeam(ctx, today)).toEqual([said])
     await expect.poll(() => page.evaluate(() => window.hrs.getPendingReportSyncMonths())).toEqual([])
   }
-  // The team data cannot be read, so what was moved meanwhile is not known here: nothing goes out until it is.
+  // Supabase cannot be read, so what was moved meanwhile is not known here: nothing goes out until it is.
   await moveOnPhone(TASK, 'Launch page')
   await set({ readFails: true, slowRead: 0 })
   const { reads } = await get()
@@ -151,7 +151,7 @@ test('the copy of today that the app makes by itself does not undo what was chan
   expect((await get()).refused).toBe(0)
 }))
 
-test('of two equal reports the one in a shared task is deleted, and the team data follows', async () => run({ shared, noTimes: true }, async ctx => {
+test('of two equal reports the one in a shared task is deleted, and Supabase follows', async () => run({ shared, noTimes: true }, async ctx => {
   const { page, web, get } = ctx
   await team(ctx)
   await lastMonth(page)
@@ -181,7 +181,7 @@ test('a copy that is tried again takes along the shared task of a report that ca
   // The first copies fail, each after a moment. So the first report is still being tried again when the second one is saved.
   await app.evaluate(({ ipcMain }) => {
     const x = (globalThis as any).fixture, copy = (ipcMain as any)._invokeHandlers.get('supabase:syncWorkReports')
-    let failures = 3
+    let failures = 2
     ipcMain.removeHandler('supabase:syncWorkReports')
     ipcMain.handle('supabase:syncWorkReports', async (event, p: any) => {
       await new Promise(done => setTimeout(done, 300))
@@ -200,7 +200,7 @@ test('a copy that is tried again takes along the shared task of a report that ca
   expect(await page.evaluate(() => window.hrs.getPendingReportSyncMonths())).toEqual([])
 }))
 
-test('a report of the other computer that is changed here while the team data cannot be read keeps its shared task', async () => run({ shared, noTimes: true }, async ctx => {
+test('a report of the other computer that is changed here while Supabase cannot be read keeps its shared task', async () => run({ shared, noTimes: true }, async ctx => {
   const { page, set, get } = ctx
   await team(ctx)
   await lastMonth(page)

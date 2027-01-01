@@ -1,6 +1,8 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
-import { SERVICES } from '../../src/ai/engines'
+import { BILLING, SERVICES } from '../../src/ai/engines'
 import { KEY, inventedAi } from '../ai/invented-ai.mjs'
+import { CODE, PAGE, WHO, inventedAnt } from '../ai/invented-ant.mjs'
 import { onPhone, phoneTest } from './phone-look'
 import { run, type Ctx } from './saving-app'
 
@@ -39,8 +41,13 @@ async function openRow(page: Page) {
   await row(page).click()
   await expect(line(page, 'Claude')).toBeVisible()
 }
-async function connect(page: Page, name: string, key = KEY) {
+/** Opens the line of an engine with the field for a key. Claude has its sign-in first. */
+async function byKey(page: Page, name: string) {
   await line(page, name).click()
+  if (name === 'Claude') await press(page, `API key: ${name}`).click()
+}
+async function connect(page: Page, name: string, key = KEY) {
+  await byKey(page, name)
   await inside(page).getByLabel('API key', { exact: true }).fill(key)
   await press(page, `Connect: ${name}`).click()
 }
@@ -52,7 +59,7 @@ test('a key connects an engine, and the row says which model is in use', () => s
   await expect(row(page)).toHaveText('AINot connected')
   // The model on this computer is not for every computer.
   expect(await lines(page)).toEqual(['ClaudeConnect', 'ChatGPTConnect', 'GeminiConnect'])
-  await line(page, 'Claude').click()
+  await byKey(page, 'Claude')
   await expect(inside(page)).toContainText('Text, tasks, meetings and hours go to Anthropic.')
   await expect(press(page, 'Connect: Claude')).toBeDisabled()
   await inside(page).getByLabel('API key', { exact: true }).fill('another-key')
@@ -130,6 +137,43 @@ test('what stays wrong stands in the closed row, and what helps stands inside', 
   await expect(row(page)).toHaveText('AIClaude, Opus 5.6')
 }))
 
+test('after "Deny" at the Keychain an engine is still connected, and its line says what helps', () => start(async ({ app, page }) => {
+  await connect(page, 'Gemini')
+  await expect(row(page)).toHaveText('AIGemini Helium')
+  await expect(press(page, 'Disconnect: Gemini')).toBeEnabled()
+  // There is no Keychain in this test, so the page gets what the app says after it.
+  for (const [more, saved] of [[{}, 'key'], [{ signedIn: true, who: 'dana@example.invalid' }, 'sign-in']] as const) {
+    await app.evaluate(({ BrowserWindow }, more) => {
+      for (const { webContents } of BrowserWindow.getAllWindows()) webContents.send('ai:changed', { engine: 'gemini', model: 'gemini-helium', modelName: 'Gemini Helium', kept: ['gemini'], who: '', problem: 'withheld', ...more })
+    }, more)
+    await expect(inside(page).getByRole('status')).toHaveText(`HRS did not get the saved ${saved} from this computer. Allow it the next time, or disconnect and connect again.`)
+    await expect(row(page)).toHaveText('AIGemini is locked on this computer')
+    await expect(line(page, 'Gemini')).toHaveText('GeminiIn use')
+    await expect(press(page, 'Disconnect: Gemini')).toBeEnabled()
+  }
+}))
+
+test('an engine that is chosen while another one is disconnected stays in use', () => start(async ({ app, page }) => {
+  test.skip(process.platform === 'win32', 'the invented program is a script')
+  const ant = inventedAnt(await app.evaluate(({ app }) => app.getPath('userData')))
+  await press(page, 'More: engines').click()
+  await connect(page, 'Mistral')
+  await expect(row(page)).toHaveText('AIMistral Large 4.0')
+  await line(page, 'Claude').click()
+  ant.is({ browser: 'yes' })
+  await press(page, 'Sign in with the browser').click()
+  await expect(row(page)).toHaveText('AIClaude, Opus 5.6')
+  ant.is({ slow: true })
+  await press(page, 'Disconnect: Claude').click()
+  await expect(press(page, 'Disconnecting…: Claude')).toBeVisible()
+  await line(page, 'Mistral').click()
+  await expect(row(page)).toHaveText('AIMistral Large 4.0')
+  ant.is({ slow: false })
+  await expect(line(page, 'Claude')).toHaveText('ClaudeConnect')
+  await expect(line(page, 'Mistral')).toHaveText('MistralIn use')
+  await expect(row(page)).toHaveText('AIMistral Large 4.0')
+}))
+
 test('an attempt that takes long can be cancelled', () => start(async ({ page, ai }) => {
   ai.meet('hang')
   await connect(page, 'Claude')
@@ -137,6 +181,136 @@ test('an attempt that takes long can be cancelled', () => start(async ({ page, a
   await press(page, 'Cancel: Claude').click()
   await expect(press(page, 'Connect: Claude')).toBeEnabled()
   await expect(row(page)).toHaveText('AINot connected')
+}))
+
+test('Claude signs in with the browser, or with the code that it shows', () => start(async ({ app, page, ai, opened }) => {
+  test.skip(process.platform === 'win32', 'the invented program is a script')
+  const ant = inventedAnt(await app.evaluate(({ app }) => app.getPath('userData'))), go = press(page, 'Sign in with the browser'), waits = inside(page).getByText('Waiting for the browser…')
+  await line(page, 'Claude').click()
+  await expect(inside(page)).toContainText('Claude Console account, paid per use.')
+  await inside(page).getByRole('link', { name: 'Billing' }).click()
+  await expect.poll(opened).toEqual([BILLING])
+  await go.click()
+  await expect(waits).toBeVisible()
+  await press(page, 'Cancel: Claude').click()
+  await expect(go).toBeVisible()
+  await expect(inside(page).getByRole('alert')).toHaveCount(0)
+  expect(ant.waits()).toBe(false)
+
+  await go.click()
+  await press(page, 'Enter a code').click()
+  await expect(press(page, 'Continue: Claude')).toBeDisabled()
+  await inside(page).getByRole('link', { name: 'Get a code' }).click()
+  await expect.poll(opened).toEqual([BILLING, PAGE])
+  // A code from the page of another attempt: the browser is still awaited, and the right one can be entered.
+  const code = inside(page).getByLabel('Code from the browser'), wrong = inside(page).getByRole('alert')
+  await code.fill('invented-code#before')
+  await page.keyboard.press('Enter')
+  await expect(wrong).toHaveText('This code did not work.')
+  await expect(waits).toBeVisible()
+  await code.fill('another-code')
+  await expect(wrong).toHaveCount(0)
+  await page.keyboard.press('Enter')
+  await expect(wrong).toHaveText('This code did not work. Start again.')
+  await expect(row(page)).toHaveText('AINot connected')
+
+  // The sign-in goes on when the page is loaded again in the middle of it.
+  await go.click()
+  await expect(waits).toBeVisible()
+  const again = async () => { await page.reload(); await openRow(page); if (await line(page, 'Claude').getAttribute('aria-expanded') !== 'true') await line(page, 'Claude').click() }
+  await again()
+  await expect(waits).toBeVisible()
+  // What comes of it is said there too.
+  ant.is({ browser: 'no' })
+  await expect(wrong).toHaveText('Claude did not allow it.')
+  ant.is({ browser: '' })
+  await go.click()
+  await press(page, 'Enter a code').click()
+  await expect(inside(page).getByRole('link', { name: 'Get a code' })).toBeVisible() // nobody has a code before that page
+  await code.fill(CODE)
+  await page.keyboard.press('Enter')
+  await expect(row(page)).toHaveText('AIClaude, Opus 5.6')
+  await expect(inside(page)).toContainText(WHO)
+  await expect(inside(page)).toContainText('Claude Console account, paid per use.')
+  ai.meet('credit')
+  await say(page)
+  await expect(inside(page).getByRole('status')).toHaveText('Claude has no credit left.')
+
+  // Anthropic ended it. A key can take its place, and the other way is one press away.
+  ai.ended.push('token-1')
+  await say(page)
+  await expect(row(page)).toHaveText('AIClaude needs a new sign-in')
+  await expect(inside(page).getByRole('alert')).toHaveText('This sign-in has ended.')
+  await press(page, 'API key: Claude').click()
+  await expect(inside(page).getByLabel('API key', { exact: true })).toBeVisible()
+  await go.click()
+  await expect(inside(page).getByLabel('API key', { exact: true })).toHaveCount(0)
+  ai.ended.length = 0
+  ant.is({ browser: 'yes' })
+  await go.click()
+  await expect(row(page)).toHaveText('AIClaude, Opus 5.6')
+  ant.is({ browser: '' })
+  await press(page, 'Disconnect: Claude').click()
+  await expect(row(page)).toHaveText('AINot connected')
+  expect(ant.words().at(-1)).toBe('logout')
+
+  // A key that ended, and a sign-in in its place that is seen again after the line was closed.
+  ant.is({ browser: '' })
+  await connect(page, 'Claude')
+  await expect(row(page)).toHaveText('AIClaude, Opus 5.6')
+  ai.meet('key')
+  await say(page)
+  await expect(wrong).toHaveText('Claude does not accept the saved key.')
+  await go.click()
+  await expect(wrong).toHaveCount(0)
+  await go.click()
+  await expect(waits).toBeVisible()
+  await line(page, 'Claude').click()
+  await expect(waits).toHaveCount(0)
+  await line(page, 'Claude').click()
+  await expect(waits).toBeVisible()
+  await press(page, 'Cancel: Claude').click()
+  await expect(go).toBeVisible()
+  await expect(wrong).toHaveCount(0)
+}))
+
+test('the program for the sign-in to Claude is fetched first, and that can fail', () => start(async ({ app, page }) => {
+  await line(page, 'Claude').click()
+  // The invented services have no such file.
+  await press(page, 'Sign in with the browser').click()
+  await expect(inside(page).getByRole('alert')).toHaveText('That did not work. Check your internet.')
+  await app.evaluate(({ BrowserWindow }) => {
+    for (const { webContents } of BrowserWindow.getAllWindows()) webContents.send('ai:changed', { engine: null, model: '', modelName: '', kept: [], who: '', problem: null, signingIn: { at: 'program', percent: 40 } })
+  })
+  await expect(inside(page).getByRole('status')).toHaveText('Getting ready…')
+  await expect(inside(page).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40')
+  await expect(press(page, 'Cancel: Claude')).toBeVisible()
+}))
+
+test('Gemini opens with the field for a key and no other way, and says what is wrong with its project', () => start(async ({ page, ai, opened }) => {
+  await line(page, 'Gemini').click()
+  await expect(inside(page).getByLabel('API key', { exact: true })).toBeVisible()
+  // What can be pressed below the line, in its order.
+  await expect(inside(page).locator('.tu-inside').locator('button, a')).toHaveText(['Connect', 'Get a key'])
+  await inside(page).getByRole('link', { name: 'Get a key' }).click()
+  await expect.poll(opened).toEqual([SERVICES.gemini.key])
+  await inside(page).getByLabel('API key', { exact: true }).fill(KEY)
+  await press(page, 'Connect: Gemini').click()
+  await expect(row(page)).toHaveText('AIGemini Helium')
+  await expect(inside(page)).toContainText('Google uses what is sent with a free key.')
+  for (const [project, closed, said] of [['off', 'Gemini is turned off in the Google project', 'The Gemini API is turned off in the Google project.'], ['billing', 'Gemini needs billing in the Google project', 'The Google project has no billing.']]) {
+    ai.project = project
+    await say(page)
+    await expect(row(page)).toHaveText('AI' + closed)
+    await expect(inside(page).getByRole('status')).toHaveText(said)
+  }
+  ai.project = ''
+  ai.meet('key')
+  await say(page)
+  await expect(row(page)).toHaveText('AIGemini needs a new key')
+  await inside(page).getByLabel('New API key', { exact: true }).fill(KEY)
+  await press(page, 'Connect: Gemini').click()
+  await expect(row(page)).toHaveText('AIGemini Helium')
 }))
 
 test('"Continue with ChatGPT" goes to the browser and comes back by itself', () => start(async ({ page, ai, opened }) => {
@@ -190,7 +364,7 @@ test('every page for a key opens in the browser, and nothing else does', () => s
   await press(page, 'More: engines').click()
   const pages: string[] = []
   for (const { name, key } of Object.values(SERVICES)) if (key && name !== 'OpenAI') {
-    await line(page, name).click()
+    await byKey(page, name)
     await inside(page).getByRole('link', { name: 'Get a key' }).click()
     pages.push(key)
     await expect.poll(opened).toEqual(pages)
@@ -278,6 +452,22 @@ test('a press that the app did not answer says so in its line, and nothing looks
   await expect(inside(page).getByRole('status')).toHaveText('There is no connection.')
   await expect(line(page, 'Gemini')).toHaveText('GeminiIn use')
 }))
+
+phoneTest('on a phone Gemini takes only a key', () => start(async ({ page }) => {
+  await line(page, 'Gemini').click()
+  await expect(inside(page).locator('.tu-inside').locator('button, a')).toHaveText(['Connect', 'Get a key'])
+  await inside(page).getByLabel('API key', { exact: true }).fill(KEY)
+  await press(page, 'Connect: Gemini').click()
+  await expect(row(page)).toHaveText('AIGemini Helium')
+}, 'unsupported', 375))
+
+phoneTest('on a phone Claude takes only a key', () => start(async ({ page }) => {
+  await line(page, 'Claude').click()
+  await expect(press(page, 'Sign in with the browser')).toHaveCount(0)
+  await inside(page).getByLabel('API key', { exact: true }).fill(KEY)
+  await press(page, 'Connect: Claude').click()
+  await expect(row(page)).toHaveText('AIClaude, Opus 5.6')
+}, 'unsupported', 375))
 
 phoneTest('on a phone the model is the one of the computer behind it', () => start(async ({ page, local }) => {
   await expect(line(page, 'On the computer')).toHaveText('On the computerUse')

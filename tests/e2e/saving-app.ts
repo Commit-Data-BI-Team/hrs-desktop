@@ -207,6 +207,7 @@ export async function run(seed: { full?: boolean; [key: string]: any }, body: (c
       mock('jira:findWorklogsForDate', (date: string) => { jiraUp(); return { worklogs: x.worklogs.filter((w: any) => w.authorId === 'me' && w.started.startsWith(date)), partial: false } })
       mock('jira:addWorklog', (p: any) => { jira('add', p); const w = { id: String(9100 + x.jira.length), authorId: 'me', ...p }; x.worklogs.push(w); return w })
       mock('jira:updateWorklog', (p: any) => { jira('update', p); const { seconds, comment, started } = p; Object.assign(x.worklogs.find((w: any) => w.id === p.worklogId) ?? {}, { seconds, comment, ...(started ? { started } : {}) }); return true })
+      mock('jira:canDeleteWorklog', (p: any) => { jiraUp(); if (/JIRA 403/.test(x.jiraRefuse?.delete)) throw Error('JIRA_WORKLOG_DELETE_PERMISSION_REQUIRED: ' + p.issueKey); return x.worklogs.some((w: any) => w.id === p.worklogId) })
       mock('jira:deleteWorklog', (p: any) => { jira('delete', p); x.worklogs = x.worklogs.filter((w: any) => w.id !== p.worklogId); return true })
       mock('slack:getStatus', () => ({ configured: x.slackOn, hasToken: x.slackOn, accountScope: 'fixture',
         mappings: x.slackOn ? { 'Acme Labs': { customerName: 'Acme Labs', channelId: 'fixture-channel', channelName: 'fixture' } } : {} }))

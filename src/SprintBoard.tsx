@@ -84,7 +84,7 @@ type Props = {
   /** The tab is on screen. Its hours are read again when it comes back. */
   shown?: boolean
   compact?: boolean
-  /** Leads to the place where Jira and the team data are connected. */
+  /** Leads to the place where Jira and Supabase are connected. */
   /** Opens the row of this service in Settings. */
   onSettings?: (service: 'jira' | 'team') => void
   onClose: () => void
@@ -401,7 +401,7 @@ function ScopedSprintBoard({
         requestId === supabaseUsageRequestRef.current &&
         issueRequestId === issueRequestRef.current
       ) {
-        setSupabaseUsageError(sprintProblem(reason, 'The team data'))
+        setSupabaseUsageError(sprintProblem(reason, 'Supabase'))
       }
     } finally {
       if (requestId === supabaseUsageRequestRef.current) setLoadingSupabaseUsage(false)
@@ -820,7 +820,7 @@ function ScopedSprintBoard({
     setCompletionLoadingKey(issue.key)
     setError(null)
     let failed = 'Not saved.'
-    let service = 'The team data'
+    let service = 'Supabase'
     try {
       if (!again) await window.hrs.setSupabaseSprintTaskCompletion(usage.taskId, nextCompleted)
       const updatedUsage = await loadSupabaseUsage(
@@ -1046,7 +1046,7 @@ function ScopedSprintBoard({
   }
 
   function renderHours() {
-    if (!supabaseConnected) return <p className="tu-muted">Hours need the team data. {settings('team')}</p>
+    if (!supabaseConnected) return <p className="tu-muted">Hours need Supabase. {settings('team')}</p>
     if (!currentEmployeeId) return <p className="tu-muted">Hours need your employee number. Ask an administrator.</p>
     const waiting = loadingIssues || loadingSupabaseUsage || (!hasIssues && !error)
     return (

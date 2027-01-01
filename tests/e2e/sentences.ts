@@ -31,11 +31,13 @@ export const read = async (text: string, today: string, selected = today, gaps =
 
 const NAMES: Record<string, string> = { r101: 'גלים', r104: 'Acme', r107: 'Vacation' }
 const clock = (time: string) => String(Number(time.slice(0, 2))) + (time.endsWith(':00') ? '' : time.slice(2))
+/** The app writes the year of a day when it is not the present one. These sentences are of 2026, whenever they are read. */
+export const yearless = (text: string) => text.replace(/(\d (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)) 2026/g, '$1')
 const short = (date: string) => Number(date.slice(8)) + '.' + Number(date.slice(5, 7))
 /** "28.12 29.12, 9-12 Acme, design": the days of equal reports together, then hours, customer and comment. */
 export function show(got: Got): string[] {
-  if (got.kind === 'ask') return ['? ' + got.ask!.question]
-  if (got.kind === 'draft' && (got.draft!.warnings.length || got.draft!.dateUnread)) return ['! ' + (got.draft!.warnings.join(' ') || 'date unread')]
+  if (got.kind === 'ask') return ['? ' + yearless(got.ask!.question)]
+  if (got.kind === 'draft' && (got.draft!.warnings.length || got.draft!.dateUnread)) return ['! ' + (yearless(got.draft!.warnings.join(' ')) || 'date unread')]
   const rows = got.draft ? [{ ...got.draft, date: got.draft.dateField }] : got.rows
   if (!rows) return [`${got.kind}: ${got.error ?? got.notice}`]
   const same = new Map<string, string[]>()

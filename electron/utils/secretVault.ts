@@ -1,5 +1,5 @@
 import { app } from 'electron'
-import { deleteSecureCredential, getSecureCredential, setSecureCredential } from './secureStorage'
+import { deleteSecureCredential, getSecureCredential, hasSecureCredential, setSecureCredential } from './secureStorage'
 import { settingsStore } from './settingsFile'
 import { createHash } from 'node:crypto'
 
@@ -49,6 +49,11 @@ export async function writeSecret(service: string, user: string, value: string |
 }
 
 export async function readSecret(service: string, user: string, legacy?: string | null) {
+  try { return await readSure(service, user, legacy) } catch { return null }
+}
+
+/** null only when there is none. It throws when the system does not hand it over, for example after "Deny" at the Keychain. */
+export async function readSure(service: string, user: string, legacy?: string | null): Promise<string | null> {
   const key = id(service, user)
   if (temporary.has(key)) return temporary.get(key)!
   if (offline) return null
@@ -58,11 +63,11 @@ export async function readSecret(service: string, user: string, legacy?: string 
     await writeSecret(service, user, legacy)
     return legacy
   }
-  if (revoked.has(key)) return getSecureCredential(key)
-  try {
-    const keytar = await keychain()
-    return await keytar.getPassword(service, user)
-  } catch {
-    return null
+  if (revoked.has(key)) {
+    const value = getSecureCredential(key)
+    if (value === null && hasSecureCredential(key)) throw new Error('This computer did not hand over what it keeps')
+    return value
   }
+  const keytar = await keychain()
+  return keytar.getPassword(service, user)
 }

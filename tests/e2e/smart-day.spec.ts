@@ -4,13 +4,15 @@ import { expect, test } from '@playwright/test'
 import { whichDay, type Moment } from '../../src/smartDay'
 import type { Route } from '../../src/smartLog'
 import { createSmartStore } from '../../src/smartStore'
+import { niceDate } from '../../src/niceDates'
+import { yearless } from './sentences'
 
 const route = (taskId: number, customerName: string, name: string): Route =>
   ({ id: 'r' + taskId, taskId, taskValue: String(taskId), name, projectName: 'Website revamp', customerName, issue: '', alias: '', label: name })
 const routes = [route(101, 'Acme Labs', 'Design sync'), route(102, 'Orchid Bank', 'Triage'), route(103, 'גלים', 'פיתוח')]
 const on = (today: string, day = today): Moment => ({ today, day })
 const SUN = on('2026-12-27'), MON = on('2026-12-28')
-const asked = (text: string, then = SUN, now = MON) => whichDay(text, then, now, routes)?.question
+const asked = (text: string, then = SUN, now = MON) => { const day = whichDay(text, then, now, routes); return day ? yearless(day.question) : undefined }
 
 test('a text is asked about only when it means another day now than when it was written', () => {
   for (const text of ['Acme 16-17, call with Ron', 'today Acme 9-10', 'גלים 9-10', 'Acme 3 hours', 'Acme 9-12, Orchid 13-15', 'vacation',
@@ -33,7 +35,7 @@ test('the days of the question are those that differ', () => {
     expect(asked(text), text).toBe('Is this for 24–27 Dec or 24–28 Dec?')
   expect(asked('Acme 2 hours every 2 days from 22.12')).toBe('Is this for 22–26 Dec or 22–28 Dec?')
   for (const text of ['Acme 2 hours every 2 days from 21.12', 'Acme 9-17 from 20.12 to 24.12']) expect(asked(text), text).toBeUndefined()
-  expect(whichDay('Acme 9-10', SUN, MON, routes)?.choices).toEqual([{ label: 'Sun 27 Dec', answer: 'then' }, { label: 'Mon 28 Dec', answer: 'now' }])
+  expect(whichDay('Acme 9-10', SUN, MON, routes)?.choices).toEqual([{ label: niceDate('2026-12-27'), answer: 'then' }, { label: niceDate('2026-12-28'), answer: 'now' }])
 })
 
 test('the days are read as Smart Log reads them: an end without a first day, days of a month, a numbered list', () => {

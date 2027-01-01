@@ -3,6 +3,7 @@ import { _electron as electron, type ElectronApplication } from 'playwright'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { hiddenTest } from './hidden-screens'
 
 // What the look review of 1.0.29 found. Invented data only.
 type Fixture = { reported?: number[]; refuse?: string; slow?: string[]; noTasks?: string }
@@ -54,7 +55,7 @@ test('closing a row of the list leaves the content of Smart Log where it is', as
     expect(lowest - Math.min(...top)).toBeLessThan(4)
   })
 })
-test('Export moves with the rows of My month and is never drawn over them', async () => {
+hiddenTest('Export moves with the rows of My month and is never drawn over them', async () => {
   await withTray({}, async page => {
     await page.getByRole('tab', { name: 'My month' }).click(); await page.waitForTimeout(1500)
     await page.locator('.mm-head').filter({ hasText: 'Projects' }).first().click(); await page.waitForTimeout(500)

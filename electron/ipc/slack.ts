@@ -431,6 +431,7 @@ function buildSlackMessage(payload: {
   lines: string[]
   metrics?: SlackUpdateMetrics | null
 }) {
+  if (!fitsSlackTable(payload.lines)) return [`*${escapeSlackText(formatSlackUpdateTitle(payload.title))}*`, ...writtenSlackLines(payload, 3500)].join('\n')
   const rows = buildSlackRows(payload.lines, payload.metrics)
   return [`*${formatSlackUpdateTitle(payload.title)}*`, ...rows.map(row => `${row.label}: ${row.value}`)].join(
     '\n'
@@ -515,6 +516,30 @@ const SLACK_TABLE_COLUMNS: Array<{
   { label: 'Remaining', align: 'right' }
 ]
 
+/** The table has a place for what stands in these lines. The tasks out of documents are a list, and it has none for them. */
+function fitsSlackTable(lines: string[]) {
+  return lines.some(line => SLACK_TABLE_COLUMNS.some(column => column.label === parseSlackLine(line).label))
+}
+
+/** The lines as they are, up to so many characters. What does not fit is counted. */
+function writtenSlackLines({ customer, lines }: { customer: string; lines: string[] }, max: number) {
+  const all = [`Customer: ${customer}`, ...lines].map(line => escapeSlackText(truncateSlackText(line.trim(), 500)))
+  let left = max
+  const fit = all.findIndex(line => (left -= line.length + 1) < 0)
+  return fit < 0 ? all : [...all.slice(0, fit), `and ${all.length - fit} more`]
+}
+
+/** A section holds 3000 characters. A message whose blocks hold more than about 13,000 together can be refused (msg_blocks_too_long). */
+function buildSlackSections(payload: { customer: string; lines: string[] }) {
+  const texts: string[] = []
+  for (const line of writtenSlackLines(payload, 12_000)) {
+    const last = texts.at(-1)
+    if (last !== undefined && last.length + 1 + line.length <= 3000) texts[texts.length - 1] = `${last}\n${line}`
+    else texts.push(line)
+  }
+  return texts.map(text => ({ type: 'section', text: { type: 'mrkdwn', text } }))
+}
+
 function cleanSlackCellValue(value: string, max = 160) {
   const normalized = value.replace(/\s+/g, ' ').trim() || 'NA'
   return truncateSlackText(normalized, max)
@@ -569,7 +594,6 @@ function buildSlackBlocks(payload: {
   lines: string[]
   metrics?: SlackUpdateMetrics | null
 }) {
-  const rows = buildSlackRows(payload.lines, payload.metrics)
   const blocks: Record<string, unknown>[] = [
     {
       type: 'section',
@@ -580,7 +604,8 @@ function buildSlackBlocks(payload: {
     }
   ]
 
-  blocks.push(buildSlackTableBlock(payload.customer, rows))
+  if (fitsSlackTable(payload.lines)) blocks.push(buildSlackTableBlock(payload.customer, buildSlackRows(payload.lines, payload.metrics)))
+  else blocks.push(...buildSlackSections(payload))
 
   blocks.push({ type: 'divider' })
   return blocks
@@ -904,7 +929,7 @@ export function registerSlackIpc() {
     const title = validateStringLength(safe.title, 1, 240)
     if (!Array.isArray(safe.lines)) throw new Error('Invalid Slack update lines.')
     const lines = safe.lines
-      .slice(0, 12)
+      .slice(0, 400)
       // A long comment is shortened. Refused, the message would never arrive, also not when it is sent again.
       .map(line => truncateSlackText(validateOptionalString(line, { min: 0, max: 100_000 }) ?? '', 600))
       .filter(Boolean)

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 
-// The team data gave no answer. The sign-in is still there, so nobody has to do anything: the app asks again.
+// Supabase gave no answer. The sign-in is still there, so nobody has to do anything: the app asks again.
 
 const MINUTE = 60_000
 /** Minutes until the next question. The pauses grow, so a server in trouble is not kept in trouble. */

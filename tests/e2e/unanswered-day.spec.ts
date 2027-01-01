@@ -9,7 +9,7 @@ const dialog = (page: Page) => page.getByRole('dialog')
 const says = (page: Page) => dialog(page).getByRole('status')
 const press = (page: Page, name: string) => dialog(page).getByRole('button', { name, exact: true }).first().click()
 const alert = (page: Page) => smart(page).getByRole('alert')
-/** What the team data got for this day. */
+/** What Supabase got for this day. */
 const copies = async (get: Ctx['get']) => (await get()).sync.filter((s: { start: string }) => s.start === date).map((s: { rows: unknown[] }) => s.rows.length)
 const logWork = (page: Page) => smart(page).getByRole('button', { name: 'Log work', exact: true }).click()
 const log = async (page: Page, text: string) => { await preview(page, text); await logWork(page) }
@@ -68,14 +68,36 @@ test('a deletion and a change without an answer end by themselves too, and the d
   await expect(says(page)).toHaveText('Report saved.')
   await expect(dialog(page)).toContainText('Planning the week')
   await press(page, 'Delete')
-  await expect(says(page)).toContainText('Deleted from HRS and the team data')
+  await expect(says(page)).toContainText('Deleted from HRS and Supabase')
   await expect(dialog(page)).not.toContainText('Planning the week')
   await set({ mode: {} })
   await press(page, 'Delete')
-  await expect(says(page)).toContainText('Deleted from HRS and the team data')
+  await expect(says(page)).toContainText('Deleted from HRS and Supabase')
   expect((await hours())[date]).toEqual([])
   expect((await get()).posts).toHaveLength(5)
   await expect(page.getByText(/locked|Check day/)).toHaveCount(0)
+}))
+
+test('once the second try went through, nothing says any more that HRS did not delete the report', async () => run({
+  held: { [date]: [row(101, '09:00', '12:00', 'Planning'), row(102, '13:00', '15:00', 'Triage')] }
+}, async ({ page, set, hours }) => {
+  await lastMonth(page)
+  await pickDay(page, date)
+  await button(page, 'Edit reports').click()
+  await set({ mode: { [date]: 'lost' } })
+  await press(page, 'Delete')
+  await expect(says(page)).toHaveText('HRS did not delete this. Try again.')
+  await expect(page.locator('.log-messages')).toContainText('HRS did not delete this. Try again.')
+  await set({ mode: {}, pause: 800 })
+  await press(page, 'Delete')
+  // Already while HRS is being asked again.
+  await expect(page.getByText(/HRS did not delete this/)).toHaveCount(0, { timeout: 700 })
+  await expect(says(page)).toHaveText('Deleted from HRS and Supabase, and from Jira where it was linked.')
+  await expect(page.getByText(/HRS did not delete this/)).toHaveCount(0)
+  await expect(dialog(page).getByRole('alert')).toHaveCount(0)
+  expect((await hours())[date]).toEqual(['102 13:00 15:00 Triage'])
+  await dialog(page).press('Escape')
+  await expect(page.locator('.log-messages')).toHaveCount(0)
 }))
 
 test('the day shows at once what was saved, changed and deleted, also while HRS still answers the month as it was', async () => run({ noTimes: true }, async ({ page, set }) => {

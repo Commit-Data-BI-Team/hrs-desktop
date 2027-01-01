@@ -2,7 +2,7 @@
   "name": "hrs-desktop",
   "description": "HRS Desktop time logging app",
   "private": true,
-  "version": "1.0.36",
+  "version": "1.0.37",
   "author": "b4db1r3",
   "type": "module",
   "scripts": {
@@ -118,7 +118,8 @@
       "icon": "build/icon.icns",
       "category": "public.app-category.productivity",
       "extendInfo": {
-        "LSUIElement": true
+        "LSUIElement": true,
+        "NSDownloadsFolderUsageDescription": "HRS Desktop saves the Excel files that you ask for here."
       },
       "hardenedRuntime": true,
       "gatekeeperAssess": false,

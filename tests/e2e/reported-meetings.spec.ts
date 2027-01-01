@@ -92,7 +92,7 @@ for (const times of [true, false]) test(`a meeting reported in other words is st
   await expect(button(page, '2 to report')).toBeVisible()
 }))
 
-test('a meeting is offered again when its report left HRS, also when the team data did not follow', async () => run({ meetings: [
+test('a meeting is offered again when its report left HRS, also when Supabase did not follow', async () => run({ meetings: [
   meeting(days[0], '10:00', '11:00', 'Weekly status')
 ] }, async ({ page, set, hours }) => {
   await lastMonth(page)
@@ -173,7 +173,7 @@ test('of two equal meetings on one day the logged one is known after a restart, 
 test('a meeting that was reported in other words outside the app is known by its times, and a day is asked for them once', async () => run({ noTimes: true, held: {
   [days[0]]: [row(102, '10:00', '11:00', 'Open points')], [days[1]]: [row(103, '09:00', '18:00', 'Regular day')], [days[2]]: [row(101, '10:00', '11:00', 'Weekly status')]
 }, meetings: days.slice(0, 4).map(date => meeting(date, '10:00', '11:00', 'Weekly status')) }, async ({ page, get, web }) => {
-  // On the first of a month the copy to the team data asks for that day too.
+  // On the first of a month the copy to Supabase asks for that day too.
   const asked = async () => (await get()).details.filter((date: string) => days.includes(date)).sort()
   const again = async () => {
     await button(page, 'Next month').click()

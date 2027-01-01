@@ -5,6 +5,7 @@ import { editsOf, keepGuesses, rowsOf, wrongRows } from '../../src/ai/rows'
 import { saidAbout } from '../../src/ai/hours'
 import { heardIn, patient, recent, say } from '../../src/ai/say'
 import { lookingText, problemText, REMOVES, toCheck } from '../../src/ai/words'
+import { niceDate } from '../../src/niceDates'
 import { exactForm, sameReports } from '../../src/reportEditRow'
 import { checked, following, joinDays, keepMeetings, keepMoves, newBatch, restOf, review, startAt } from '../../src/smartBatch'
 import type { Route } from '../../src/smartLog'
@@ -67,6 +68,71 @@ test('a length without times is enough, and one time with a length gives the oth
   const late = 'Northwind from 20:00 until midnight'
   expect(made([{ said: late, from: '20:00', to: '24:00' }], late)[0]).toMatchObject({ from: '20:00', to: '23:59' })
   expect(wrong([{ said, from: '22:00', to: '', minutes: 180 }], said)).toContain('do not fit')
+})
+
+test('five hours that an engine puts at 18:59-23:59 are not a minute longer', () => {
+  const said = 'Northwind 5 hours'
+  expect(made([{ said, from: '18:59', to: '23:59' }], said)[0]).toMatchObject({ durationMinutes: 300 })
+})
+
+test('a report until midnight has its whole length, although HRS takes 23:59 for that', () => {
+  const said = 'Northwind from 22 until midnight', until = (more: Partial<StepRow>, words = said) => { const [{ from, to, durationMinutes }] = made([{ said: words, ...more }], words); return from ? `${from}-${to}` : durationMinutes }
+  // An engine writes it in one of these ways, and with a length alone it ends there as well.
+  for (const more of [{ from: '22:00', to: '24:00' }, { from: '22:00', to: '23:59' }, { from: '22:00', to: '', minutes: 120 }, { from: '', to: '24:00', minutes: 120 }, { from: '', to: '23:59', minutes: 120 }]) {
+    expect(until(more), JSON.stringify(more)).toBe('22:00-23:59')
+    // Nobody named the evening, so only the length stays.
+    expect(until(more, 'Northwind 2 hours'), JSON.stringify(more)).toBe(120)
+  }
+  expect(until({ from: '15:00', to: '24:00' }, 'Northwind 9 hours')).toBe(540)
+  // The afternoon ends at six: it lies there with the same length.
+  expect(until({ from: '17:00', to: '24:00' }, 'Northwind in the afternoon, 7 hours')).toBe('11:00-18:00')
+  for (const more of [{ from: '22:00', to: '', minutes: 121 }, { from: '23:59', to: '24:00' }, { from: '', to: '01:00', minutes: 120 }]) expect(wrong([{ said, ...more }], said), JSON.stringify(more)).toContain('do not fit')
+  // An edit of a report that has its times gives both of them to the form.
+  const edited = (more: Partial<StepEdit>, words: string) => { const { from, to, minutes } = editsOf(step({ kind: 'edit', edits: [edit(more)] }), facts, words).requests[0].exact![0]; return `${from}-${to} ${minutes}` }
+  for (const more of [{ from: '22:00', to: '24:00' }, { from: '22:00', minutes: 120 }, { to: '24:00', minutes: 120 }, { to: '23:59', minutes: 120 }]) {
+    expect(edited(more, 'the Acme report of Monday was from 22 until midnight'), JSON.stringify(more)).toBe('22:00-23:59 0')
+    expect(edited(more, 'the Acme report of Monday was 2 hours'), JSON.stringify(more)).toBe('- 120')
+  }
+  expect(edited({ to: '24:00' }, 'the Acme report of Monday was until midnight')).toBe('-23:59 0')
+  // Of this one only the length is known. HRS keeps that, or it has times that came later, and then the form needs both of them.
+  for (const more of [{ from: '22:00', to: '24:00' }, { from: '22:00', minutes: 120 }, { from: '22:00', to: '23:59' }]) expect(edited({ report: 'r3', ...more }, 'Northwind on Tuesday was from 22 until midnight, 2 hours'), JSON.stringify(more)).toBe('22:00-23:59 120')
+})
+
+test('the "and" inside of a length divides nothing: "in the evening an hour and a half of Acme"', () => {
+  const both = (text: string, first: Partial<StepRow>, second: Partial<StepRow>, own: string, on = [text, own]) => on.map(said => made([{ from: '09:00', to: '12:00', ...first, said: said === text ? text : 'Northwind' }, { ...second, said }], text).filter(({ routeId }) => routeId !== 'r-103').map(({ from, to, durationMinutes }) => from ? `${from}-${to}` : durationMinutes).pop())
+  const north = { task: 't3' }, acme = { task: 't1' }, waves = { task: 't4' }
+  for (const [length, to] of [['an hour and a half', '20:30'], ['two and a half hours', '21:30'], ['an hour and a quarter', '20:15'], ['2 hours and a half', '21:30'], ['an hour and half', '20:30'], ['an hour and 20 minutes', '20:20'], ['two hours', '21:00']])
+    expect(both(`Northwind three hours and in the evening ${length} of Acme`, north, { ...acme, from: '19:00', to }, 'Acme'), length).toEqual([`19:00-${to}`, `19:00-${to}`])
+  for (const [length, to] of [['שעה וחצי', '20:30'], ['שעתיים וחצי', '21:30'], ['שעה ורבע', '20:15'], ['3 וחצי שעות', '22:30'], ['שעה ושלושת רבעי', '20:45'], ['שעה ועשרים דקות', '20:20'], ['שעתיים', '21:00']])
+    expect(both(`Northwind שלוש שעות ובערב ${length} של גלים`, north, { ...waves, from: '19:00', to }, 'גלים'), length).toEqual([`19:00-${to}`, `19:00-${to}`])
+  // A second length is one of the next report, and the evening of the first one is not its own.
+  for (const text of ['Northwind in the evening for an hour and half an hour of Acme', 'Northwind in the evening for an hour and a half hour of Acme', 'Northwind in the evening for an hour and 30 minutes of Acme', 'Northwind in the evening for an hour and a quarter of an hour of Acme'])
+    expect(both(text, { ...north, from: '19:00', to: '20:00' }, { ...acme, from: '20:00', to: '20:30' }, 'Acme'), text).toEqual([30, 30])
+  expect(both('Northwind בערב שעה וחצי שעה גלים', { ...north, from: '19:00', to: '20:00' }, { ...waves, from: '20:00', to: '20:30' }, 'גלים')).toEqual([30, 30])
+})
+
+test('midnight is the end of the day, also when it is written as 00:00, as HRS does', () => {
+  const said = 'Northwind from 22 until midnight'
+  for (const more of [{ from: '22:00', to: '00:00' }, { from: '', to: '00:00', minutes: 120 }, { from: '22:00', to: '00:00', minutes: 120 }]) {
+    expect(wrong([{ said, ...more }], said), JSON.stringify(more)).toBe('')
+    expect(made([{ said, ...more }], said)[0], JSON.stringify(more)).toMatchObject({ from: '22:00', to: '23:59' })
+  }
+  // The same change of a report that ends at midnight, as HRS writes it and as the app does.
+  const { ctx, ...rest } = source(), changed = (end: string, words: string, more: Partial<StepEdit>) => {
+    const on = writeFacts({ ...rest, ctx, months: { '2026-12': [{ date: '2026-12-21', target: 540, holiday: false, reports: [report('2026-12-21', 0, 101, '22:00', end, end === '00:00' ? 120 : 119, 'Release')] }] } })
+    const { rows: [moved], requests } = editsOf(step({ kind: 'edit', edits: [edit(more)] }), on, words), { from, to, minutes } = requests[0]?.exact![0] ?? { ...moved, minutes: moved.durationMinutes ?? 0 }
+    return from || to ? `${from}-${to}` : minutes
+  }
+  for (const end of ['00:00', '23:59']) {
+    expect(changed(end, 'the Acme report of Monday was until midnight', { to: '00:00' }), end).toBe('-23:59')
+    // It was in the evening before, so it stays there.
+    expect(changed(end, 'the Acme report of Monday was 3 hours', { from: '21:00', to: '24:00' }), end).toBe('21:00-23:59')
+    expect(changed(end, 'move the Acme report of Monday to Sunday', { date: '2026-12-20' }), end).toBe('22:00-23:59')
+  }
+  for (const end of ['00:00', '23:59']) {
+    const on = writeFacts({ ...rest, ctx, months: { '2026-12': [{ date: '2026-12-21', target: 540, holiday: false, reports: [report('2026-12-21', 0, 101, '22:00', end, end === '00:00' ? 120 : 119, 'Release')] }] } })
+    for (const words of ['Acme design on Tuesday like on Monday', 'Acme design on Tuesday, same as Monday']) expect(made([{ date: '2026-12-22', task: 't1', from: '22:00', to: '24:00', said: words }], words, on)[0], `${words}, ${end}`).toMatchObject({ from: '22:00', to: '23:59' })
+  }
 })
 
 test('hours that nobody said are on a quarter of an hour between nine and six', () => {
@@ -243,6 +309,15 @@ test('after six an engine keeps only what somebody named, however full the day i
   for (const said of ['Northwind 3 hours, will add details later', 'Northwind 3 hours, dashboard for late payments', 'Northwind 3 hours, end of day report', 'Northwind 3 hours, the overnight job failed', 'Northwind 3 hours, overtime calculation',
     'נורת\'ווינד 3 שעות, סניף מערב', 'נורת\'ווינד 3 שעות, דוח סוף יום']) open(said)
   for (const said of ['Northwind 3 hours, worked late', 'worked late yesterday, Northwind 3 hours', 'Northwind 3 hours at the end of the day', 'Northwind 3 hours overtime', 'נורת\'ווינד 3 שעות בסוף היום', 'נורת\'ווינד 3 שעות מאוחר', 'נורת\'ווינד 3 שעות, מהערב']) stay(said, '18:00-21:00')
+  // The evening by what people do at home, and the early morning too.
+  for (const said of ['Northwind 3 hours after dinner', 'after supper Northwind 3 hours', 'Northwind 3 hours before dinner', 'Northwind 3 hours before bed', 'Northwind 3 hours before I went to sleep', 'after the kids went to sleep Northwind 3 hours', 'Northwind 3 hours when my kids were already asleep',
+    'Northwind 3 hours, once the children were in bed', 'Northwind 3 hours after putting the baby to bed', 'נורת\'ווינד 3 שעות אחרי ארוחת ערב', 'ואחרי ארוחת הערב נורת\'ווינד 3 שעות', 'נורת\'ווינד 3 שעות לעת ערב', 'נורת\'ווינד 3 שעות לפני השינה', 'נורת\'ווינד 3 שעות לפני שהלכתי לישון',
+    'אחרי שהילדים נרדמו נורת\'ווינד 3 שעות', 'נורת\'ווינד 3 שעות כשהילדים כבר ישנו', 'לאחר שהקטנים הלכו לישון נורת\'ווינד 3 שעות']) stay(said, '18:00-21:00')
+  for (const said of ['Northwind 2 hours before breakfast', 'נורת\'ווינד שעתיים לפני ארוחת בוקר']) stay(said, '06:00-08:00')
+  // The same words can be about the work.
+  for (const said of ['Northwind 3 hours, ordered dinner for the team', 'Northwind 3 hours, dinner module', 'Northwind 3 hours, after that the server went to sleep', 'Northwind 3 hours, a bug when the tablet was asleep', 'Northwind 3 hours, hospital beds', 'נורת\'ווינד 3 שעות, הזמנת ארוחת ערב לצוות', 'נורת\'ווינד 3 שעות, מצב שינה',
+    'נורת\'ווינד 3 שעות, גיבוי לפני שינוי הגרסה', 'נורת\'ווינד 3 שעות, אתר לילדים']) open(said)
+  for (const said of ['Northwind 2 hours, breakfast for the team', 'נורת\'ווינד שעתיים, הזמנת ארוחת בוקר']) open(said, '06:00-08:00')
   // "As usual" says something about the evening only when a report was there in the evening.
   for (const said of ['Northwind 3 hours, support as usual', 'נורת\'ווינד 3 שעות, תמיכה כרגיל', 'Northwind 3 hours, copy the data of November']) open(said)
   stay('Northwind 3 hours as usual', '18:00-21:00', { earlier: [{ from: '18:00', to: '20:00' }] })
@@ -384,6 +459,233 @@ test('every report has the hours of its own words, and an hour is no count of wh
   for (const said of ['Northwind 3 hours, updated Postgres to 18', 'Northwind 3 hours, fixed the upgrade to 18']) expect(times(said, [[said, '18:00-21:00']]), said).toEqual([180])
 })
 
+/** Several reports in one text. tasks: the word for each of them, with its customer and its task. */
+const evenings = (tasks = ['Acme', 'Orchid', 'Globex', 'גלים', 'לביא'].map(name => [name, name, 'Support'])) => {
+  const names = tasks.map(([name]) => name), several = tasks.map(([, customer, task], i) => route(101 + i, customer, 'Portal', task)), wrong: string[] = []
+  /** "Acme 17-20, Orchid 3h@22": the times of every report, or a length alone, for which the app finds a time. Without a day it is the 23rd. */
+  const read = (list: string) => list ? list.split(', ').map(one => {
+    const [name, at, day = '23'] = one.split(/[ @]/), [from, to] = at.split('-').map(hour => hour.includes(':') ? hour : `${hour.padStart(2, '0')}:00`), i = names.indexOf(name)
+    return { name: tasks[i][1], i, date: `2026-12-${day}`, from, to, says: `${name} ${to ? `${from}-${to}` : `${parseInt(at) * 60}`} ${day}` }
+  }) : []
+  /** The last line is the message now, and draft was there before it. cuts: the words that an engine copied for each report. Without them it is tried with the whole text for every one, with the name and with nothing. */
+  const check = (said: string, engine: string, { wanted = engine, draft = '', cuts }: { wanted?: string; draft?: string; cuts?: string[] } = {}) => {
+    const on = writeFacts({ ...source(read(draft).map(({ i, date, from, to }) => draftRow(date, from, to, `r-${101 + i}`, 'x'))), routes: several, months: { '2026-12': [] } }), message = said.split('\n').pop()!
+    for (const words of cuts ? [cuts] : [...new Set([said, message, ''])].map(text => read(engine).map(({ name }) => text || (message.includes(name) ? name : '')))) {
+      const rows = read(engine).map(({ i, date, from, to }, n) => row({ date, from, to, task: `t${i + 1}`, said: words[n] }))
+      const got = rowsOf(step({ kind: draft ? 'change' : 'report', rows }), on, said).map(({ date, routeId, from, to, durationMinutes }) => `${names[Number(routeId.slice(2)) - 101]} ${from ? `${from}-${to}` : durationMinutes} ${date.slice(8)}`)
+      if (got.sort().join(', ') !== read(wanted).map(({ says }) => says).sort().join(', ')) wrong.push(`${said} · ${words.join(' | ')} · ${got.join(', ')}`)
+    }
+  }
+  return { check, wrong }
+}
+
+test('an evening that was said for several reports is the one of each of them, and of no other report', () => {
+  const { check, wrong } = evenings()
+  // One hour for all of them. It is where the first one begins, so the third one does not lose it either.
+  check('Acme and Orchid at 17, 3 hours each', 'Acme 17-20, Orchid 20-23')
+  check('גלים ולביא ב-17, 3 שעות כל אחד', 'גלים 17-20, לביא 20-23')
+  check('Acme and Orchid from 17, an hour each', 'Acme 17-18, Orchid 18-19')
+  check('גלים ולביא מ-17, שעה כל אחד', 'גלים 17-18, לביא 18-19')
+  check('Acme 3 hours and Orchid 3 hours, both at 17', 'Acme 17-20, Orchid 20-23')
+  check('Acme and Orchid at 14, 3 hours each', 'Acme 14-17, Orchid 17-20')
+  check('From 17 Acme 2 hours, Orchid an hour and Globex an hour', 'Acme 17-19, Orchid 19-20, Globex 20-21')
+  check('מ-17 גלים שעתיים, לביא שעה ו-Globex שעה', 'גלים 17-19, לביא 19-20, Globex 20-21')
+  check('in the evening Acme 2 hours, Orchid an hour, Globex an hour', 'Acme 18-20, Orchid 20-21, Globex 21-22')
+  check('בערב גלים שעתיים, לביא שעה, Globex שעה', 'גלים 18-20, לביא 20-21, Globex 21-22')
+  check('Acme in the evening for 2 hours, then Orchid an hour, then Globex an hour', 'Acme 18-20, Orchid 20-21, Globex 21-22')
+  check('Acme from 17 for 2 hours, then Orchid an hour and Globex an hour', 'Acme 17-19, Orchid 19-20, Globex 20-21')
+  check('גלים מ-17 שעתיים, ואז לביא שעה ו-Globex שעה', 'גלים 17-19, לביא 19-20, Globex 20-21')
+  check('Acme and Orchid at 17, 2 hours each, closed 7 tickets', 'Acme 17-19, Orchid 19-21')
+  // Some of them are still inside of the day.
+  check('At 16, Acme an hour, Orchid an hour and Globex 2 hours', 'Acme 16-17, Orchid 17-18, Globex 18-20')
+  check('ב-16, גלים שעה, לביא שעה ו-Globex שעתיים', 'גלים 16-17, לביא 17-18, Globex 18-20')
+  check('Acme, Orchid and Globex at 16, an hour each', 'Acme 16-17, Orchid 17-18, Globex 18-19')
+  check('Acme 3 hours, Orchid 3 hours\nMove both to 17', 'Acme 17-20, Orchid 20-23', { draft: 'Acme 9-12, Orchid 12-15' })
+  check('גלים 3 שעות, לביא 3 שעות\nתזיז את שניהם ל-17', 'גלים 17-20, לביא 20-23', { draft: 'גלים 9-12, לביא 12-15' })
+  check('Acme 3 hours\nfrom 17 Acme 3 hours and Orchid 2 hours', 'Acme 17-20, Orchid 20-22', { draft: 'Acme 9-12' })
+  check('Acme from 17 for 2 hours\nadd Orchid at 19, 2 hours', 'Acme 17-19, Orchid 19-21', { draft: 'Acme 17-19' })
+  // An engine can copy the hour for one of them alone, and the words of one for the other as well.
+  check('Acme and Orchid at 17, 3 hours each', 'Acme 17-20, Orchid 20-23', { cuts: ['Acme and Orchid at 17', 'Orchid at 17, 3 hours each'] })
+  check('Acme 3 hours and Orchid 3 hours, both at 17', 'Acme 17-20, Orchid 20-23', { cuts: ['Acme 3 hours', 'Orchid 3 hours, both at 17'] })
+  check('Acme from 17 for 2 hours, then Orchid an hour and Globex an hour', 'Acme 17-19, Orchid 19-20, Globex 20-21', { cuts: ['Acme from 17 for 2 hours', 'then Orchid an hour', 'Globex an hour'] })
+  check('Acme an hour, Globex an hour, Orchid 2 hours, all in the evening', 'Acme 18-19, Globex 19-20, Orchid 20-22', { cuts: ['Acme an hour', 'Globex an hour', 'Orchid 2 hours, all in the evening'] })
+  // They were in the evening before, and only take longer now or begin elsewhere. The first of them was in it, too.
+  for (const longer of ['Acme was 3 hours and Orchid 2 hours', 'make both an hour longer']) check(`Acme from 17 for 2 hours, then Orchid for an hour\n${longer}`, 'Acme 17-20, Orchid 20-22', { draft: 'Acme 17-19, Orchid 19-20' })
+  for (const longer of ['גלים היה 3 שעות ולביא שעתיים', 'תאריך את שניהם בשעה']) check(`גלים מ-17 שעתיים ואז לביא שעה\n${longer}`, 'גלים 17-20, לביא 20-22', { draft: 'גלים 17-19, לביא 19-20' })
+  check('From 17 Acme an hour, Orchid 2 hours\nmake Acme 2 hours', 'Acme 17-19, Orchid 19-21', { draft: 'Acme 17-18, Orchid 18-20' })
+  check('מ-17 גלים שעה, לביא שעה, Globex שעה\nגלים היה שעתיים', 'גלים 17-19, לביא 19-20, Globex 20-21', { draft: 'גלים 17-18, לביא 18-19, Globex 19-20' })
+  check('From 17 Acme 2 hours, Orchid an hour\nswap them', 'Orchid 17-18, Acme 18-20', { draft: 'Acme 17-19, Orchid 19-20' })
+  check('Acme 17-19, Orchid 20-21\nboth took an hour longer', 'Acme 17-20, Orchid 21-23', { draft: 'Acme 17-19, Orchid 20-21' })
+  // The same evening, behind the other one or beside it.
+  for (const at of ['19-21', '17-19']) {
+    check('Acme from 17 for 2 hours, and the same for Orchid', `Acme 17-19, Orchid ${at}`)
+    check('גלים מ-17 שעתיים, ואותו דבר ללביא', `גלים 17-19, לביא ${at}`)
+    check('Acme from 17 for 2 hours\nthe same for Orchid', `Acme 17-19, Orchid ${at}`, { draft: 'Acme 17-19' })
+  }
+  // The hour stands behind the last one, and the first one begins there.
+  check('Acme 2 hours and Orchid 3 hours from 17', 'Acme 17-19, Orchid 19-22')
+  check('שעתיים גלים ו-3 שעות לביא מ-17', 'גלים 17-19, לביא 19-22')
+  check('שעתיים גלים ו-3 שעות, לביא מ-17', 'גלים 17-19, לביא 19-22')
+  check('Acme an hour, Globex an hour and Orchid 3 hours at 17', 'Acme 17-18, Globex 18-19, Orchid 19-22')
+  check('Acme 2 hours and Orchid 3 hours from 17', 'Acme 17-19, Orchid 19-22', { cuts: ['Acme 2 hours', 'Orchid 3 hours from 17'] })
+  // The evening stands behind the work of the day, and is the one of all that come behind it. The nine of "9-18" is no nine in the evening.
+  for (const evening of ['in the evening', 'in the evening,', 'from 19', 'at 19,']) {
+    check(`Acme 9-18, ${evening} Orchid 2 hours and Globex an hour`, 'Acme 9-18, Orchid 19-21, Globex 21-22')
+    check(`Acme 9-18\n${evening} Orchid 2 hours, Globex an hour`, 'Acme 9-18, Orchid 19-21, Globex 21-22', { draft: 'Acme 9-18' })
+  }
+  for (const evening of ['ובערב', 'בערב,', 'מ-19']) {
+    check(`גלים 9-18, ${evening} לביא שעתיים ו-Globex שעה`, 'גלים 9-18, לביא 19-21, Globex 21-22')
+    check(`גלים 8-17\n${evening} לביא שעתיים ו-Globex שעה`, 'גלים 8-17, לביא 19-21, Globex 21-22', { draft: 'גלים 8-17' })
+  }
+  check('Acme 9-18, from 18 Orchid 2 hours and Globex an hour', 'Acme 9-18, Orchid 18-20, Globex 20-21')
+  check('Acme 9-18 and after dinner Orchid 2 hours and Globex an hour', 'Acme 9-18, Orchid 19-21, Globex 21-22')
+  check('גלים 9-18, אחרי שהילדים נרדמו לביא שעתיים ו-Globex שעה', 'גלים 9-18, לביא 19-21, Globex 21-22')
+  check('Acme 9-18 and in the evening, Orchid 2 hours, Globex an hour', 'Acme 9-18, Orchid 19-21, Globex 21-22')
+  check('Acme 9-17, Orchid and Globex at 19, 2 hours each', 'Acme 9-17, Orchid 19-21, Globex 21-23')
+  check('Acme 10-18, Orchid and Globex at 17, an hour each', 'Acme 10-18, Orchid 17-18, Globex 18-19')
+  check('Acme 9-18, in the evening Orchid from 19 to 21 and Globex an hour', 'Acme 9-18, Orchid 19-21, Globex 21-22')
+  check('Acme 9-18, in the evening Orchid 2 hours and the same for Globex', 'Acme 9-18, Orchid 18-20, Globex 20-22')
+  check('Acme 9-17\nIn the evening:\nOrchid 2 hours\nGlobex an hour', 'Acme 9-17, Orchid 18-20, Globex 20-21', { cuts: ['Acme 9-17', 'Orchid 2 hours', 'Globex an hour'] })
+  check('Acme 9-18, in the evening Orchid 2 hours and Globex an hour', 'Acme 9-18, Orchid 19-21, Globex 21-22', { cuts: ['Acme 9-18, in the evening', 'Orchid 2 hours', 'Globex an hour'] })
+  // The engine left a break between them.
+  check('In the evening Acme 2 hours, Orchid an hour and Globex an hour', 'Acme 18-20, Orchid 20:30-21:30, Globex 21:30-22:30')
+  check('Acme 9-18, in the evening Orchid 2 hours and Globex an hour', 'Acme 9-18, Orchid 19-21, Globex 21:15-22:15')
+  check('בערב גלים שעתיים ולביא שעה', 'גלים 18-20, לביא 20:30-21:30')
+  check('מ-17 גלים שעתיים, לביא שעה', 'גלים 17-19, לביא 19:30-20:30')
+  check('Acme from 17 for 2 hours, Orchid an hour', 'Acme 17-19, Orchid 19:30-20:30', { wanted: 'Acme 17-19, Orchid 1h' })
+  // It is not the one of a report in front of it, or of the next one when it is said for a single report.
+  check('Acme 3 hours, Orchid 3 hours, in the evening Globex 2 hours', 'Acme 15-18, Orchid 18-21, Globex 21-23', { wanted: 'Acme 3h, Orchid 3h, Globex 21-23' })
+  check('Acme 9-17, Orchid from 18 for 2 hours, Globex an hour', 'Acme 9-17, Orchid 18-20, Globex 20-21', { wanted: 'Acme 9-17, Orchid 18-20, Globex 1h' })
+  check('Acme 9-17, 18-20 Orchid, Globex an hour', 'Acme 9-17, Orchid 18-20, Globex 20-21', { wanted: 'Acme 9-17, Orchid 18-20, Globex 1h' })
+  check('8-17 Acme, Orchid an hour from 17, Globex an hour', 'Acme 8-17, Orchid 17-18, Globex 18-19', { wanted: 'Acme 8-17, Orchid 17-18, Globex 1h' })
+  check('Acme, 9-18, Orchid 19-21, Globex 2 hours', 'Acme 9-18, Orchid 19-21, Globex 21-23', { wanted: 'Acme 9-18, Orchid 19-21, Globex 2h' })
+  check('Acme 9-17\nin the evening Orchid 2 hours\nGlobex an hour', 'Acme 9-17, Orchid 18-20, Globex 20-21', { wanted: 'Acme 9-17, Orchid 18-20, Globex 1h' })
+  // Everyone has hours of its own, also in front of the name.
+  check('17-19, Acme, 20-22, Orchid', 'Acme 17-19, Orchid 20-22')
+  check('ב-17, גלים, שעתיים, ב-20, לביא, שעתיים', 'גלים 17-19, לביא 20-22')
+  // It was said for one of them. The others stay inside of the day.
+  check('Acme from 17 for 3 hours, Orchid 3 hours', 'Acme 17-20, Orchid 20-23', { wanted: 'Acme 17-20, Orchid 3h' })
+  check('גלים מ-17 3 שעות, לביא 3 שעות', 'גלים 17-20, לביא 20-23', { wanted: 'גלים 17-20, לביא 3h' })
+  check('Acme, from 17, 3 hours, Orchid 3 hours', 'Acme 17-20, Orchid 20-23', { wanted: 'Acme 17-20, Orchid 3h' })
+  check('Acme at 17 for 2 hours, Orchid an hour, Globex an hour', 'Acme 17-19, Orchid 19-20, Globex 20-21', { wanted: 'Acme 17-19, Orchid 1h, Globex 1h' })
+  check('Acme 3 hours, at 17, Orchid 3 hours', 'Acme 17-20, Orchid 20-23', { wanted: 'Acme 17-20, Orchid 3h' })
+  check('Acme, 2 hours, at 17 and Orchid 2 hours', 'Acme 17-19, Orchid 19-21', { wanted: 'Acme 17-19, Orchid 2h' })
+  check('גלים, שעתיים, ב-17 ולביא שעתיים', 'גלים 17-19, לביא 19-21', { wanted: 'גלים 17-19, לביא 2h' })
+  check('Acme at 16 for an hour, Orchid an hour, Globex 2 hours', 'Acme 16-17, Orchid 17-18, Globex 18-20', { wanted: 'Acme 16-17, Orchid 17-18, Globex 2h' })
+  check('Acme 3 hours; Orchid, 2 hours, until 23', 'Acme 17-20, Orchid 21-23', { wanted: 'Acme 3h, Orchid 21-23', cuts: ['Acme 3 hours', 'Orchid, 2 hours, until 23'] })
+  check('Acme 3 hours and Orchid 3 hours from 17', 'Orchid 17-20, Acme 20-23', { wanted: 'Orchid 17-20, Acme 3h' })
+  check('Acme 3 hours and Orchid 3 hours in the evening', 'Acme 17-20, Orchid 20-23', { wanted: 'Acme 3h, Orchid 20-23' })
+  check('call with Dana at 10, Acme 3 hours, Orchid 3 hours', 'Acme 15-18, Orchid 18-21', { wanted: 'Acme 15-18, Orchid 3h' })
+  check('Acme from 15 for 3 hours, and the same for Orchid', 'Acme 15-18, Orchid 18-21', { wanted: 'Acme 15-18, Orchid 3h' })
+  // So do those that only made room for it.
+  for (const said of ['Acme 3 hours, Orchid 3 hours\nmove Acme to 17', 'move Acme to 17']) check(said, 'Acme 17-20, Orchid 20-23', { wanted: 'Acme 17-20, Orchid 3h', draft: 'Acme 9-12, Orchid 12-15', cuts: ['move Acme to 17', ''] })
+  // A report that is added does not go on in the evening of the draft.
+  check('From 17 Acme 2 hours\nadd Orchid 2 hours', 'Acme 17-19, Orchid 19-21', { wanted: 'Acme 17-19, Orchid 2h', draft: 'Acme 17-19' })
+  check('From 17 Acme 2 hours\nmake Acme 3 hours and add Orchid 2 hours', 'Acme 17-20, Orchid 20-22', { wanted: 'Acme 17-20, Orchid 2h', draft: 'Acme 17-19' })
+  check('make it 2 hours, and add 2 hours of Acme', 'Acme 17-19, Acme 19-21', { wanted: 'Acme 17-19, Acme 2h', draft: 'Acme 17-20' })
+  check('Acme 3 hours\nadd Orchid 8 hours at 9', 'Acme 9-12, Orchid 12-20', { wanted: 'Acme 9-12, Orchid 8h', draft: 'Acme 9-12' })
+  // An engine knows who אקמה is, and the app does not.
+  check('From 17 אקמה 2 hours, Orchid an hour', 'Acme 17-19, Orchid 19-20', { cuts: ['From 17 אקמה 2 hours', 'Orchid an hour'] })
+  check('החל מ-17 אקמה שעתיים, לביא שעה', 'Acme 17-19, לביא 19-20', { cuts: ['החל מ-17 אקמה שעתיים', 'לביא שעה'] })
+  check('אקמה from 17 for 3 hours, Orchid 3 hours', 'Acme 17-20, Orchid 20-23', { wanted: 'Acme 17-20, Orchid 3h', cuts: ['אקמה from 17 for 3 hours', 'Orchid 3 hours'] })
+  for (const said of ['Orchid ב-17 3 שעות ואקמה 3 שעות', 'Orchid from 17 for 3 hours, אקמה 3 hours']) check(said, 'Orchid 17-20, Acme 20-23', { wanted: 'Orchid 17-20, Acme 3h', cuts: [said, said] })
+  check('move Acme to 17', 'Acme 17-20, Orchid 20-23', { wanted: 'Acme 17-20, Orchid 3h', draft: 'Acme 9-12, Orchid 12-15' })
+  expect(wrong).toEqual([])
+})
+
+test('the end of a sentence and a sign divide the words of two reports as a comma does', () => {
+  const { check, wrong } = evenings()
+  for (const between of ['. ', '.\n', '! ', '... ', ' - ', ' – ', ' + ', ' / ']) {
+    // It was said for one of them.
+    check(`Acme from 17 for 3 hours${between}Orchid 3 hours`, 'Acme 17-20, Orchid 20-23', { wanted: 'Acme 17-20, Orchid 3h' })
+    check(`Orchid 3 hours${between}Acme from 17 for 3 hours`, 'Acme 17-20, Orchid 20-23', { wanted: 'Acme 17-20, Orchid 3h' })
+    check(`גלים מ-17 3 שעות${between}לביא 3 שעות`, 'גלים 17-20, לביא 20-23', { wanted: 'גלים 17-20, לביא 3h' })
+    check(`לביא 3 שעות${between}בערב גלים שעתיים`, 'גלים 18-20, לביא 20-23', { wanted: 'גלים 18-20, לביא 3h' })
+    // Everyone has its own, or it was said for all of them.
+    check(`Acme 17 - 19${between}Orchid 19 - 21`, 'Acme 17-19, Orchid 19-21')
+    check(`Acme from 17 for 2 hours${between}then Orchid 2 hours`, 'Acme 17-19, Orchid 19-21')
+    check(`From 17 Acme 2 hours${between}Orchid 2 hours`, 'Acme 17-19, Orchid 19-21')
+    check(`Acme 9-17${between}in the evening: Orchid 2 hours, Globex an hour`, 'Acme 9-17, Orchid 18-20, Globex 20-21')
+    check(`Acme 2 hours${between}Orchid 2 hours${between}both in the evening`, 'Acme 18-20, Orchid 20-22')
+    check(`גלים שעתיים${between}לביא שעתיים${between}הכל בערב`, 'גלים 18-20, לביא 20-22')
+  }
+  check('Acme 2 hours, Orchid 2 hours. All in the evening.', 'Acme 18-20, Orchid 20-22')
+  check('Acme 2 hours, Orchid 2 hours. In the evening.', 'Acme 18-20, Orchid 20-22')
+  check('Acme / Orchid - from 17 - 2 hours each', 'Acme 17-19, Orchid 19-21')
+  check('היום 3 שעות גלים בערב ושעתיים לביא', 'גלים 19-22, לביא 22-24', { wanted: 'גלים 19-22, לביא 2h' })
+  // A sentence without a customer is about what stands in front of it.
+  check('Acme 3 hours. Started at 17. Orchid 3 hours.', 'Acme 17-20, Orchid 20-23', { wanted: 'Acme 17-20, Orchid 3h' })
+  check('Acme 2 hours\nOrchid 2 hours. In the evening.', 'Orchid 18-20, Acme 20-22', { wanted: 'Orchid 18-20, Acme 2h' })
+  // Only what goes on in the same sentence, or behind a colon, is in that evening.
+  check('Acme 9-17. In the evening Orchid 2 hours. Globex an hour.', 'Acme 9-17, Orchid 18-20, Globex 20-21', { wanted: 'Acme 9-17, Orchid 18-20, Globex 1h' })
+  check('Acme 9-17. In the evening: Orchid 2 hours. Globex an hour.', 'Acme 9-17, Orchid 18-20, Globex 20-21')
+  // No end of a sentence, and no sign between two reports.
+  check('At 5 p.m. Acme 2 hours, Orchid 2 hours', 'Acme 17-19, Orchid 19-21')
+  check('Acme 3 hrs. from 17, Orchid 3 hrs.', 'Acme 17-20, Orchid 20-23', { wanted: 'Acme 17-20, Orchid 3h' })
+  check('Acme for approx. 3 hours from 17, Orchid 3 hours', 'Acme 17-20, Orchid 20-23', { wanted: 'Acme 17-20, Orchid 3h' })
+  check('Acme 17 - 19 - Orchid 2 hours', 'Acme 17-19, Orchid 19-21', { wanted: 'Acme 17-19, Orchid 2h' })
+  check('Acme 2 hours from 17 - 2 hours of Orchid', 'Acme 17-19, Orchid 19-21', { wanted: 'Acme 17-19, Orchid 2h' })
+  check('2 שעות גלים מ-17 - 2 שעות לביא', 'גלים 17-19, לביא 19-21', { wanted: 'גלים 17-19, לביא 2h' })
+  check('Acme - from 17 - 3 hours, Orchid - 3 hours', 'Acme 17-20, Orchid 20-23', { wanted: 'Acme 17-20, Orchid 3h' })
+  expect(wrong).toEqual([])
+})
+
+test('the evening of one task or of one day is not the one of the next, also when both are of one customer', () => {
+  const { check, wrong } = evenings([['Design', 'Acme', 'Design'], ['Support', 'Acme', 'Support'], ['Orchid', 'Orchid', 'Migration'], ['עיצוב', 'גלים', 'עיצוב'], ['תמיכה', 'גלים', 'תמיכה']])
+  // It was said for one of the two tasks.
+  check('Acme design from 17 for 3 hours, support 3 hours', 'Design 17-20, Support 20-23', { wanted: 'Design 17-20, Support 3h' })
+  check('Acme design from 17 for 3 hours\nAcme support 3 hours', 'Design 17-20, Support 20-23', { wanted: 'Design 17-20, Support 3h' })
+  check('Acme design from 17 for 3 hours and support 3 hours', 'Design 17-20, Support 20-23', { wanted: 'Design 17-20, Support 3h' })
+  check('Acme support 3 hours, in the evening design 2 hours', 'Design 18-20, Support 20-23', { wanted: 'Design 18-20, Support 3h' })
+  check('Acme: design in the evening 2 hours, support 3 hours', 'Design 18-20, Support 20-23', { wanted: 'Design 18-20, Support 3h' })
+  check('גלים עיצוב מ-17 3 שעות, תמיכה 3 שעות', 'עיצוב 17-20, תמיכה 20-23', { wanted: 'עיצוב 17-20, תמיכה 3h' })
+  check('גלים תמיכה 3 שעות, בערב עיצוב שעתיים', 'עיצוב 18-20, תמיכה 20-23', { wanted: 'עיצוב 18-20, תמיכה 3h' })
+  check('Acme support from 17 for 2 hours, talked about the design, design 2 hours', 'Support 17-19, Design 19-21', { wanted: 'Support 17-19, Design 2h' })
+  // An engine took the hour for the other one. The one that the words give it to keeps it.
+  check('Acme design 9-12, support 12-14\nmove support to 17', 'Support 17-19, Design 19-22', { wanted: 'Support 17-19, Design 3h', draft: 'Design 9-12, Support 12-14' })
+  check('Acme design 9-12\nmove the design to 17 and add support 2 hours', 'Design 17-20, Support 20-22', { wanted: 'Design 17-20, Support 2h', draft: 'Design 9-12' })
+  // It was said for both of them.
+  check('Acme from 17: design 2 hours, support 2 hours', 'Design 17-19, Support 19-21')
+  check('In the evening Acme design 2 hours, support 2 hours', 'Design 18-20, Support 20-22')
+  check('Acme design and support from 17, 2 hours each', 'Design 17-19, Support 19-21')
+  check('Acme design 2 hours, support 2 hours, both in the evening', 'Design 18-20, Support 20-22')
+  check('Acme design from 17 for 2 hours, then support 2 hours', 'Design 17-19, Support 19-21')
+  check('Orchid 9-17, in the evening Acme design 2 hours and support an hour', 'Orchid 9-17, Design 18-20, Support 20-21')
+  check('גלים: בערב עיצוב שעתיים ותמיכה שעה', 'עיצוב 18-20, תמיכה 20-21')
+  check('מ-17 גלים עיצוב שעתיים, תמיכה שעה', 'עיצוב 17-19, תמיכה 19-20')
+  check('Acme design 17-19, support 19-21', 'Design 17-19, Support 19-21')
+  check('Acme design 9-12, support 12-14\nmove both to 17', 'Design 17-20, Support 20-22', { draft: 'Design 9-12, Support 12-14' })
+  // It was said for one of the two days, however the day is written.
+  for (const [one, two] of [['Tuesday', 'Wednesday'], ['22.12', '23.12'], ['Dec 22', 'Dec 23'], ['Tuesday 22.12', 'Wednesday 23.12'], ['On the 22nd', 'on the 23rd']]) {
+    check(`${one} Acme design 18-20, ${two} Acme design 3 hours`, 'Design 18-20@22, Design 18-21@23', { wanted: 'Design 18-20@22, Design 3h@23' })
+    check(`${one} Acme design from 18 for 2 hours, ${two} 3 hours`, 'Design 18-20@22, Design 18-21@23', { wanted: 'Design 18-20@22, Design 3h@23' })
+    check(`${one}:\nAcme design 18-20\nOrchid 2 hours\n${two}:\nAcme design 3 hours`, 'Design 18-20@22, Orchid 20-22@22, Design 18-21@23', { wanted: 'Design 18-20@22, Orchid 2h@22, Design 3h@23' })
+  }
+  for (const [one, two] of [['ביום שלישי', 'ביום רביעי'], ['22.12', '23.12'], ['ב-22 לחודש', 'ב-23 לחודש'], ['ב-22 בדצמבר', 'ב-23 בדצמבר']]) {
+    check(`${one} גלים עיצוב בערב שעתיים, ${two} גלים עיצוב 3 שעות`, 'עיצוב 18-20@22, עיצוב 18-21@23', { wanted: 'עיצוב 18-20@22, עיצוב 3h@23' })
+    check(`${one} גלים עיצוב 18-20\n${two} גלים עיצוב 3 שעות`, 'עיצוב 18-20@22, עיצוב 18-21@23', { wanted: 'עיצוב 18-20@22, עיצוב 3h@23' })
+  }
+  check('Acme design 18-20 on Tuesday, Orchid 3 hours, support 2 hours on Wednesday', 'Design 18-20@22, Orchid 20-23@22, Support 18-20@23', { wanted: 'Design 18-20@22, Orchid 3h@22, Support 2h@23' })
+  check('Acme Tuesday design 18-20, support 2 hours, Wednesday design 3 hours', 'Design 18-20@22, Support 20-22@22, Design 18-21@23', { wanted: 'Design 18-20@22, Support 2h@22, Design 3h@23' })
+  check('Acme design 18-20 on Tuesday\non Wednesday 3 hours', 'Design 18-20@22, Design 18-21@23', { wanted: 'Design 18-20@22, Design 3h@23', draft: 'Design 18-20@22' })
+  // It was said for each of these days.
+  check('Monday to Wednesday Acme design 17-20', 'Design 17-20@21, Design 17-20@22, Design 17-20@23')
+  check('On Monday and on Tuesday Acme design from 18 for 2 hours', 'Design 18-20@21, Design 18-20@22')
+  check('Acme design from 18 for 2 hours on Monday, Tuesday and Wednesday', 'Design 18-20@21, Design 18-20@22, Design 18-20@23')
+  check('Every day this week in the evening Acme design 2 hours', 'Design 18-20@21, Design 18-20@22, Design 18-20@23')
+  check('Every day this week Acme design 17-20, on Tuesday only 2 hours', 'Design 17-20@21, Design 17-19@22, Design 17-20@23')
+  check('In the evening: Monday Acme design 2 hours, Tuesday Acme design 3 hours', 'Design 18-20@21, Design 18-21@22')
+  check('Acme design from 18: Monday 2 hours, Tuesday 3 hours', 'Design 18-20@21, Design 18-21@22')
+  check('Acme design on Monday 2 hours, on Tuesday 3 hours, both in the evening', 'Design 18-20@21, Design 18-21@22')
+  check('Acme design 18-20 on Monday and the same on Tuesday', 'Design 18-20@21, Design 18-20@22')
+  check('מיום שני עד יום רביעי גלים עיצוב 17-20', 'עיצוב 17-20@21, עיצוב 17-20@22, עיצוב 17-20@23')
+  check('ב-21 וב-22 לחודש גלים עיצוב מ-17 3 שעות', 'עיצוב 17-20@21, עיצוב 17-20@22')
+  check('מה-21 לחודש עד 23 לחודש גלים עיצוב 17-20', 'עיצוב 17-20@21, עיצוב 17-20@22, עיצוב 17-20@23')
+  check('כל יום השבוע גלים עיצוב בערב שעתיים', 'עיצוב 18-20@21, עיצוב 18-20@22, עיצוב 18-20@23')
+  check('21.12 גלים עיצוב 18-20\n22.12 כנ״ל', 'עיצוב 18-20@21, עיצוב 18-20@22')
+  expect(wrong).toEqual([])
+})
+
 test('an evening that was named stays, whatever stands around it', () => {
   type Part = [string, string, string?, Partial<StepRow>?]
   type More = Parameters<typeof rowsOf>[3] & { on?: typeof facts; kind?: Step['kind']; date?: string }
@@ -425,6 +727,30 @@ test('an evening that was named stays, whatever stands around it', () => {
   for (const said of ['Northwind yesterday from noon, 7 hours', 'אתמול מהצהריים 7 שעות גלים', 'Northwind since midday, 7 hours']) stay(said, '12:00-19:00')
 })
 
+test('changes of several reports of one customer do not share their hours: each has those of its task and its day', () => {
+  const many = [...routes, route(105, 'גלים', 'הגירה', 'עיצוב')], { ctx, ...rest } = source()
+  const day = (date: string, ...tasks: number[]) => ({ date, target: 540, holiday: false, reports: tasks.map((task, i) => report(date, i, task, ['09:00', '11:00', '14:00'][i], ['11:00', '14:00', '15:00'][i], [120, 180, 60][i], 'x')) })
+  // r1 design and r2 support on Monday, r3 design on Tuesday, r4 בדיקות and r5 עיצוב on Wednesday.
+  const on = writeFacts({ ...rest, ctx, routes: many, months: { '2026-12': [day('2026-12-21', 101, 102), day('2026-12-22', 101), day('2026-12-23', 104, 105)] } })
+  const at = (said: string, ...edits: [report: string, hours: string, more?: Partial<StepEdit>][]) => {
+    const { requests } = editsOf(step({ kind: 'edit', edits: edits.map(([report, hours, more]) => edit({ report, from: hours.split('-')[0], to: hours.split('-')[1], ...more })) }), on, said)
+    return requests.flatMap(({ exact }) => exact!).map(({ from, to, minutes }) => from || to ? `${from}-${to}` : minutes)
+  }
+  const evening: [string, string][] = [['r1', '18:00-20:00'], ['r2', '20:00-23:00']]
+  for (const said of ['Monday: Acme design was in the evening, 2 hours, Acme support was 3 hours', 'Monday: Acme support was 3 hours, Acme design was in the evening, 2 hours', 'On Monday Acme design was 2 hours in the evening and Acme support 3 hours',
+    'Acme design was in the evening, 2 hours. Acme support was 3 hours', 'Acme design 2 hours, in the evening, Acme support 3 hours', 'Acme: design in the evening, 2 hours, support 3 hours', 'Acme design 18-20\nAcme support 3 hours'])
+    expect(at(said, ...evening), said).toEqual(['18:00-20:00', 180])
+  for (const said of ['ביום רביעי גלים בדיקות היה בערב, שעתיים, גלים עיצוב 3 שעות', 'גלים עיצוב 3 שעות, גלים בדיקות בערב שעתיים'])
+    expect(at(said, ['r4', '18:00-20:00'], ['r5', '20:00-23:00']), said).toEqual(['18:00-20:00', 180])
+  for (const said of ['Acme design on Monday was in the evening, 2 hours, on Tuesday 3 hours', 'Tuesday Acme design 3 hours, Monday Acme design in the evening 2 hours', 'Acme on 21.12 was from 18 to 20, on 22.12 3 hours'])
+    expect(at(said, ['r1', '18:00-20:00'], ['r3', '20:00-23:00']), said).toEqual(['18:00-20:00', 180])
+  // The task that it goes to is one of its own.
+  expect(at('Acme design of Monday goes to triage in the evening, 2 hours, Acme support was 3 hours', ['r1', '18:00-20:00', { task: 't3' }], ['r2', '20:00-23:00'])).toEqual(['18:00-20:00', 180])
+  // What is said about both of them stays, and so do hours that were named, whatever the engine took for the report.
+  for (const said of ['Acme design 2 hours and Acme support 3 hours, both in the evening', 'In the evening: Acme design 2 hours, Acme support 3 hours', 'Acme from 18: design 2 hours, support 3 hours', 'Acme design 18-20, Acme support 20-23',
+    'Acme support 18-20, Acme design 20-23', 'both Acme reports of Monday were in the evening, 2 hours and 3 hours', 'Acme design 2 hours, Acme support 3 hours, in the evening'])
+    expect(at(said, ...evening), said).toEqual(['18:00-20:00', '20:00-23:00'])
+})
 test('the hours of a change in HRS count when they were named anywhere in the request', async () => {
   const at = (said: string, more: Partial<StepEdit>, words = said) => { const { rows, requests } = editsOf(step({ kind: 'edit', edits: [edit(more)] }), facts, said, words), [{ from, to, minutes, loose }] = requests[0]?.exact ?? [{ ...rows[0], minutes: rows[0].durationMinutes ?? 0 }]
     return from || to ? `${from}-${to}${loose ? ' loose' : ''}` : `${minutes}${loose ? ' loose' : ''}` }
@@ -494,6 +820,8 @@ test('a named hour is never taken for something else', () => {
   const half = 'ימים א-ה 8-17 חצי נורת\'ווינד וחצי גלים'
   stay(half, [[half, '08:00-12:30'], [half, '12:30-17:00'], [half, '08:00-12:30', '2026-12-21'], [half, '12:30-17:00', '2026-12-21']])
   for (const said of ['נורת\'ווינד מה-13 לחודש 5 שעות', 'נורת\'ווינד ב-ה 13, 5 שעות', 'נורת\'ווינד מה13 עד ה17, 5 שעות']) expect(times(said, [[said, '17:42-22:42']]), said).toEqual([300])
+  // The day is the heading of a list.
+  for (const day of ['21.12:', '21/12:', 'Dec 21:', 'on the 21st:', 'ה-21:']) expect(times(`${day}\nNorthwind 3 hours`, [['Northwind 3 hours', '18:00-21:00']]), day).toEqual([180])
   // The hours stand in front of the date.
   for (const said of ['Northwind 8-17 Dec 23', 'נורת\'ווינד 8-17, 23 בדצמבר', 'נורת\'ווינד 8-17, 13-17 לחודש', 'Northwind 8h-17h', 'Northwind 8:00h-17:00h', 'Northwind 08:00:00 17:00:00', 'Northwind 8 to 17, Dec 23']) stay(said, [[said, '08:00-17:00']])
   stay('Northwind 7-4 December 23rd', [['Northwind 7-4 December 23rd', '07:00-16:00']])
@@ -864,9 +1192,12 @@ test('a phone that slept asks again when it is back, and a lost connection does 
 test('one short sentence for everything an engine can do', () => {
   expect(problemText('busy', 'claude')).toBe('Claude is busy')
   expect(problemText('key', 'chatgpt')).toBe('ChatGPT needs a new sign-in')
+  expect(problemText('key', 'claude')).toBe('Claude has to be connected again')
+  expect(problemText('program', 'claude')).toBe('Claude cannot use its sign-in on this computer')
+  expect(problemText('withheld', 'gemini')).toBe('Gemini is locked on this computer')
   const query = { about: 'reports' as const, from: '2026-11-01', to: '2026-11-30', versusFrom: '', versusTo: '', customers: [], projects: [], tasks: [], people: [], words: '', by: '' as const, only: '' as const, list: false }
   expect(lookingText([query], '2026-12-27')).toBe('Reading November…')
   expect(lookingText([{ ...query, versusFrom: '2025-10-01', versusTo: '2025-10-31' }], '2026-12-27')).toBe('Reading October 2025 – November…')
-  expect(lookingText([{ ...query, from: '2026-12-20', to: '2026-12-20' }], '2026-12-27')).toBe('Reading Sun 20 Dec…')
+  expect(lookingText([{ ...query, from: '2026-12-20', to: '2026-12-20' }], '2026-12-27')).toBe(`Reading ${niceDate('2026-12-20')}…`)
   expect(lookingText([{ ...query, about: 'caps', from: '', to: '' }], '2026-12-27')).toBe('Reading the hour budgets…')
 })

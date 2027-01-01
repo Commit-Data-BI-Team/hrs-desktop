@@ -96,7 +96,7 @@ test('with Reduce Motion on, nothing moves', async () => {
       return new Promise<string[]>(done => requestAnimationFrame(() => done(document.getAnimations().map(move =>
         `${(move as CSSAnimation).animationName ?? (move as CSSTransition).transitionProperty} ${((move.effect as KeyframeEffect).target as Element).className}`))))
     }, selector)
-    for (const target of ['[aria-label="Open Smart Log"]', '[aria-label="Previous month"]', '#tray-tab-reports', '#tray-tab-log', '[aria-label="Manual report"]']) {
+    for (const target of ['[aria-label="Open Smart Log"]', '[aria-label="Previous month"]', '#tray-tab-settings', '#tray-tab-log', '[aria-label="Manual report"]']) {
       const moved = (await act(target)).filter(move => /tu-|transform|height/.test(move))
       expect(moved, target).toEqual([])
     }

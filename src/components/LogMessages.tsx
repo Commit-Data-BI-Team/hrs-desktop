@@ -24,13 +24,13 @@ type DraftProps = {
   onDiscard: () => void
 }
 
-/** What somebody was writing before another sign-in is gone. */
-export function GoneNote({ why, onSeen }: { why: string; onSeen: () => void }) {
+/** What a person has to know, whatever is open below it. Without `onSeen` it goes by itself, when it is no longer true. */
+export function KnowNote({ text, onSeen }: { text: string; onSeen?: () => void }) {
   return (
     <div className="log-messages tu" data-glide>
       <div className="tu-note is-warn tu-row" role="alert">
-        <span>{why}</span>
-        <button type="button" className="tu-link is-quiet tu-end" onClick={onSeen}>OK</button>
+        <span>{text}</span>
+        {onSeen && <button type="button" className="tu-link is-quiet tu-end" onClick={onSeen}>OK</button>}
       </div>
     </div>
   )

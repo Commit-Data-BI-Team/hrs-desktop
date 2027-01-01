@@ -1,0 +1,112 @@
+/* Work on a page of Botti: the days with the line of each matter beside them, and matters with their days on one time axis. */
+.bw-time, .bw-matters { container: work / inline-size; }
+
+/* The lines beside the days. Every line of the list draws its own piece from edge to edge, so nothing has to be measured. */
+.bw-time > * { --lane-room: 12px; --dot: 18px; --text: calc(var(--lanes) * var(--lane-room) + 8px); }
+.bw-time :is(h4, .bw-step, .bw-edge) { position: relative; padding-inline-start: var(--text); }
+.bw-lanes { position: absolute; inset: 0 auto 0 0; width: var(--text); pointer-events: none; }
+.bw-lanes > * { --line: color-mix(in srgb, var(--bo) 85%, var(--tu-card)); position: absolute; left: calc(var(--lane) * var(--lane-room)); }
+.bw-lanes > i { top: 0; bottom: 0; width: 2px; margin-left: 3px; background: var(--line); }
+.bw-lanes > .is-above { bottom: auto; height: var(--dot); }
+.bw-lanes > .is-below { top: var(--dot); }
+.bw-lanes > .bw-dot { top: calc(var(--dot) - 4px); width: 8px; height: 8px; margin: 0; border-radius: 50%; background: linear-gradient(var(--line), var(--line)) var(--tu-card); }
+/* A matter that came out of another one: its line comes down and turns into the dot of that one. */
+.bw-lanes > .bw-turn { bottom: auto; height: calc(var(--dot) + 1px); border: 0 solid var(--line); border-bottom-width: 2px; background: none; }
+.bw-lanes > .bw-turn.is-right { left: calc(var(--into) * var(--lane-room) + 1px); width: calc((var(--lane) - var(--into)) * var(--lane-room) + 1px); border-right-width: 2px; border-bottom-right-radius: 10px; }
+.bw-lanes > .bw-turn.is-left { width: calc((var(--into) - var(--lane)) * var(--lane-room) + 1px); border-left-width: 2px; border-bottom-left-radius: 10px; }
+.bw-lanes > .bw-dot, .bw-time.is-lit .bw-lanes > * { --line: var(--bo); }
+.bw-time.is-lit .bw-lanes > .is-back { --line: color-mix(in srgb, var(--bo) 28%, var(--tu-card)); }
+/* Over the edge of what is shown the lines fade. */
+.bw-lanes.is-first { mask-image: linear-gradient(transparent, #000); }
+.bw-lanes.is-last { mask-image: linear-gradient(#000, transparent); }
+.bw-edge { height: 18px; }
+
+.bw-time .bw-day > h4 { height: 30px; padding-bottom: 0; padding-inline-end: var(--tu-end-room); font-weight: 400; }
+.bw-time .bw-day + .bw-day > h4 { height: 44px; padding-top: 14px; }
+.bw-step > .tu-open { min-height: 36px; padding-block: 9px; line-height: 18px; align-items: flex-start; }
+.bw-step > .tu-open > .tu-chevron { margin-top: 6px; }
+.bw-silent { gap: 8px; min-height: 36px; padding-block: 9px; padding-inline-end: var(--tu-end-room); line-height: 18px; }
+.bw-whose { flex-shrink: 0; max-width: 40%; margin-left: auto; }
+.bw-step .bw-whose + .tu-num { min-width: 36px; margin-inline-start: 0; text-align: end; }
+:is(.bw-step, h4).is-back > :not(.bw-lanes) { opacity: 0.45; }
+.bw-earlier { margin-inline-start: calc(var(--text) - 2px); }
+/* A line that another one leads to has some air above it. An open line shows its whole name. */
+:is(.bw-step, .bw-matter), :is(.bw-step, .bw-matter) > .tu-open { scroll-margin-block: 10px; }
+:is(.bw-step, .bw-matter) > [aria-expanded='true'] > .tu-name:first-child { white-space: normal; overflow-wrap: anywhere; }
+
+/* In a narrow place, such as a phone, a line has two rows: what was done, and whose it is. */
+@container work (max-width: 28em) {
+  .bw-step > :is(.tu-open, .bw-silent) { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 8px; }
+  .bw-step > .bw-silent { grid-template-columns: minmax(0, 1fr) auto; }
+  .bw-step bdi { justify-self: start; max-width: 100%; }
+  .bw-step .bw-whose { grid-area: 2 / 1; margin: 0; font-size: 11px; }
+}
+/* Half a card has no room for the lines, so only the dots are left, and a name takes a second row before it is cut. */
+@container work (max-width: 17em) {
+  .bw-time > * { --text: 16px; }
+  .bw-lanes > :not(.bw-dot), .bw-edge { display: none; }
+  .bw-lanes > .bw-dot { left: 0; }
+  :is(.bw-step, .bw-matter) > * > .tu-name:first-child { display: -webkit-box; overflow-wrap: anywhere; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  :is(.bw-step, .bw-matter) > [aria-expanded='true'] > .tu-name:first-child { -webkit-line-clamp: none; }
+}
+
+/* The matters, each with its days on the same time axis. */
+.bw-axis { position: relative; height: 18px; margin-inline-end: var(--tu-end-room); }
+.bw-axis > span { position: absolute; }
+/* In half a card there is room for fewer names. */
+.bw-axis.is-narrow { display: none; }
+@container work (max-width: 20em) { .bw-axis { display: none; } .bw-axis.is-narrow { display: block; } }
+.bw-matter > .tu-open { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 8px; align-items: start; padding-block: 9px; line-height: 18px; }
+.bw-matter .tu-chevron { grid-area: 1 / 3; margin-top: 6px; }
+.bw-matter .tu-num { text-align: end; }
+.bw-matter bdi { justify-self: start; max-width: 100%; }
+.bw-matters > .tu-link { margin-top: 4px; }
+.bw-strip { grid-column: 1 / 3; position: relative; height: 10px; margin-top: 6px; }
+.bw-strip > i { position: absolute; top: 0; bottom: 0; }
+.bw-tick { width: 1px; background: var(--tu-line); }
+.bw-strip > .bw-span { top: 4px; bottom: 4px; background: var(--bo); opacity: 0.4; }
+.bw-mark { width: max(3px, calc(var(--day) - 1px)); border-radius: 2px; background: var(--bo); }
+.bw-matters > h4.tu-muted { margin-top: var(--tu-gap-field); padding-bottom: 0; font-weight: 400; }
+
+/* The story of one matter: names and days on the left, what was done, and the hours. */
+.bw-story { display: grid; grid-template-columns: max-content minmax(0, 1fr) auto; gap: var(--tu-gap-field) 10px; min-width: 0; padding: 4px var(--tu-end-room) 16px 0; line-height: 1.5; }
+.bw-story > * { grid-column: 1 / -1; }
+.bw-story :is(dl, ol, .bw-line) { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+.bw-story :is(dl, ol) { row-gap: var(--tu-gap-line); }
+.bw-line { align-items: baseline; }
+.bw-line > .tu-num:last-child { text-align: end; }
+.bw-line.is-this > .tu-link { color: var(--ink) !important; }
+.bw-line p { width: fit-content; max-width: 100%; overflow-wrap: anywhere; text-wrap: pretty; }
+.bw-story > div:first-child > p { text-wrap: balance; }
+.bw-line small { display: block; font-size: 11px; }
+.bw-line .tu-link { min-width: 0; max-width: 100%; min-height: 0; margin-block: -3px; padding-block: 3px; }
+/* Nothing stands at its end, so it may be as wide as the line above. */
+.bw-do { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-inline-end: calc(-1 * var(--tu-end-room)); white-space: nowrap; }
+/* In a narrow place, such as a phone or half a card, the day stands above what was done. */
+:is(.bw-step, .bw-matter):has(> .bw-story) { container: story / inline-size; }
+@container story (max-width: 24em) {
+  .bw-story .bw-line { grid-template-columns: 6em minmax(0, 1fr); column-gap: 10px; }
+  .bw-story ol > .bw-line { grid-template-columns: minmax(0, 1fr) auto; }
+  .bw-story ol > .bw-line > div { grid-area: 2 / 1 / auto / 3; }
+  .bw-story ol > .bw-line.is-more > div { grid-area: 1 / 1; }
+  .bw-story ol > .bw-line.is-more > span:first-child { display: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bw-story { animation: tu-fade 240ms var(--tu-ease); }
+}
+
+/* A phone: larger letters, and room for a finger. */
+[data-shell='web'] .bw-time > * { --lane-room: 10px; --dot: 19px; }
+[data-shell='web'] .bw-time.is-single > * { --dot: 22px; }
+[data-shell='web'] .bw-time .bw-day > h4 { height: 34px; }
+[data-shell='web'] .bw-time .bw-day + .bw-day > h4 { height: 48px; }
+[data-shell='web'] .bw-step > :is(.tu-open, .bw-silent) { min-height: 44px; padding-block: 9px 8px; line-height: 20px; }
+[data-shell='web'] .is-single .bw-step > :is(.tu-open, .bw-silent) { padding-block: 12px; }
+[data-shell='web'] .bw-step .bw-whose { font-size: 12px; line-height: 18px; }
+[data-shell='web'] .bw-step > .tu-open > .tu-chevron { margin-top: 7px; }
+[data-shell='web'] .bw-matter > .tu-open { line-height: 20px; }
+[data-shell='web'] .bw-matter .tu-chevron { margin-top: 7px; }
+[data-shell='web'] .bw-line small { font-size: 12px; }
+[data-shell='web'] .bw-line .tu-link { margin-block: -12px; padding-block: 12px; }
+[data-shell='web'] .bw-do { column-gap: 14px; }

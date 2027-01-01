@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { niceRange } from '../../src/niceDates'
 import type { Route } from '../../src/smartLog'
 import { writeWeekdays } from '../../src/smartWeekdays'
 
@@ -46,7 +47,7 @@ for (const typed of WORDS) test(`"${typed}" stays as typed`, () => { expect(read
 test('a week that is not over yet is asked about, and both answers work', () => {
   const asked = read('Sun–Thu Acme 9–17', '2026-12-23')
   expect(asked).toEqual({ question: 'Which week do you mean?', choices: [
-    { label: 'This week, 20–24 Dec', answer: 'this week' }, { label: 'Last week, 13–17 Dec', answer: 'last week' }] })
+    { label: `This week, ${niceRange('2026-12-20', '2026-12-24')}`, answer: 'this week' }, { label: `Last week, ${niceRange('2026-12-13', '2026-12-17')}`, answer: 'last week' }] })
   expect(text('Sun–Thu Acme 9–17 this week', '2026-12-23')).toBe('20/12/2026 - 24/12/2026 Acme 9–17')
   expect(text('Sun–Thu Acme 9–17 last week', '2026-12-23')).toBe('13/12/2026 - 17/12/2026 Acme 9–17')
   expect(text('ימים א-ג נויה 9-17', '2026-12-23')).toBe('20/12/2026 - 22/12/2026 נויה 9-17')

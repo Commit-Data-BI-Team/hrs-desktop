@@ -131,7 +131,7 @@ test('a deletion that HRS did without an answer is finished before the next one'
   expect((await d.remove(0))?.left).toBeUndefined()
   expect(d.state.rows).toEqual([late])
   expect(d.calls).toEqual(['jira:1', 'ended:1', 'hrs', 'supabase'])
-  // Settings finishes it as well.
+  // The app finishes it by itself as well.
   const other = realDay(nine, noon)
   other.link(nine, '1')
   await other.unanswered(true, 0)
@@ -256,15 +256,34 @@ test('a worklog that was changed by hand while the deletion waited stays in Jira
   expect((await direct.remove(0))?.left).toBeUndefined()
   expect(later).toEqual([true, false])
 })
-test('worklogs that Jira does not delete can be left there, so that the day is free for the next deletion', async () => {
+test('a worklog that Jira does not delete for this account stays there by itself, and the rest of the deletion ends', async () => {
+  for (const no of ['JIRA_WORKLOG_DELETE_PERMISSION_REQUIRED: TEST-2', 'JIRA 403: {"errorMessages":["no"]}', 'JIRA 404: gone']) {
+    const f = fixture()
+    const steps = { ...f.steps, deleteJira: async ({ worklogId }: { worklogId: string }) => { f.calls.push('jira:' + worklogId); if (worklogId === '1') throw Error(no) } }
+    // Supabase still follows, and the links of both reports go.
+    expect(await runDeletionDay(steps, f.selection), no).toMatchObject({ left: ['TEST-2'], targets: [{ worklogId: '1' }, { worklogId: '2' }] })
+    expect(f.calls, no).toEqual(['hrs', 'jira:1', 'jira:2', 'supabase'])
+    expect(f.pending()).toBeNull()
+  }
+})
+test('what Jira can still do later is never given up', async () => {
+  for (const wait of ['fetch failed', 'JIRA_AUTH_REQUIRED', 'JIRA 401: no', 'JIRA 429: busy', 'JIRA 503: down', 'Reconnect the original Jira account.', 'JIRA_DELETE_UNCERTAIN: Verify the result before retrying.']) {
+    const f = fixture(), steps = { ...f.steps, deleteJira: async () => { throw Error(wait) } }
+    await expect(runDeletionDay(steps, f.selection)).rejects.toThrow(/Jira deletion not confirmed for TEST-2/)
+    for (let i = 0; i < 3; i++) await expect(runDeletionDay(steps)).rejects.toThrow(/Jira deletion not confirmed/)
+    expect(f.pending(), wait).toMatchObject({ phase: 'hrs-confirmed', completed: 0 })
+    await runDeletionDay(f.steps)
+    expect(f.calls, wait).toEqual(['hrs', 'jira:1', 'jira:2', 'supabase'])
+  }
+})
+test('worklogs of another Jira account can be left there, so that the day is free for the next deletion', async () => {
   const f = fixture(), owner = f.steps.owner, date = f.steps.date
   const steps = { ...f.steps, deleteJira: async ({ worklogId }: { worklogId: string }) => { if (worklogId === '2') throw Error('Reconnect the original Jira account.') } }
   await expect(runDeletionDay(steps, f.selection)).rejects.toThrow(/Jira deletion not confirmed for TEST-2.*Reconnect/)
-  await expect(runDeletionDay(steps)).rejects.toThrow(/Reconnect/)
   leaveJiraTargets(f.steps.store, { profileId: 'other', employeeId: 99 }, date)
   expect(f.pending()?.phase).toBe('hrs-confirmed')
   leaveJiraTargets(f.steps.store, owner, date)
-  // The team data still follows, and the links of both reports go.
+  // Supabase still follows, and the links of both reports go.
   expect(await runDeletionDay(steps)).toMatchObject({ left: ['TEST-2'], targets: [{ worklogId: '1' }, { worklogId: '2' }] })
   expect(f.pending()).toBeNull()
   // Nobody knows yet whether HRS deleted anything: this cannot be skipped.
@@ -282,11 +301,11 @@ test('what Jira keeps, and the links that go with the report, outlive an unanswe
   expect(await runDeletionDay(f.steps)).toMatchObject({ left: ['TEST-3'], loose, targets: [] })
   expect(f.pending()).toBeNull()
 })
-test('a report that was logged again after its deletion is deleted again, not only in the team data', async () => {
+test('a report that was logged again after its deletion is deleted again, not only in Supabase', async () => {
   const d = realDay(nine, noon)
   const team = d.steps.reconcile
   d.steps.reconcile = async () => { throw Error('fetch failed') }
-  await expect(d.remove(0)).rejects.toThrow(/Not in the team data yet/)
+  await expect(d.remove(0)).rejects.toThrow(/Not in Supabase yet/)
   d.steps.reconcile = team
   d.state.rows = [nine, noon]
   await d.remove(0)
@@ -316,7 +335,7 @@ test('an unanswered deletion of version 1.0.30 is judged by the whole day and by
 test('Supabase repair after restart is account scoped and repeats neither HRS nor Jira', async () => {
   const f = fixture()
   f.state.failDb = true
-  await expect(runDeletionDay(f.steps,f.selection)).rejects.toThrow(/Not in the team data yet/)
+  await expect(runDeletionDay(f.steps,f.selection)).rejects.toThrow(/Not in Supabase yet/)
   expect(f.pending()?.phase).toBe('supabase')
   await runDeletionDay({...f.steps, owner: {profileId:'other',employeeId:99}})
   f.state.wrongAccount = true
@@ -325,7 +344,7 @@ test('Supabase repair after restart is account scoped and repeats neither HRS no
   await runDeletionDay(f.steps)
   expect(f.calls).toEqual(['hrs','jira:1','jira:2','supabase','supabase'])
 })
-test('lost Jira response flags only the uncertain ID on explicit retry', async () => {
+test('lost Jira response flags only the uncertain ID on the next try', async () => {
   const f = fixture()
   const steps = { ...f.steps, deleteJira: async ({worklogId}: {worklogId: string}, account: string, uncertain: boolean) => {
     expect(account).toBe('jira/fixture')

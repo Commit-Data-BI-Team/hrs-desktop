@@ -31,7 +31,7 @@ test('a task that was made while the team server was away is shared once', async
   expect(await call('upsertSharedFictiveTask', copy)).toMatchObject({ id: copy.id, shared: true, archivedAt: null, projectCappedHours: 40 })
   await call('upsertSharedFictiveTask', copy)
   expect(server.tables.shared_fictive_tasks).toHaveLength(1)
-  expect(server.writes.map(([method, table]) => method + ' ' + table)).toEqual(['POST shared_project_hour_budgets', 'POST shared_fictive_tasks'])
+  expect(server.writes.map(([method, table]) => method + ' ' + table)).toEqual(['POST shared_fictive_tasks', 'POST shared_project_hour_budgets'])
   // Two windows at the same moment: the second one gets what the first one made.
   const racing = teamServer(), [one, two] = [await computer(racing, DANA), await computer(racing, NOAM)]
   const made = await Promise.all([one('upsertSharedFictiveTask', copy), two('upsertSharedFictiveTask', { ...copy, id: OTHER })])
@@ -43,6 +43,41 @@ test('a repeated copy never replaces the hours of its project', async () => {
   const server = teamServer({ shared_project_hour_budgets: [hours()] }), call = await computer(server, DANA)
   expect(await call('upsertSharedFictiveTask', sent({ projectCappedHours: 40, repeat: true }))).toMatchObject({ projectCappedHours: 80 })
   expect(server.tables.shared_project_hour_budgets[0].capped_seconds).toBe(80 * 3600)
+})
+
+test('a task that could not be saved leaves no hours behind, and hours that were lost come with the repeat', async () => {
+  const server = teamServer(), call = await computer(server, DANA), { shared_fictive_tasks: tasks, shared_project_hour_budgets: budgets } = server.tables
+  const lose = (table: string) => { server.trouble = request => request.startsWith('POST /rest/v1/' + table)
+    ? new Response(JSON.stringify({ code: '57014', message: 'canceling statement due to statement timeout' }), { status: 500, headers: { 'content-type': 'application/json' } }) : undefined }
+  lose('shared_fictive_tasks')
+  await expect(call('upsertSharedFictiveTask', sent({ projectCappedHours: 40 }))).rejects.toThrow()
+  expect([tasks, budgets]).toEqual([[], []])
+  // The task is there, only its project got no hours. The window hears that something is missing and sends its copy again.
+  lose('shared_project_hour_budgets')
+  await expect(call('upsertSharedFictiveTask', sent({ projectCappedHours: 40 }))).rejects.toThrow()
+  expect([tasks.length, budgets.length]).toEqual([1, 0])
+  server.trouble = null
+  for (let turn = 0; turn < 2; turn++) expect(await call('upsertSharedFictiveTask', sent({ name: 'Launch page, old', projectCappedHours: 40, repeat: true }))).toMatchObject({ id: task().id, name: 'Launch page', projectCappedHours: 40 })
+  expect(budgets).toEqual([expect.objectContaining({ capped_seconds: 40 * 3600, created_by: DANA.id })])
+  expect(tasks).toEqual([expect.objectContaining({ name: 'Launch page' })])
+  // A task that was deleted meanwhile brings none.
+  const deleted = teamServer({ shared_fictive_tasks: [task(ARCHIVED)] })
+  expect(await (await computer(deleted, DANA))('upsertSharedFictiveTask', sent({ projectCappedHours: 40, repeat: true }))).toMatchObject({ archivedAt: ARCHIVED.archived_at, projectCappedHours: null })
+  expect(deleted.writes).toEqual([])
+})
+
+test('hours that nobody typed are kept only for a project that has none', async () => {
+  for (const who of [DANA, NOAM, MAYA]) for (const set of [80, 0, null]) {
+    const server = teamServer({ shared_project_hour_budgets: set === null ? [] : [hours({ capped_seconds: set * 3600 })] }), call = await computer(server, who)
+    // The window can be older than the hours: it did not know them when it sent its own.
+    expect(await call('upsertSharedFictiveTask', sent({ projectCappedHours: 60, projectCapIfNone: true })), `${who.display_name} ${set}`).toMatchObject({ name: 'Launch page', projectCappedHours: set ?? 60 })
+    expect(server.tables.shared_project_hour_budgets).toEqual([expect.objectContaining({ capped_seconds: (set ?? 60) * 3600, created_by: set === null ? who.id : DANA.id })])
+  }
+  // Typed ones of who has set them, or of a manager, hold.
+  for (const [who, holds] of [[DANA, 60], [NOAM, 80], [MAYA, 60]] as const) {
+    const server = teamServer({ shared_project_hour_budgets: [hours()] })
+    expect(await (await computer(server, who))('upsertSharedFictiveTask', sent({ projectCappedHours: 60, projectCapIfNone: false })), who.display_name).toMatchObject({ projectCappedHours: holds })
+  }
 })
 
 test('a manager changes a shared task and project hours that somebody else made', async () => {
@@ -136,10 +171,10 @@ test('"not installed" is said only when the table is not there', async () => {
   for (const text of await said()) expect(text).toMatch(/not installed/)
 })
 
-test('without a sign-in a change says that the team data is not connected', async () => {
+test('without a sign-in a change says that Supabase is not connected', async () => {
   const call = await computer(teamServer({ shared_fictive_tasks: [task()] }), null)
   for (const [name, value] of [['upsertSharedFictiveTask', sent()], ['renameSharedFictiveTask', { id: task().id, name: 'Landing page' }], ['startSharedFictiveTask', { id: task().id, date: '2026-11-20' }], ['setSharedCap', { taskId: task().id, hours: 5 }], ['archiveSharedFictiveTask', task().id]])
-    expect(failed('It did not work.', await call(name as string, value).catch(error => error)), name as string).toBe('It did not work. The team data is not connected. Connect it in Settings.')
+    expect(failed('It did not work.', await call(name as string, value).catch(error => error)), name as string).toBe('It did not work. Supabase is not connected. Connect it in Settings.')
 })
 
 test('a deleted task can be deleted twice, but not by everybody', async () => {
@@ -180,7 +215,7 @@ test('a team server that never answers is given up after half a minute, and is n
   server.calls.length = 0
   for (const [name, value] of [['getSharedFictiveTasks'], ['upsertSharedFictiveTask', sent()], ['renameSharedFictiveTask', { id: task().id, name: 'New name' }]]) {
     const answer = call(name as string, value).then(() => 'saved', (error: Error) => error.message)
-    expect(await Promise.race([answer, new Promise(done => setTimeout(() => done('still waiting'), 3_000))]), name as string).toMatch(/The team data does not answer\./)
+    expect(await Promise.race([answer, new Promise(done => setTimeout(() => done('still waiting'), 3_000))]), name as string).toMatch(/Supabase does not answer\./)
   }
   expect(server.calls.filter(request => request.includes('/rest/')).length).toBe(3)
 })

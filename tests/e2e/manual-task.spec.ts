@@ -56,7 +56,7 @@ test('two shared tasks on one HRS task: the report is not sent before one of the
   await page.getByRole('option', { name: 'Press kit' }).click()
   await log(page).click()
   await expect.poll(() => team(x), { timeout: 15_000 }).toEqual([['Press kit', OTHER]])
-  // Jira comes after the team data.
+  // Jira comes after Supabase.
   await expect.poll(async () => (await x.get()).jira.map((j: any) => j.issueKey), { timeout: 15_000 }).toEqual(['DEMO-8'])
 }))
 
@@ -178,7 +178,7 @@ test('a draft whose task is closed by now comes back without a task', async () =
   await expect(note(page)).toHaveText('Still needed: task')
 }))
 
-test('the shared task of the only HRS task takes its place when the team data comes later', async () => run({ shared: [{}] }, async x => {
+test('the shared task of the only HRS task takes its place when Supabase comes later', async () => run({ shared: [{}] }, async x => {
   const { page, app } = x
   await lists(x, DESIGN)
   await app.evaluate(({ ipcMain }) => {
@@ -208,18 +208,18 @@ test('a shared task that is away while the team signs in again is not replaced b
     ipcMain.handle('supabase:signIn', () => { away = false; return true })
   })
   await tab(page, 'Settings').click()
-  await button(page, /^Team data/).click()
-  await button(page, 'Refresh: team data').click()
+  await button(page, /^Supabase/).click()
+  await button(page, 'Refresh: Supabase').click()
   await expect(page.getByLabel('Supabase e-mail', { exact: true })).toBeVisible()
   await tab(page, 'Log').click()
   await expect(page.getByLabel('Comment', { exact: true })).toHaveValue('Prepared the demo')
   await page.waitForTimeout(1_000)
   expect(await form(page)).toEqual(['Website revamp', 'Acme Labs', '', 'Prepared the demo'])
   await tab(page, 'Settings').click()
-  await button(page, /^Team data/).click()
-  await page.getByRole('group', { name: 'Team data', exact: true }).getByLabel('Password', { exact: true }).fill('invented')
+  await button(page, /^Supabase/).click()
+  await page.getByRole('group', { name: 'Supabase', exact: true }).getByLabel('Password', { exact: true }).fill('invented')
   await button(page, 'Sign in').click()
-  await expect(button(page, 'Refresh: team data')).toBeVisible()
+  await expect(button(page, 'Refresh: Supabase')).toBeVisible()
   await tab(page, 'Log').click()
   await expect.poll(() => form(page)).toEqual(['Website revamp', 'Acme Labs', 'Launch page · Shared', 'Prepared the demo'])
 }))

@@ -38,6 +38,34 @@ class CalendarImportTest(unittest.TestCase):
         self.assertEqual(calls,[ROOT,ROOT+'?p=2',ROOT+'?p=2'])
         self.assertEqual(waits,[1])
 
+    def test_a_busy_microsoft_is_asked_again_for_up_to_a_minute_in_all(self):
+        # Microsoft allows four requests at a time for one mailbox, and a mail reading beside the calendar can use all of them.
+        busy=lambda *seconds:[Reply(429,headers={} if one is None else {'Retry-After':one}) for one in seconds]
+        first,last=Reply(200,{'value':[1],'@odata.nextLink':ROOT+'?p=2'}),Reply(200,{'value':[2]})
+        failed='Graph calendar request failed (429); no partial month was imported.'
+        for name,replies,got,waited in [
+            ('as long as Microsoft says',[*busy('45'),last],[2],45),
+            ('longer and longer when it does not say',[*busy(*[None]*9),last],[2],1+2+4+6*8),
+            ('what is no number of seconds says nothing',[*busy('','soon','1.5','-3','²'),last],[2],1+2+4+8+8),
+            ('never at once',[*busy('0','0'),last],[2],2),
+            ('the other status for it',[Reply(503,headers={'Retry-After':'20'}),last],[2],20),
+            ('all pages together',[*busy('30'),first,*busy('30'),last],[1,2],60),
+            # It gives up before a wait that is too long, not after it.
+            ('too long',busy('61'),failed,0),
+            ('too long together',[*busy('30'),first,*busy('31')],failed,30),
+            ('without an end',busy(*[None]*10),failed,55),
+            ('at once without an end',busy(*['0']*61),failed,60),
+        ]:
+            with self.subTest(name),contextlib.redirect_stderr(io.StringIO()):
+                left,waits=list(replies),[]
+                try:
+                    ends=fetch_events(ROOT,{},get=lambda *_,**__:left.pop(0),sleep=waits.append)
+                except RuntimeError as error:
+                    ends=str(error)
+                self.assertEqual((ends,sum(waits),left),(got,waited,[]))
+                # Windows can end the program only between two waits.
+                self.assertLessEqual(max(waits,default=0),1)
+
     def test_no_retry_on_auth_rejection_or_invalid_or_repeated_continuation(self):
         for reply in [Reply(403),Reply(200,{}),Reply(200,{'value':[],'@odata.nextLink':ROOT}),Reply(200,{'value':[],'@odata.nextLink':'https://example.invalid/elsewhere'})]:
             calls=[]

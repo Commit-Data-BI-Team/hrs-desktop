@@ -57,7 +57,8 @@ import {
   IconStar,
   IconEyeOff,
   IconEye,
-  IconLayoutKanban
+  IconLayoutKanban,
+  IconRobotFace
 } from '@tabler/icons-react'
 import { DatePicker, DatePickerInput, TimeInput } from '@mantine/dates'
 import type { DayOfWeek } from '@mantine/dates'
@@ -106,7 +107,7 @@ import {
   sanitizeReportFilePart,
   type DetailedReportEntry
 } from './reportExport'
-import { profileForReportSync, profileOrAway, requiresEmployeeAction, validEmployeeId, DIFFERENT_ACCOUNT, MISSING_EMPLOYEE_MAPPING, TEAM_DATA_AWAY, WRONG_REPORT_ACCOUNT } from './reportProfile'
+import { profileForReportSync, profileOrAway, requiresEmployeeAction, validEmployeeId, CONFIRM_REPORT_ACCOUNT, DIFFERENT_ACCOUNT, MISSING_EMPLOYEE_MAPPING, TEAM_DATA_AWAY, WRONG_REPORT_ACCOUNT } from './reportProfile'
 import { useAskAgain } from './teamConnection'
 import { changedRoutes, earlyReports, everUsed, keepEarly, legacyRoutesForDay, readEarly, readRoutes, routesFromTeam, useReportRoutes } from './reportRouting'
 import { findUnconfirmed, outstanding, outstandingDates, pendingWarning, stageDay, verifyDay } from './dayRecovery'
@@ -116,7 +117,7 @@ import { createDayTimes, dayLook, isKnown, type KnownDay } from './dayTimes'
 import { DAY_CHANGED, changedSince, resolveDayRows, assertValidDay, assertDurationChanges, durationOnly, needsDayDetails, sameSelection, withTimes, commentLength, longComment, type DayGuard } from './dayIntegrity'
 import { leaveTask } from './smartAbsence'
 import { findJiraLoggedEntry, withJiraLoggedEntryAliases, withoutJiraLoggedEntryAliases, queueJiraEdit, pendingJiraEdits, retryJiraEdit, runJiraMove,
-  hasPendingMove, addOnly, withWorklogs, jiraSideOf, leaveJiraEdit, worklogNow, JIRA_WAITS, type JiraLook, type PendingJiraEdit, type Said } from './jiraLinks'
+  hasPendingMove, isReport, addOnly, withWorklogs, jiraSideOf, leaveJiraEdit, keepOldWorklog, linkKeeper, worklogNow, jiraWaits, type JiraLook, type JiraSide, type PendingJiraEdit, type Said } from './jiraLinks'
 import { dayFingerprint, deletionSelectionKey, hrsOwner, leaveJiraTargets, pendingDeleteDates, readDeleteJob, runDeletionDay, signInDeletes, type DeleteJob, type DeleteOwner, type JiraDeleteTarget } from './reportDeletion'
 import { MeetingsAccessForm } from './components/MeetingsAccessForm'
 import { LogOverview } from './components/LogOverview'
@@ -129,12 +130,13 @@ import { capPercent, loadProjectUsage } from './projectUsage'
 import { QuickProjectCaps } from './components/QuickProjectCaps'
 import { SmartQuickLog, SmartSetup, useSmartSetup } from './components/SmartQuickLog'
 import { Settings, type SettingsRow } from './components/Settings'
-import type { Waiting } from './settingsMatters'
-import { notDeleted, notInJira, notInTeamData, openLink, plainAnswer, waitsForLink } from './settingsWords'
+import { away, jiraLater, jiraRefused, notDeleted, openLink, plainAnswer, supabaseLater, waitsForLink } from './settingsWords'
+import { createBringer, refused, type Waiting } from './waiting'
 import type { SmartRequest } from './smartLogContract'
 import { DayReports, DayTitle, ReportEditor, type MoveEffect } from './components/ReportEditor'
 import { ChosenDay, DayCard, groupDay } from './components/DayCard'
-import { isTouch, isWeb, keepText, wasTyping } from './shell'
+import { APP, isTouch, isWeb, keepText, wasTyping } from './shell'
+import { isHidden } from './trayTabs'
 import { ChosenTaskCap, NotShared, RecentTasks } from './components/ManualReport'
 import { pickField, type Choice } from './components/PickField'
 import { JiraSelect } from './components/JiraSelect'
@@ -148,13 +150,15 @@ import { failed, named, NOT_SET_UP } from './plainWords'
 import { DAY_CHANGED_SINCE, HOW_HOURS, JIRA_NEEDED, absenceProblem, countsFor, editedDay, editOptions, issueAfter, isUnconfirmed, leftInJira, REPORT_SAVED, sameReports, saveProblem, secondAbsence, shownComment, unconfirmedText, type EditOption } from './reportEditRow'
 import './components/tray-ui.css'
 import './components/tray-controls.css'
-import { TrayHeader } from './components/TrayHeader'
+import { TrayHeader, type TrayTab } from './components/TrayHeader'
 import { TrayControls, TrayGate } from './components/TrayFrame'
 import { ExportDialog } from './components/ExportDialog'
-import { DamagedSettings, DraftNote, GoneNote, LogMessages } from './components/LogMessages'
+import { DamagedSettings, DraftNote, KnowNote, LogMessages } from './components/LogMessages'
 import { MEETING_JIRA, MEETING_NEEDS, MeetingDialog } from './components/MeetingDialog'
 import type { Cap } from './components/CapNotes'
 import { AddTaskDialog, CapDialog, DeleteTaskDialog, NAME_NEEDED, RenameShortcutDialog, RenameTaskDialog, TASK_NEEDS } from './components/TaskDialogs'
+import { capFor, changeRow, nameKey, placeOf, reviewPlan, tasksText, triedKey, type MadeTask, type TaskPlace } from './taskPlan'
+import { createTaskLists, listWaits, readingFor, useTaskLists } from './taskLists'
 import './components/TrayLog.css'
 import { keepFocus, keepFocusAt } from './components/focus'
 import { useSettled } from './components/TrayDialog'
@@ -166,7 +170,7 @@ import { niceDate } from './smartBatch'
 import { REMOVES } from './ai/words'
 import { unsaved, useDraftDay, useGone, useSmartKeep, useWhile } from './smartStore'
 import { createPeople, isTheirs, samePerson, whyGone, type Author } from './people'
-import { aliasKey, aliasedRoutes, useAliasBook, type AliasBook } from './smartCustomerAliases'
+import { aliasKey, aliasedRoutes, ownNames, useAliasBook, type AliasBook } from './smartCustomerAliases'
 import { buildSmartContext } from './smartV2Context'
 import type { LookSource } from './ai/look'
 import type { SmartDay } from './smartSlots'
@@ -176,6 +180,9 @@ import { hasGoalCalendar, recentMonths, type InsightMonth, type InsightRow } fro
 import { createMonths } from './months'
 import { useMyCommitments } from './components/Commitments'
 import { MonthWaiting, MyMonth, type MonthSharing } from './components/MyMonth'
+import { Botti } from './components/Botti'
+import { createBotti } from './botti/kept'
+import { readingOf } from './mail/reading'
 import { sharedWithMe } from './monthModel'
 import { Team, TEAM_START } from './components/Team'
 import { capNames } from './components/TeamCaps'
@@ -1818,7 +1825,7 @@ function resolveReportProject(
   day: LinkedReport[]
 ) {
   const meta = taskMeta.get(report.taskId)
-  // Before its first day the hours do not count in a shared task, here as in the team data.
+  // Before its first day the hours do not count in a shared task, here as in Supabase.
   const mission = countedIn(findMappedMissionForReport(missions, missionMap, {
     date,
     taskId: report.taskId,
@@ -2016,7 +2023,7 @@ const AUTO_LOGIN_RETRY_COOLDOWN_MS = 60000
 const AUTO_LOGIN_DUO_POLL_MS = 3500
 const AUTO_LOGIN_DUO_WAIT_MS = 120000
 const CURRENT_MONTH_REFRESH_INTERVAL_MS = 60000
-/** So long nothing was loading or saving before My month is read in the background. */
+/** So long nothing was loading or saving before the months of Botti are read in the background. */
 const QUIET_MS = 1500
 const JIRA_LIGHT_PREFETCH_TIMEOUT_MS = 45000
 const JIRA_DETAIL_TIMEOUT_MS = 60000
@@ -2050,6 +2057,11 @@ async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): P
     if (timeoutId !== undefined) window.clearTimeout(timeoutId)
   }
 }
+
+/** Said while days that wait for Supabase are only in this window. */
+const keepOpen = (days: string[]) => `Keep ${APP} open until Supabase has the hours of ${days.map(niceDate).join(', ')}.`
+const noteDay = (keys: string[], key: string, pending: boolean) =>
+  keys.includes(key) === pending ? keys : pending ? [...keys, key].sort() : keys.filter(item => item !== key)
 
 export default function App() {
   const { colorScheme, setColorScheme } = useMantineColorScheme()
@@ -2209,20 +2221,23 @@ export default function App() {
   const [logLoading, setLogLoading] = useState(false)
   const [logError, setLogError] = useState<string | null>(null)
   const [unsentSlack,setUnsentSlack] = useState<Array<{
-    id:string; owner:string; user:string; account:string|null; channel:string; payload:Parameters<typeof postSlackCustomerUpdate>[0]
+    id:string; owner:string; user:string; account:string|null; channel:string; payload:Parameters<typeof postSlackCustomerUpdate>[0]; /** Why it was not sent. */ why:string
   }>>([])
   const slackWaits = useRef(false)
   slackWaits.current = unsentSlack.length > 0
   const [retryingSlack,setRetryingSlack] = useState(false)
-  const pendingLogNotice = useRef<{ date: string; message: string; otherError: string | null } | null>(null)
+  /** What the last save said while Supabase did not have it, and what is left of that once it does. */
+  const pendingLogNotice = useRef<{ date: string; message: string; rest: string } | null>(null)
   const [logSuccess, setLogSuccess] = useState<string | null>(null)
   const [deleteLoading, setDeleteLoading] = useState(false)
   const [leavingReports, setLeavingReports] = useState<number[]>([])
   const deletionBusy = useRef(false)
   // What waits for Jira is read from localStorage. A new number shows it again.
-  const [, setDeleteRevision] = useState(0)
+  const [deleteRevision, setDeleteRevision] = useState(0)
   // date: what it is about. A check can answer when another day is open already.
   const [deleteNotice, setDeleteNotice] = useState<{error: boolean; text: string; date?: string} | null>(null)
+  /** What a person has to know of changes and deletions that waited, each with its day. It stays until it was seen. */
+  const [news, setNews] = useState<{date: string; text: string}[]>([])
   const [editingEntry, setEditingEntry] = useState<{ dateKey: string; index: number } | null>(null)
   const [editHours, setEditHours] = useState('')
   // The day of the open tray edit as HRS confirmed it. null = its original times are still being read.
@@ -2286,6 +2301,10 @@ export default function App() {
   const [supabaseLoading, setSupabaseLoading] = useState(false)
   const [supabaseSyncing, setSupabaseSyncing] = useState(false)
   const [supabaseError, setSupabaseError] = useState<string | null>(null)
+  /** The sign-in at HRS and the Supabase account that somebody has to confirm as the same person. */
+  const [unconfirmed, setUnconfirmed] = useState('')
+  /** The same after a no: not every save asks again, and Settings has the press. */
+  const notSame = useRef('')
   const [supabaseMessage, setSupabaseMessage] = useState<string | null>(null)
   const supabaseAutoSetupRef = useRef('')
   const [supabaseReportRows, setSupabaseReportRows] = useState<SupabaseWorkReportRow[]>([])
@@ -2340,6 +2359,8 @@ export default function App() {
   const jiraForeign = foreign('jira')
   const jiraStatus = useMemo(() => savedJira && jiraForeign ? { ...savedJira, configured: false, hasCredentials: false, email: null, problem: null } : savedJira, [savedJira, jiraForeign])
   const jiraConfigured = jiraStatus?.configured ?? false
+  /** The connected account, as what waits for Jira names it. */
+  const jiraAccountNow = jiraStatus?.configured ? JSON.stringify([jiraStatus.baseUrl, jiraStatus.email]) : ''
   // While Jira did not say anything yet, nobody is told to connect it.
   const jiraOff = Boolean(jiraStatus && !jiraConfigured)
   const [jiraEmail, setJiraEmail] = useState('')
@@ -2428,8 +2449,14 @@ export default function App() {
   >({ project: false, task: false })
   const [pendingReportSyncMonths, setPendingReportSyncMonths] = useState<string[]>([])
   const pendingReportSyncMonthsRef = useRef<string[]>([])
+  /** What the stored list does not know yet, because its file could not be read or written: each day, and whether it waits. */
+  const unnotedDays = useRef(new Map<string, boolean>())
+  /** The days among them that still wait. */
+  const [unnoted, setUnnoted] = useState<string[]>([])
+  /** How often each day was noted. A copy that read HRS before the last time does not take the note away. */
+  const notedTimes = useRef<Record<string, number>>({})
   const pendingReportSyncReadRef = useRef(false)
-  /** The mark of who is signed in to HRS. It is asked for when a day waits that was reported without the team data. */
+  /** The mark of who is signed in to HRS. It is asked for when a day waits that was reported without Supabase. */
   const [hrsUser, setHrsUser] = useState({ session: '', mark: '' })
   const reportSyncQueue = useRef(new Map<string, Promise<{ synced: number; error: string | null }>>())
   const reportReconciliationPromisesRef = useRef(
@@ -2532,19 +2559,22 @@ export default function App() {
   const integrationRecentTarget = useRef<[string, string | null]>(['', null])
   const [quickFictiveModalOpen, setQuickFictiveModalOpen] = useState(false)
   const [quickFictiveAdded, setQuickFictiveAdded] = useState(false)
-  const [quickFictiveOriginalTaskId, setQuickFictiveOriginalTaskId] = useState<string | null>(null)
+  /** Where one new task goes. A list out of documents has a place of its own. */
+  const [quickFictivePlace, setQuickFictivePlace] = useState(() => placeOf('', null))
   const [quickFictiveName, setQuickFictiveName] = useState('')
   const [quickFictivePlannedHours, setQuickFictivePlannedHours] = useState<string | number>('')
   const [quickFictiveCappedHours, setQuickFictiveCappedHours] = useState<string | number>('')
-  /** null: untouched, so the hours that the team has set stay. */
-  const [quickFictiveProjectCappedHours, setQuickFictiveProjectCappedHours] = useState<
-    string | number | null
-  >(null)
   const [quickFictiveNotes, setQuickFictiveNotes] = useState('')
   const [quickFictiveError, setQuickFictiveError] = useState<string | null>(null)
-  const [quickFictiveJiraParentKey, setQuickFictiveJiraParentKey] = useState<string | null>(null)
-  /** The new task of the last try, as long as it is not finished. Its issue is in Jira already, or it may be. */
-  const unfinishedTask = useRef<{ customer: string; name: string; issueKey?: string; missionId?: string } | null>(null)
+  /** What was tried and is not finished, by its place and name. Its issue is in Jira already, or it may be. */
+  const unfinishedTasks = useRef(new Map<string, MadeTask>())
+  /** The tasks out of documents, one list for each customer. */
+  const [taskLists] = useState(createTaskLists)
+  useEffect(() => keepText('task-lists', () => taskLists.putAside(unfinishedTasks.current), kept => taskLists.takeBack(kept, unfinishedTasks.current)), [taskLists])
+  const listsByCustomer = useTaskLists(taskLists)
+  const [fromDocuments, setFromDocuments] = useState(false)
+  const [addingTasks, setAddingTasks] = useState<{ at: number; of: number } | null>(null)
+  const stopAddingTasks = useRef(false)
   const [recentQuickLogContextId, setRecentQuickLogContextId] = useState<string | null>(null)
   const [capChange, setCapChange] = useState<{ open: boolean; cap: Cap; hours: string | number; used: number | null; needs: number; busy: boolean; error: string } | null>(null)
   const [sharedTaskRenameId, setSharedTaskRenameId] = useState<string | null>(null)
@@ -2563,6 +2593,7 @@ export default function App() {
   const [jiraLogLoadingKey, setJiraLogLoadingKey] = useState<string | null>(null)
   const [jiraLoggedEntries, setJiraLoggedEntries] = useState<JiraLoggedEntries>({})
   const jiraLinksReadRef = useRef(false)
+  const keepJiraLinks = useRef(linkKeeper(() => window.hrs.getJiraLoggedEntries(), links => window.hrs.setJiraLoggedEntries(links)))
   const [jiraLogModalOpen, setJiraLogModalOpen] = useState(false)
   const [jiraLogModalEntry, setJiraLogModalEntry] = useState<{
     entry: WorkReportEntry
@@ -2749,6 +2780,7 @@ export default function App() {
     | 'agenda'
     | 'employees'
     | 'reports'
+    | 'botti'
     | 'sprints'
     | 'settings'
   >(() => (wasTyping('settings') ? 'settings' : 'log'))
@@ -3838,7 +3870,7 @@ export default function App() {
   useEffect(() => { if (!writingReport) setCalendarOpen(false) },[writingReport])
   useEffect(() => { if (!manualOpen) setManualTried(false) },[manualOpen])
   const manualSection = useRef<HTMLDivElement>(null)
-  // "2 days missing" in My month opens the day here: the keyboard goes on from that day.
+  // A day that is pressed in Botti opens here: the keyboard goes on from that day.
   const openedDay = useRef(false)
   useEffect(() => {
     if (openedDay.current && trayPanel === 'log') keepFocus(document.querySelector<HTMLElement>('.tray-day-button.is-selected'))
@@ -3896,6 +3928,8 @@ export default function App() {
     }
     return mark
   }))
+  // The conversation with Botti, and what it knows of the work of this person.
+  const [botti] = useState(createBotti)
   // The text, the draft and a running save live here and not in the panel: another tab or a hidden window keeps them.
   const smart = useSmartKeep({
     inspect: inspectSmartDays, save: saveSmartRow, session: () => reportSession.current,
@@ -3903,17 +3937,23 @@ export default function App() {
     user: preferencesLoaded && hrsCredentialsSettled ? savedUser : null, person: people.of,
     onNewAccount: () => {
       // Nothing that the person before was writing is left for the next one, and no word about a day that only that person can check.
-      setLogError(said => /Press Check for |This is checked by itself/.test(said ?? '') ? null : said)
+      setLogError(said => /This is checked by itself/.test(said ?? '') ? null : said)
+      setNews([])
+      forgetNewTasks()
       setSmartOpen(false)
       setIntegrationComposerOpen(false)
       setIntegrationCustomer(null)
       waitingUpdates.current = []
       startIntegrationNewMessage()
       setReportsExportOpen(false)
+      botti.forget()
+      if (window.hrs?.mail) readingOf(window.hrs.mail).forget()
     }
   })
   const smartShown = trayPanel === 'log' && !trayClosingAnimating
   const goneNote = useGone(smart.store)
+  const toKnow = [unnoted.length ? keepOpen(unnoted) : '', goneNote, ...news.map(item => item.text)].filter(Boolean).join(' ')
+  const knowSeen = () => { smart.store.set({ gone: '' }); setNews([]) }
   // While a report is under review the calendar outlines its day, until another day is clicked. The day that is
   // chosen for the next report does not move with it.
   const draftDay = useDraftDay(smart.store)
@@ -3922,8 +3962,9 @@ export default function App() {
   if (draftMark.day !== draftDay) setDraftMark({ day: draftDay, chosen: chosenDayKey })
   const onDraftDay = smartOpen && draftDay.startsWith(dayjs(reportMonth).format('YYYY-MM-')) && draftMark.chosen === chosenDayKey
   const calendarDayKey = onDraftDay ? draftDay : chosenDayKey
-  // Built only while Smart Log is on screen or works; kept as it is while Smart Log waits on another tab.
-  const baseRoutes = useWhile(isTray && loggedIn && ((smartOpen && smartShown) || smart.working), isTray && loggedIn && smartOpen, [],
+  // Built only while Smart Log or Botti is on screen or works; kept as it is while Smart Log waits on another tab.
+  const bottiShown = trayPanel === 'botti' && !trayClosingAnimating
+  const baseRoutes = useWhile(isTray && loggedIn && ((smartOpen && smartShown) || smart.working || bottiShown), isTray && loggedIn && (smartOpen || trayPanel === 'botti'), [],
     () => smartCatalog(logs,allProjectMissions,hiddenProjects,jiraCustomerAliases,fixedStart),
     [logs,allProjectMissions,hiddenProjects,jiraCustomerAliases,supabaseStatus?.profile?.id,supabaseStatus?.profile?.role])
   // Learned nicknames are per account: no scope until both the server and the profile are known. What a phone keeps belongs to one person anyway.
@@ -3934,7 +3975,8 @@ export default function App() {
   useEffect(() => {
     if (!isWeb && isTray && preferencesRead && book.ready) void window.hrs.setPreferences({ smartNicknames: book.items })
   },[isTray,preferencesRead,book.ready,book.items])
-  const smartRoutes = useMemo(() => aliasedRoutes(baseRoutes,book.items),[baseRoutes,book.items])
+  const smartRoutes = useMemo(() => aliasedRoutes(baseRoutes,[...book.items,
+    ...ownNames(baseRoutes,customer => reportCustomerAliases[getCustomerAliasKey(customer)])]),[baseRoutes,book.items,reportCustomerAliases])
   const traySubmit = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     setManualOpen(false)
@@ -3954,12 +3996,20 @@ export default function App() {
     setSmartRequest(prev => ({ id: (prev?.id ?? 0) + 1, kind, month: dayjs(reportMonth).format('YYYY-MM') }))
     setSmartOpen(true)
   }
-  /** My month, "Ask": the cursor stands in the field of Smart Log. */
+  /** Botti, or "Ask" in My month: the cursor stands in the field of Smart Log. */
   function openAsk() {
     setManualOpen(false)
     setSmartOpen(true)
     switchTrayPanel('log')
     keepFocusAt('.sl-root textarea')
+  }
+  /** Smart Log with these words in its field. What was being written there can be brought back for a minute, and a running save ends first. */
+  function openSmartWith(text: string, taken?: () => void) {
+    openAsk()
+    smart.store.hand(text, () => ({ today: todayRef.current, day: chosenDayKey ?? todayRef.current }), () => {
+      keepFocusAt('.sl-root textarea')
+      taken?.()
+    })
   }
   function openManualReport() {
     setLogSuccess(null)
@@ -4628,11 +4678,13 @@ export default function App() {
       | 'agenda'
       | 'employees'
       | 'reports'
+      | 'botti'
       | 'sprints'
       | 'settings',
     // The day Log will show. A caller that also selects another day passes it.
     day: Date | null = logDate
   ) {
+    if (isHidden(nextPanel)) return
     if (nextPanel === 'agenda' && !AGENDA_UI_ENABLED) {
       setTrayPanel('log')
       return
@@ -4705,8 +4757,8 @@ export default function App() {
     options: { force?: boolean; reason?: 'enter' | 'focus' | 'timer' } = {}
   ) {
     if (!loggedIn) return
-    if (panel === 'reports' || options.reason === 'focus') myMonths.renew()
-    if (panel === 'agenda' || panel === 'settings' || panel === 'clockify' || panel === 'sprints') return
+    if (panel === 'reports' || panel === 'botti' || options.reason === 'focus') myMonths.renew()
+    if (panel === 'agenda' || panel === 'botti' || panel === 'settings' || panel === 'clockify' || panel === 'sprints') return
     const key = `${panel}:${dayjs(reportMonth).format('YYYY-MM')}:${reportSource}`
     const now = Date.now()
     const minAge = options.reason === 'focus' ? 20_000 : 0
@@ -4845,7 +4897,7 @@ export default function App() {
       askedFor.current = session || askedFor.current
       const named = people.ask(session)
       if (session) void named.then(() => { if (askedFor.current === session) setHrsPerson(people.of(session)) })
-      if (session !== reportSession.current && (signedOutDraft.current || slackWaits.current || unsaved(smart.store.get()))) await named
+      if (session !== reportSession.current && (signedOutDraft.current || slackWaits.current || unsaved(smart.store.get()) || Object.values(taskLists.get()).some(listWaits))) await named
       if (requestId !== reportsRequestId.current) return
       // A key that cannot be read just now does not mean that somebody else signed in.
       if (session && reportSession.current !== session) {
@@ -4884,7 +4936,7 @@ export default function App() {
         const rows = await withTimeout(
           window.hrs.getSupabaseWorkReports(start, end),
           BOOT_TIMEOUT_MS,
-          'Loading the team data'
+          'Loading Supabase'
         )
         setSupabaseReportRows(rows)
         data = monthlyReportFromSupabaseRows(
@@ -5253,11 +5305,32 @@ export default function App() {
     const request = {expectedProfileId: profile.id, employeeId: profile.employee_id, startDate, endDate, hrsSessionKey}
     try { return await window.hrs.prepareReportSync(request) }
     catch (error) {
-      if (!interactive || !String(error).includes('Confirm the current HRS account') ||
-        !window.confirm('Is your HRS account the one of ' + profile.email + ', employee ' + profile.employee_id +
-          '? Press Cancel if it belongs to somebody else.')) throw error
-      return window.hrs.prepareReportSync({...request, confirmAccount:true})
+      if (!String(error).includes(CONFIRM_REPORT_ACCOUNT)) throw error
+      const pair = hrsSessionKey + ' ' + profile.id
+      if (!interactive || notSame.current === pair || !window.confirm('Is your HRS account the one of ' + profile.email + ', employee ' + profile.employee_id +
+          '? Press Cancel if it belongs to somebody else.')) {
+        if (interactive) notSame.current = pair
+        setUnconfirmed(pair)
+        throw error
+      }
+      return sameAccount(request)
     }
+  }
+  /** HRS and Supabase do not show by themselves that they are of one person. The person said so, and what waited for that goes at once. */
+  async function sameAccount(request: Omit<Parameters<typeof window.hrs.prepareReportSync>[0],'confirmAccount'>) {
+    const ticket = await window.hrs.prepareReportSync({...request, confirmAccount:true})
+    notSame.current = ''
+    setUnconfirmed('')
+    bringer.anew('Supabase')
+    return ticket
+  }
+  /** The press in Settings. */
+  async function confirmAccount() {
+    setSupabaseError(null)
+    try {
+      const {profile} = await profileForReportSync(window.hrs, supabaseStatus?.profile?.id), today = israelToday()
+      await sameAccount({expectedProfileId: profile.id, employeeId: profile.employee_id, startDate: today, endDate: today, hrsSessionKey: reportSession.current})
+    } catch (error) { setSupabaseError(getSupabaseErrorMessage(error)) }
   }
 
   async function enrichMappedReports(report: Pick<MonthlyReport,'days'>, map: Record<string,string>) {
@@ -5274,6 +5347,7 @@ export default function App() {
   }
 
   async function notePendingDay(date: string, sending = false) {
+    notedTimes.current[date] = (notedTimes.current[date] ?? 0) + 1
     const scoped = pendingDay(supabaseStatus?.profile, date)
     if (scoped) return persistPendingReportSyncMonth(scoped, true, sending)
     // No profile available: the reminder belongs to the HRS user, and only this person's next sign-ins send it.
@@ -5329,7 +5403,7 @@ export default function App() {
       : review.other ? 'HRS has other hours for this day now. Look at them first.' : 'HRS did not save this change. Try again.'} : said)
   }
 
-  /** Reads a day whose last save got no answer. It is free then, and the team data gets it by itself. */
+  /** Reads a day whose last save got no answer. It is free then, and Supabase gets it by itself. */
   async function settleUnconfirmed(date: string) {
     const session = reportSession.current
     if (!session || date === sendingDay.current || !outstanding(localStorage,session,date)) return
@@ -5348,35 +5422,64 @@ export default function App() {
     if (!review.committed) await heldFor(supabaseStatus?.profile?.id,day => day === date)()
   }
 
-  // A save or a deletion without an answer is looked up by itself, sooner first and then less often, until HRS answers. Nobody has to press anything.
-  const unsureDeletes = useRef(new Set<string>()), lookingUp = useRef({timer:0,tries:0}), lookUp = useRef(async () => {})
-  function lookUpSoon(again = false) {
-    const next = lookingUp.current
-    next.tries = again ? next.tries + 1 : 0
-    window.clearTimeout(next.timer)
-    if (next.tries < 14) next.timer = window.setTimeout(() => void lookUp.current(),Math.min(500 * 2 ** next.tries,60_000))
-  }
-  lookUp.current = async () => {
-    const session = reportSession.current
-    if (!session || !loggedIn || reportSource !== 'hrs') return
-    const left = () => outstandingDates(localStorage,session).length + unsureDeletes.current.size
-    if (!savingReport.current && !savingEdit.current && !deletionBusy.current) {
-      for (const date of outstandingDates(localStorage,session)) await settleUnconfirmed(date).catch(() => {})
-      for (const date of [...unsureDeletes.current]) {
-        // Only what HRS did is open here. What Jira or the team data still miss waits in Settings.
-        const open = () => waitingDeletes().some(({guessed: _, ...job}) => job.date === date && readDeleteJob(localStorage,job,date)?.phase === 'hrs-sent')
-        const told = toldOfDeletion.current[date], done = open() && await retryDeletedDay(date)
-        if (open()) continue
-        unsureDeletes.current.delete(date)
-        setDeleteNotice(said => said?.text === told ? {date,error:!done,text:done ? 'Deleted.' : 'HRS did not delete this. Try again.'} : said)
+  // Everything that one service has and another one does not have yet stands in one list, and src/waiting.ts brings it. Nobody has to press anything.
+  const stillWaiting = useRef<() => Waiting[]>(() => [])
+  const [bringer] = useState(() => createBringer(() => stillWaiting.current(), () => savingReport.current || savingEdit.current || deletionBusy.current, away))
+  stillWaiting.current = () => {
+    const session = reportSession.current, profile = supabaseStatus?.profile, things = new Map<string, Waiting>()
+    const add = (id: string, needs: Waiting['needs'], bring: Waiting['bring']) => { if (!things.has(id)) things.set(id, {id, needs, bring}) }
+    // Its file is free again perhaps, and then the days in it are safe for the next start. That needs nobody else.
+    if (unnotedDays.current.size) add('list', ['file'], () => withTimeout(readPendingReportSyncMonths().then(writePendingReportSyncMonths), BOOT_TIMEOUT_MS, 'Saving the days that wait'))
+    if (!session || !loggedIn || reportSource !== 'hrs') return [...things.values()]
+    const unsure = outstandingDates(localStorage, session).filter(date => date !== sendingDay.current)
+    for (const date of unsure) add('check ' + date, ['HRS'], () => settleUnconfirmed(date))
+    for (const job of waitingDeletes()) {
+      const kept = keptDeletion(job)
+      if (!kept) continue
+      const {phase, completed, targets, jiraAccount} = kept
+      const first = phase === 'supabase' ? 'Supabase' : phase === 'hrs-confirmed' && completed < targets.length ? 'Jira' : 'HRS'
+      // The first versions began in Jira. Such a deletion goes on when the same reports are deleted again.
+      if ((phase === 'jira' || phase === 'hrs-sent') && completed) continue
+      // Nobody can tell who began it. Whoever has the same Jira account is the same person; anybody else leaves it alone.
+      if (job.guessed && !(targets.length && jiraAccount === jiraAccountNow)) continue
+      if (first === 'Jira' && jiraAccount !== jiraAccountNow) continue
+      // Every step first asks Supabase whose day it is, unless it was deleted without Supabase.
+      if (job.employeeId && (first === 'Supabase' ? !canCopyDays : teamAway)) continue
+      add(['deletion', job.profileId, job.date].join(' '), [first, 'HRS', ...(job.employeeId ? ['Supabase' as const] : [])], () => bringNow(job.date, endDeletion(job)))
+    }
+    for (const edit of waitingForJira()) {
+      if (edit.expectedAccount === jiraAccountNow)
+        add(['edit', edit.worklogId, edit.date].join(' '), edit.move ? ['Jira', 'HRS'] : ['Jira'], () => bringNow(edit.date, bringToJira(edit)))
+    }
+    if (canCopyDays && profile) for (const key of pendingReportSyncMonths) {
+      if (!pendingReportSyncMonthsRef.current.includes(key)) continue
+      const date = waitingDay(key), note = unownedDay(key)
+      if (date) {
+        if (!unsure.includes(date) && !reportReconciliationPromisesRef.current.has(pendingDay(profile, date))) add('copy ' + date, ['Supabase', 'HRS'], () => copyAgain(date))
+      } else if (validEmployeeId(profile.employee_id) && (note ? !note.user : /^\d{4}-\d{2}$/.test(key)) && !copiedUnnamed(profile.id).includes(key)) {
+        add('month ' + key, ['Supabase', 'HRS'], () => copyUnnamed(key, profile.id, profile.employee_id!))
       }
     }
-    if (left() && session === reportSession.current) lookUpSoon(true)
+    return [...things.values()]
   }
-  useEffect(() => {
-    if (loggedIn && activeSession && reportSource === 'hrs' && outstandingDates(localStorage,activeSession).length) lookUpSoon()
-    return () => window.clearTimeout(lookingUp.current.timer)
-  }, [loggedIn, activeSession, reportSource])
+  async function copyAgain(date: string, wholeMonth = false) {
+    const {error} = await syncHrsMonthToSupabase(dayjs(date).toDate(), {silent: true, wholeMonth})
+    // The account was changed on another device. The next try goes by what it is now.
+    if (error?.includes(DIFFERENT_ACCOUNT)) void loadSupabaseStatus()
+    if (error) throw Error(error)
+  }
+  // An old version noted a month, or a day, without saying whose. It is copied once for everybody who is here, and the note stays for the others.
+  const unnamedKey = (owner: string) => 'hrs.unnamed-copied.v1:' + owner
+  const copiedUnnamed = (owner: string) => localStorage.getItem(unnamedKey(owner))?.split(' ') ?? []
+  async function copyUnnamed(key: string, owner: string, employeeId: number) {
+    const date = unownedDay(key)?.date ?? key + '-01', {start, end} = getMonthRange(dayjs(date).toDate()), changes = routeChanges.current
+    // The shared tasks that Supabase has for these reports are read first, so the copy keeps them.
+    const rows = await window.hrs.getSupabaseWorkReports(start, end)
+    if (changes !== routeChanges.current) throw Error(DAY_CHANGED)
+    await learnRoutes(rows, employeeId, changes)
+    await copyAgain(date, !unownedDay(key))
+    localStorage.setItem(unnamedKey(owner), [...copiedUnnamed(owner), key].join(' '))
+  }
 
   async function syncHrsMonthToSupabaseOnce(
     month: Date,
@@ -5394,7 +5497,7 @@ export default function App() {
     const date = dayjs(month).format('YYYY-MM-DD')
     const owner = reportSession.current
     let reviewed: {profileId:string|undefined; fingerprint:string} | undefined
-    // What HRS has is known now. The day is free then, also without the team data, which gets it later.
+    // What HRS has is known now. The day is free then, also without Supabase, which gets it later.
     const freeDay = async () => {
       if (!reviewed) return
       const {review,rows,routes} = await checkHrsReceipt(await personalDay(date),owner,reviewed.profileId)
@@ -5426,6 +5529,7 @@ export default function App() {
       const { start, end } = options.wholeMonth ? getMonthRange(month) : {start:date,end:date}
       const snapshotTicket = await prepareSnapshot(profile,start,end,!options.silent || options.interactiveSave === true)
       const giveBack = heldFor(profile.id,day => day >= start && day <= end)
+      const noted = {...notedTimes.current}
       const report = await readReports(start, end, true)
       const session = await window.hrs.getSessionKey()
       if (reviewed && (session !== owner || profile.id !== reviewed.profileId ||
@@ -5504,8 +5608,10 @@ export default function App() {
       const monthKey = dayjs(month).format('YYYY-MM')
       const notice = pendingLogNotice.current
       if (notice && coveredDates.includes(notice.date)) {
-        setLogError(previous => previous === notice.message ? notice.otherError : previous)
-        if (smart.store.get().error === notice.message) smart.store.set({ error: notice.otherError ?? '' })
+        const {message, rest} = notice, {error, saved} = smart.store.get(), follow = (said: string | null) => said === message ? rest : said
+        setLogError(follow)
+        setLogSuccess(follow)
+        if (error === message || saved === message) smart.store.set(error === message ? { error: rest } : { saved: rest })
         pendingLogNotice.current = null
       }
       const told = copyError.current
@@ -5525,9 +5631,9 @@ export default function App() {
       }
       for (const key of [...pendingReportSyncMonthsRef.current]) {
         const retry = waitingDay(key, profile), note = unownedDay(key)
-        // Nobody knows whose an older note is. Whoever is told about it copies the month.
+        // Nobody knows whose an older note is. Whoever asks for the whole month settles it.
         const unnamed = key === monthKey || (note && !note.user && note.date.startsWith(monthKey))
-        if ((retry && coveredDates.includes(retry)) || (options.wholeMonth && unnamed)) {
+        if ((retry && coveredDates.includes(retry) && noted[retry] === notedTimes.current[retry]) || (options.wholeMonth && !options.silent && unnamed)) {
           await persistPendingReportSyncMonth(key, false)
         }
       }
@@ -5556,34 +5662,45 @@ export default function App() {
   /** `sending`: the day goes out right now. Its note is for a window that closes before the answer, so nothing is shown and nothing sends the day a second time. */
   async function persistPendingReportSyncMonth(monthKey: string, pending: boolean, sending = false) {
     if (!monthKey) return
-    const change = (keys: string[]) => {
-      if (keys.includes(monthKey) === pending) return keys
-      return pending ? [...keys, monthKey].sort() : keys.filter(item => item !== monthKey)
-    }
+    const change = (keys: string[]) => noteDay(keys, monthKey, pending)
     try {
       await withTimeout(readPendingReportSyncMonths(), BOOT_TIMEOUT_MS, 'Loading pending report reconciliation')
       if (!sending) setPendingReportSyncMonths(change)
       const next = change(pendingReportSyncMonthsRef.current)
-      if (next === pendingReportSyncMonthsRef.current) return
+      if (next === pendingReportSyncMonthsRef.current && !unnotedDays.current.size) return
       pendingReportSyncMonthsRef.current = next
-      await window.hrs.setPendingReportSyncMonths(next)
+      await writePendingReportSyncMonths()
     } catch (error) {
       if (sending) {
-        pendingReportSyncMonthsRef.current = pendingReportSyncMonthsRef.current.filter(item => item !== monthKey)
+        if (!unnotedDays.current.has(monthKey)) pendingReportSyncMonthsRef.current = pendingReportSyncMonthsRef.current.filter(item => item !== monthKey)
         return
       }
+      // The window still knows it. Only the note for the next start is missing.
+      unnotedDays.current.set(monthKey, pending)
+      tellUnnoted()
+      pendingReportSyncMonthsRef.current = change(pendingReportSyncMonthsRef.current)
       setPendingReportSyncMonths(change)
-      const warning = 'Sync not saved in the retry list. Copy this day again in Settings, Team data, before closing HRS.'
-      setSupabaseError(warning)
-      setLogError(warning)
+      bringer.plan()
       console.warn('[REPORT RECONCILIATION] Could not persist the retry queue')
     }
   }
 
-  async function syncHrsMonthToSupabaseReliably(month: Date): Promise<{ synced: number; error: string | null }> {
-    const monthKey = pendingDay(supabaseStatus?.profile, dayjs(month).format('YYYY-MM-DD'))
+  async function writePendingReportSyncMonths() {
+    const written = new Map(unnotedDays.current)
+    await window.hrs.setPendingReportSyncMonths(pendingReportSyncMonthsRef.current)
+    for (const [key, pending] of written) if (unnotedDays.current.get(key) === pending) unnotedDays.current.delete(key)
+    tellUnnoted()
+  }
+
+  function tellUnnoted() {
+    const days = [...new Set([...unnotedDays.current].flatMap(([key, pending]) => pending ? key.split('|').slice(-1) : []))].sort()
+    setUnnoted(shown => String(shown) === String(days) ? shown : days)
+  }
+
+  async function syncHrsMonthToSupabaseReliably(month: Date, interactiveSave = false): Promise<{ synced: number; error: string | null }> {
+    const date = dayjs(month).format('YYYY-MM-DD'), monthKey = pendingDay(supabaseStatus?.profile, date)
     if (!monthKey) {
-      await notePendingDay(dayjs(month).format('YYYY-MM-DD'))
+      await notePendingDay(date)
       return { synced:0, error: teamAway ? TEAM_DATA_AWAY : 'Sign in to Supabase to retry your report.' }
     }
     const existing = reportReconciliationPromisesRef.current.get(monthKey)
@@ -5598,9 +5715,10 @@ export default function App() {
       const retryDelays = [0, 400, 1200]
       for (const delayMs of retryDelays) {
         if (delayMs) await new Promise(resolve => setTimeout(resolve, delayMs))
-        lastResult = await syncHrsMonthToSupabase(month, { silent: true })
+        const noted = notedTimes.current[date]
+        lastResult = await syncHrsMonthToSupabase(month, { silent: true, interactiveSave })
         if (!lastResult.error) {
-          await persistPendingReportSyncMonth(monthKey, false)
+          if (noted === notedTimes.current[date]) await persistPendingReportSyncMonth(monthKey, false)
           return lastResult
         }
         if (requiresEmployeeAction(lastResult.error) || lastResult.error.includes(pendingWarning)) break // Don't retry the same rejected identity in a loop.
@@ -5620,7 +5738,7 @@ export default function App() {
   }
 
   async function syncCurrentReportsToSupabase() {
-    if (!window.confirm(`Copy all of ${dayjs(reportMonth).format('MMMM YYYY')} again from HRS to the team data? If old employee numbers are still under review, cancel and copy only the day.`)) return
+    if (!window.confirm(`Copy all of ${dayjs(reportMonth).format('MMMM YYYY')} again from HRS to Supabase? If old employee numbers are still under review, cancel and copy only the day.`)) return
     await syncHrsMonthToSupabase(reportMonth,{wholeMonth:true})
   }
 
@@ -5970,6 +6088,8 @@ export default function App() {
         }
         setProjectManagementConfig(await window.hrs.removeProjectMission(mission.id))
         setUnsharedTasks(({ [mission.id]: _shared, ...others }) => others)
+        // The team has it now, so from here on the same name is another task.
+        for (const [key, made] of unfinishedTasks.current) if (made.added && made.missionId === mission.id) unfinishedTasks.current.delete(key)
       } catch (error) {
         console.warn('[SHARED FICTIVE TASK MIGRATION]', error)
         const reason = error instanceof Error ? error.message : String(error)
@@ -6156,10 +6276,20 @@ export default function App() {
       const message = plainServiceText(err, 'Slack')
       setSlackError(message)
       const pending = {id:crypto.randomUUID(),owner:reportSession.current,user:savedUser,
-        account:slackStatus.accountScope ?? null,channel:mapping.channelId,payload}
+        account:slackStatus.accountScope ?? null,channel:mapping.channelId,payload,why:message}
       setUnsentSlack(items=>[...items,pending])
       return {posted:false,reason:message}
     }
+  }
+
+  /** What the last save said goes on with other words. Log, Smart Log and the note for the later copy hold the same ones, and the copy looks for exactly these. */
+  function retell(follow: (text: string) => string) {
+    const notice = pendingLogNotice.current, {error, saved} = smart.store.get(), shown = (text: string | null) => text && follow(text)
+    if (notice) pendingLogNotice.current = {...notice, message: follow(notice.message), rest: follow(notice.rest)}
+    if (error || saved) smart.store.set({error: follow(error), saved: follow(saved)})
+    setLogError(shown)
+    setLogSuccess(shown)
+    setDeleteNotice(said => said && {...said, text: follow(said.text)})
   }
 
   async function retrySlackOnly(item:typeof unsentSlack[number]) {
@@ -6174,12 +6304,7 @@ export default function App() {
       const response = await window.hrs.postSlackCustomerUpdate({...item.payload,channelId:item.channel})
       if (!response.posted) throw Error(response.reason || 'Slack did not confirm the message.')
       setUnsentSlack(items=>items.filter(i=>i.id!==item.id))
-      // Log, Smart Log and the note for the later copy hold the same words, and the copy looks for exactly these.
-      const told = (text: string | null) => text?.replace(/Slack (notification )?failed: [^\n]*?(?= Not in (?:Jira|the team data) |$)/,'Slack sent. ') ?? null
-      const notice = pendingLogNotice.current, {error} = smart.store.get()
-      if (notice) pendingLogNotice.current = {...notice, message: told(notice.message) ?? '', otherError: told(notice.otherError)}
-      if (error) smart.store.set({error: told(error) ?? ''})
-      setLogError(told)
+      retell(text => ['Slack notification failed: ', 'Slack failed: '].reduce((said, start) => said.replace(start + item.why, () => 'Slack sent.'), text))
       setLogSuccess('Slack delivery confirmed. No hours were added.')
     } catch (err) {
       setLogError('The hours are saved, only the Slack message is missing. '+plainServiceText(err,'Slack'))
@@ -7236,15 +7361,6 @@ export default function App() {
             </Group>
           </Group>
 
-                    {waitingForJira().map(edit =>
-                <Button key={edit.worklogId} size="xs" color="orange" variant="light"
-                  onClick={async () => {
-                    try {
-                      await finishJiraEdit(edit)
-                      setDeleteRevision(v=>v+1)
-                      setSupabaseMessage('Jira worklog updated.')
-                    } catch (err) { setSupabaseError(getSupabaseErrorMessage(err)) }
-                  }}>Retry Jira only · {edit.move?.issue ?? edit.issueKey} · {edit.date}</Button>)}
           {connected ? (
             <Stack gap="xs">
               {!supabaseStatus?.profile && <Text size="xs" c="yellow">Signed in, but the Supabase profile has not been provisioned.</Text>}
@@ -7259,19 +7375,6 @@ export default function App() {
                   try { await loadSupabaseStatus() } finally { setSupabaseLoading(false) }
                 }}>Refresh profile mapping</Button>
               </Stack>}
-              {activeSession && outstandingDates(localStorage,activeSession).map(date=>
-                <Button key={date} size="xs" color="orange" variant="light" loading={supabaseSyncing}
-                  onClick={()=>void syncHrsMonthToSupabase(dayjs(date).toDate())}>Verify HRS save · {date}</Button>)}
-              {pendingReportSyncMonths.map(key => {
-                const legacy = /^\d{4}-\d{2}$/.test(key)
-                if (legacy) return <Text key={key} size="xs" c="orange">Unassigned legacy sync: {key}. Check the account and reconcile that month manually.</Text>
-                const date = waitingDay(key)
-                if (!date || (activeSession && outstanding(localStorage,activeSession,date))) return null
-                return <Button key={key} size="xs" color="orange" variant="light" loading={supabaseSyncing}
-                  onClick={() => void syncHrsMonthToSupabase(dayjs(date).toDate())}>Retry Supabase only · {date}</Button>
-              })}
-              {pendingDeletes.map(date => <Button key={date} size="xs" color="orange" variant="light"
-                loading={deleteLoading} onClick={() => void retryDeletedDay(date)}>Check pending deletion · {date}</Button>)}
               <Group justify="space-between">
                 <Button size="xs" variant="light" loading={supabaseSyncing} disabled={!loggedIn}
                   onClick={() => void syncHrsMonthToSupabase(logDate ?? new Date())}>
@@ -7499,54 +7602,12 @@ export default function App() {
   /** The Settings screen of the tray. Every press calls the function that did it before. */
   function renderSettings() {
     const profile = supabaseStatus?.profile
-    const edits = waitingForJira()
-    const waiting: Waiting[] = edits.map(edit => ({ kind: 'edit', date: edit.date, key: edit.worklogId, issue: edit.move?.issue ?? edit.issueKey }))
-    // HRS alone is enough to check a day and to end a deletion. Only a copy needs the team account.
-    const unsure = activeSession ? outstandingDates(localStorage, activeSession).filter(date => date !== sendingDay.current) : []
-    waiting.push(...unsure.map((date): Waiting => ({ kind: 'check', date })))
-    if (supabaseStatus?.email) {
-      for (const key of pendingReportSyncMonths) {
-        const date = waitingDay(key), note = unownedDay(key)
-        if (/^\d{4}-\d{2}$/.test(key)) waiting.push({ kind: 'month', date: key })
-        else if (date && !unsure.includes(date)) waiting.push({ kind: 'copy', date })
-        else if (!date && note && !note.user) waiting.push({ kind: 'month', date: note.date.slice(0, 7) })
-      }
-    }
-    waiting.push(...pendingDeletes.map((date): Waiting => ({ kind: 'deletion', date })))
-    const editOf = (item: Waiting) => edits.find(change => change.worklogId === item.key && change.date === item.date)
-    async function send(item: Waiting) {
-      if (item.kind === 'deletion') return retryDeletedDay(item.date)
-      if (item.kind !== 'edit') return syncHrsMonthToSupabase(dayjs(item.date).toDate())
-      const edit = editOf(item)
-      if (!edit) return
-      // An older error is not the answer to this press.
-      setSupabaseError(null)
-      try {
-        await finishJiraEdit(edit).catch(sawJira)
-        setDeleteRevision(v => v + 1)
-        setSupabaseMessage('Jira worklog updated.')
-      } catch (err) { setSupabaseError(getSupabaseErrorMessage(err)) }
-    }
     // After a start that did not wait for it, the answer can still come.
     const jiraWaits = !jiraStatus && /^Loading Jira status timed out/.test(jiraError ?? '')
-    // What Jira does not take can be given up. HRS stays as it is too.
-    async function leave(item: Waiting) {
-      setSupabaseError(null)
-      try {
-        if (item.kind === 'deletion') {
-          for (const job of waitingDeletes()) if (job.date === item.date) leaveJiraTargets(localStorage, job, item.date)
-          return await retryDeletedDay(item.date)
-        }
-        const edit = editOf(item)
-        if (edit) setSupabaseError(leftInJira(leaveJiraEdit(localStorage, edit)).trim() || null)
-        setDeleteRevision(v => v + 1)
-      } catch (err) { setSupabaseError(getSupabaseErrorMessage(err)) }
-    }
     return (
       <Settings
         today={israelToday()}
         saved={{ state: preferencesRead ? 'read' : preferencesFailed ? 'failed' : 'waiting', onRead: () => void loadPreferences() }}
-        owner={[profile?.id, profile?.employee_id, activeSession].join('|')}
         target={settingsTarget}
         onArrived={() => setSettingsTarget(null)}
         hrs={{
@@ -7561,6 +7622,7 @@ export default function App() {
           message: supabaseMessage, error: supabaseError, busy: supabaseSyncing || supabaseLoading || deleteLoading,
           day: logDate ?? new Date(), month: reportMonth, onMonth: step => viewMonth(dayjs(reportMonth).add(step, 'month').toDate()),
           onSignIn: signInSupabase, onSignUp: signUpSupabase, onSendLink: resendSupabaseConfirmation, onSignOut: signOutSupabase,
+          unconfirmed: Boolean(profile) && unconfirmed === activeSession + ' ' + profile?.id, onConfirm: confirmAccount,
           onRefresh: askTeamAgain,
           onCopy: (date, wholeMonth) => syncHrsMonthToSupabase(date, wholeMonth ? { wholeMonth } : {})
         }}
@@ -7589,9 +7651,6 @@ export default function App() {
           onConnect: saveSlackToken, onDisconnect: clearSlackSettings, onRefresh: refreshSlackChannels,
           onAdd: saveSlackCustomerMapping, onRemove: removeSlackCustomerMapping
         }}
-        waiting={waiting}
-        onSend={send}
-        onLeave={leave}
         update={{
           state: appUpdateState.state, message: appUpdateState.message, version: updateVersionLabel, current: currentVersionLabel,
           date: appUpdateState.releaseDate, news: updateChangelogItems, percent: appUpdateState.percent,
@@ -7663,6 +7722,7 @@ export default function App() {
       sessionRetryCount.current = 0
       setSessionRetryHandledError(null)
       setLoggedIn(false)
+      forgetNewTasks()
       setCheckingSession(false)
       setDuoPending(false)
       setDuoHint(false)
@@ -7698,7 +7758,7 @@ export default function App() {
     const months = await window.hrs.getPendingReportSyncMonths()
     if (pendingReportSyncReadRef.current) return
     pendingReportSyncReadRef.current = true
-    pendingReportSyncMonthsRef.current = months
+    pendingReportSyncMonthsRef.current = [...unnotedDays.current].reduce((keys, [key, pending]) => noteDay(keys, key, pending), months)
     // A day that could not be noted meanwhile stays in the list, so it is tried and noted again.
     setPendingReportSyncMonths(shown => [...new Set([...months, ...shown])].sort())
   }
@@ -7908,6 +7968,11 @@ export default function App() {
   const resolveMeetingClient = (meeting: MeetingItem) => {
     const rule = meetingRule(meeting)
     return rule ? meetingClientMappings[rule] : null
+  }
+  /** Whose mail it is, from the same rules. '' when none of them speaks of these domains. */
+  const customerOfDomains = (domains: string[]) => {
+    const customer = domains.map(domain => meetingClientMappings[`domain:${normalizeMeetingKey(domain)}`]).find(Boolean)
+    return customer ? getReportCustomerDisplayName(customer) : ''
   }
 
   const openMeetingMapping = (
@@ -8244,16 +8309,13 @@ export default function App() {
     const saved: string[] = []
     let sending = ''
     const integrationFailures: string[] = []
-    // The meetings whose worklog waits in Settings, and why.
-    const late: string[] = []
-    let lateReason = ''
-    const failures = () => [...integrationFailures, ...(late.length ? [notInJira(effectiveJiraIssueKey ?? '', lateReason, late)] : [])]
+    // What comes by itself, in one sentence for each service.
+    const later = new Set<string>()
     setLogLoading(true)
     setLogError(null)
     setLogSuccess(null)
 
     try {
-      let nextJiraLoggedEntries = jiraLoggedEntries
       let sharedUsageAfterSync: SharedFictiveTaskUsage | null = null
       let slackPosted = false
       const byDate = new Map<string, typeof prepared>()
@@ -8311,11 +8373,10 @@ export default function App() {
           }
           setReportMissionMap(now => ({ ...now, ...links }))
         }
-        const sync = await syncHrsMonthToSupabase(dayjs(dateKey).toDate(), { silent: true })
+        const sync = await syncHrsMonthToSupabase(dayjs(dateKey).toDate(), { silent: true, interactiveSave: true })
         if (sync.error) {
           await notePendingDay(dateKey)
-          const warning = notInTeamData(sync.error)
-          if (!integrationFailures.includes(warning)) integrationFailures.push(warning)
+          later.add(supabaseLater(sync.error))
         }
 
         void refreshReportWorkLogsForDate(dateKey)
@@ -8337,8 +8398,8 @@ export default function App() {
             }
             try {
               const createdWorklog = await window.hrs.addJiraWorklog({...worklog, started})
-              nextJiraLoggedEntries = withJiraLoggedEntryAliases(
-                nextJiraLoggedEntries,
+              await changeJiraLinks(links => withJiraLoggedEntryAliases(
+                links,
                 trackedReport,
                 item.dateKey,
                 {
@@ -8349,20 +8410,20 @@ export default function App() {
                       ? (createdWorklog as JiraWorklogEntry).id
                       : undefined
                 }
-              )
-              await persistJiraLoggedEntries(nextJiraLoggedEntries)
+              ))
             } catch (err) {
               const message = err instanceof Error ? err.message : String(err)
               if (isJiraAuthError(message)) handleJiraAuthError(message)
               const when = niceDate(dateKey) + ' ' + item.from
-              // It waits in Settings, as for every other report. A retry first looks whether Jira has it already.
+              // It waits, as for every other report. The next try first looks whether Jira has it already.
               try {
                 const status = await window.hrs.getJiraStatus({ ask: false })
-                await noteForJira({...worklog, worklogId: addOnly(dateKey,trackedReport), date: dateKey,
+                const edit = await noteForJira({...worklog, worklogId: addOnly(dateKey,trackedReport), date: dateKey,
                   expectedAccount: JSON.stringify([status.baseUrl,status.email]),
                   move: {issue: effectiveJiraIssueKey, started, step: 'adding', row: trackedReport}}, guard.session)
-                late.push(when)
-                lateReason = message
+                const missed = await missedByJira(edit, message, [when])
+                if (missed.later) later.add(missed.text)
+                else integrationFailures.push(missed.text)
               } catch { integrationFailures.push(`Not in Jira ${effectiveJiraIssueKey}: ${when}. Add it there yourself.`) }
             }
           }
@@ -8448,26 +8509,27 @@ export default function App() {
         },
         lastTaskId: taskId
       }))
-      if (failures().length) {
+      if (integrationFailures.length) {
         setLogError(
-          `${prepared.length === 1 ? 'Meeting' : 'Meetings'} saved to HRS. ${failures().join(' ')}`
+          `${prepared.length === 1 ? 'Meeting' : 'Meetings'} saved in HRS. ${[...integrationFailures, ...later].join(' ')}`
         )
       } else {
-        setLogSuccess(
+        setLogSuccess([
           prepared.length === 1
             ? slackPosted
               ? 'Meeting logged and Slack notified.'
               : 'Meeting logged.'
             : slackPosted
               ? `Logged ${prepared.length} meetings and notified Slack.`
-              : `Logged ${prepared.length} meetings.`
-        )
+              : `Logged ${prepared.length} meetings.`,
+          ...later
+        ].join(' '))
       }
       return true
     } catch (err) {
       const done = saved.length ? 'Saved in HRS: ' + saved.map(niceDate).join(', ') + '.' : ''
       const message = [...(isUnconfirmed(err) ? [done, unconfirmedText('report', sending)]
-        : [done ? failed(done + ' Only the other meetings are still missing.', err) : saveProblem('report', err)]), ...failures()].filter(Boolean).join(' ')
+        : [done ? failed(done + ' Only the other meetings are still missing.', err) : saveProblem('report', err)]), ...integrationFailures, ...later].filter(Boolean).join(' ')
       if (saved.length) {
         setMeetingMappingMeetings(meetingsToLog.filter(m=>!saved.includes(m.startTime.slice(0,10))))
         void loadReportsForMonth(reportMonth,{force:true})
@@ -9432,15 +9494,13 @@ export default function App() {
     }
   }
 
-  async function persistJiraLoggedEntries(next: JiraLoggedEntries) {
-    setJiraLoggedEntries(next)
+  /** It is on the screen at once. The stored list follows, with what came to it meanwhile. */
+  async function changeJiraLinks(change: (links: JiraLoggedEntries) => JiraLoggedEntries) {
+    setJiraLoggedEntries(change)
     try {
-      if (!jiraLinksReadRef.current) {
-        next = { ...await window.hrs.getJiraLoggedEntries() as JiraLoggedEntries, ...next }
-        jiraLinksReadRef.current = true
-        setJiraLoggedEntries(next)
-      }
-      await window.hrs.setJiraLoggedEntries(next)
+      const stored = await keepJiraLinks.current(change)
+      jiraLinksReadRef.current = true
+      setJiraLoggedEntries(stored)
     }
     catch { throw Error('Jira tracking could not be saved locally. Check the existing worklog before logging again.') }
   }
@@ -9492,15 +9552,14 @@ export default function App() {
         seconds,
         comment: jiraComment
       })
-      const next = withJiraLoggedEntryAliases(jiraLoggedEntries, entry, dateKey, {
+      await changeJiraLinks(links => withJiraLoggedEntryAliases(links, entry, dateKey, {
         issueKey,
         loggedAt: new Date().toISOString(),
         worklogId:
           createdWorklog && typeof createdWorklog === 'object'
             ? (createdWorklog as JiraWorklogEntry).id
             : undefined
-      })
-      await persistJiraLoggedEntries(next)
+      }))
       void loadJiraWorklogHistory(issueKey)
       setLogSuccess('Logged to Jira.')
     } catch (err) {
@@ -9583,6 +9642,8 @@ export default function App() {
       due?: number[]
       session?: string
       onWarning?: (message: string) => void
+      /** It is saved, and another service gets it by itself. */
+      onLater?: (message: string) => void
     }
   ): Promise<boolean> {
     const effectiveDate = overrides?.date ?? logDate
@@ -9731,7 +9792,7 @@ export default function App() {
       }
       const supabaseSyncResult = await syncHrsMonthToSupabase(dayjs(effectiveDate).toDate(), {
         silent: true,
-        interactiveSave: overrides?.batch === true
+        interactiveSave: true
       })
       const supabaseFailure = supabaseSyncResult.error
       if (supabaseFailure) await notePendingDay(date)
@@ -9749,6 +9810,7 @@ export default function App() {
       void refreshReportWorkLogsForDate(dateKey)
       let slackFailure: string | null = null
       let jiraFailure: string | null = null
+      let jiraWaits: string | null = null
       if (shouldLogToJira && effectiveJiraIssueKey) {
     try {
       const started = buildJiraStarted(effectiveDate, effectiveFromTime)
@@ -9770,15 +9832,14 @@ export default function App() {
             reporting_from: effectiveReportingFrom,
             projectInstance: effectiveTask?.projectInstance || effectiveTask?.projectName || ''
           }
-          const next = withJiraLoggedEntryAliases(jiraLoggedEntries, trackedReport, date, {
+          await changeJiraLinks(links => withJiraLoggedEntryAliases(links, trackedReport, date, {
             issueKey: effectiveJiraIssueKey,
             loggedAt: new Date().toISOString(),
             worklogId:
               createdWorklog && typeof createdWorklog === 'object'
                 ? (createdWorklog as JiraWorklogEntry).id
                 : undefined
-          })
-      await persistJiraLoggedEntries(next)
+          }))
           void loadJiraWorklogHistory(effectiveJiraIssueKey)
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err)
@@ -9788,13 +9849,14 @@ export default function App() {
         const status = await window.hrs.getJiraStatus({ ask: false })
         const row = {taskId, hours_HHMM: duration.hoursHHMM, comment: apiComment, reporting_from: effectiveReportingFrom,
           projectInstance: effectiveTask?.projectInstance || effectiveTask?.projectName || '', from: effectiveFromTime, to: effectiveToTime}
-        await noteForJira({issueKey: effectiveJiraIssueKey, worklogId: addOnly(date,row), date,
+        const edit = await noteForJira({issueKey: effectiveJiraIssueKey, worklogId: addOnly(date,row), date,
           expectedAccount: JSON.stringify([status.baseUrl,status.email]),
           seconds: Math.max(1, Math.round(duration.minutes * 60)),
           comment: overrides?.jiraCommentOverride ?? buildJiraComment(effectiveTask, stripMissionCommentMarkers(apiComment)),
           move: {issue: effectiveJiraIssueKey, started: buildJiraStarted(effectiveDate, effectiveFromTime), step: 'adding', row}}, guard.session)
-        setDeleteRevision(v => v + 1)
-        jiraFailure = notInJira(effectiveJiraIssueKey, reason)
+        const missed = await missedByJira(edit, reason)
+        jiraFailure = missed.later ? null : missed.text
+        if (missed.later) jiraWaits = missed.text
       } catch { /* It could not be kept, so nobody else adds it. */ }
     }
       }
@@ -9862,19 +9924,16 @@ export default function App() {
           slackFailure = 'Slack notification failed: ' + (slack.reason || 'delivery not confirmed')
         }
       }
-      if (jiraFailure || supabaseFailure || slackFailure) {
-        const message = signedOutText([
-          'Hours saved in HRS. Do not log them again.', slackFailure, jiraFailure,
-          supabaseFailure && notInTeamData(supabaseFailure)
-        ].filter(Boolean).join(' '))
-        pendingLogNotice.current = supabaseFailure ? {
-          date: dayjs(effectiveDate).format('YYYY-MM-DD'), message,
-          otherError: [jiraFailure, slackFailure].filter(Boolean).join(' ') || null
-        } : null
+      // What did not work is an error. What only comes later, by itself, is part of the good news.
+      const say = (...rest: (string | null)[]) => rest.some(Boolean) ? signedOutText(['Saved in HRS.', ...rest].filter(Boolean).join(' ')) : REPORT_SAVED
+      const message = say(slackFailure, jiraFailure, jiraWaits, supabaseFailure && supabaseLater(supabaseFailure))
+      pendingLogNotice.current = supabaseFailure ? {date: dayjs(effectiveDate).format('YYYY-MM-DD'), message, rest: say(slackFailure, jiraFailure, jiraWaits)} : null
+      if (jiraFailure || slackFailure) {
         overrides?.onWarning?.(message)
         setLogError(message)
       } else {
-        setLogSuccess(REPORT_SAVED)
+        if (message !== REPORT_SAVED) overrides?.onLater?.(message)
+        setLogSuccess(message)
       }
       const effectiveMonth = dayjs(effectiveDate).toDate()
       if (!overrides?.batch) {
@@ -9894,7 +9953,7 @@ export default function App() {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       if (inHrs) {
-        const note = failed('Hours saved in HRS. Do not log them again. The steps after that did not finish.', err)
+        const note = failed('Saved in HRS. The steps after that did not finish.', err)
         overrides?.onWarning?.(note)
         setLogError(note)
         return true
@@ -9947,7 +10006,10 @@ export default function App() {
     throw err
   }
   // The question comes before anything is written, and a no writes nothing at all.
-  async function jiraOf(row: WorkReportEntry, date: string, deleting: boolean, its: Omit<Parameters<typeof jiraSideOf>[2],'changing'|'said'>) {
+  const onlyInHrs = (deleting: boolean) => deleting ? '\nDelete the report in HRS only, and leave Jira as it is?' : '\nChange HRS only, and leave Jira as it is?'
+  async function jiraOf(row: WorkReportEntry, date: string, deleting: boolean,
+      {leave, ...its}: Omit<Parameters<typeof jiraSideOf>[2],'changing'|'said'> & {/** The person said already that Jira stays as it is. */ leave: boolean}): Promise<JiraSide> {
+    if (leave) return { link: findJiraLoggedEntry(its.links,row,date)?.entry, ask: 'left' }
     // The worklog of an equal report belongs to the person who was here before. Of a shared task there can be one of this person, too.
     if (jiraForeign) return { left: its.issue ? [its.issue] : [] }
     const day = () => readJira(async () => {
@@ -9957,7 +10019,7 @@ export default function App() {
     })
     const side = await jiraSideOf(row,date,{...its,changing:waitingForJira().map(edit => edit.worklogId),said:jiraSaid(row,date)},
       deleting && jiraMappings[taskMetaById.get(row.taskId)?.customerName || ''] ? {...jiraLook,day} : jiraLook).catch(sawJira).catch(answered('Jira'))
-    if (side.ask && !window.confirm(side.ask + (deleting ? '\nDelete the report in HRS only, and leave Jira as it is?' : '\nChange HRS only, and leave Jira as it is?')))
+    if (side.ask && !window.confirm(side.ask + onlyInHrs(deleting)))
       throw Error(deleting ? 'Nothing was deleted.' : 'Nothing was saved.')
     return side
   }
@@ -10070,7 +10132,7 @@ export default function App() {
       pending.set(id, total)
       if (used + total > limit) throw Error(capShort(name, used, limit, total))
     }
-    // A cap refuses only what is known not to fit. Without an answer of the team data my own hours of this month count.
+    // A cap refuses only what is known not to fit. Without an answer of Supabase my own hours of this month count.
     const mine = async (used: (reports: ReportItem[]) => number) => {
       const {start, end} = getMonthRange(dayjs(date).toDate())
       return readReports(start, end, true).then(({days}) =>
@@ -10154,6 +10216,7 @@ export default function App() {
   }
 
   async function saveWithCapacity(date: string, guard: DayGuard, workLogs: LogWorkItem[], changes: Addition[]) {
+    await brought(date)
     await settleUnconfirmed(date)
     assertValidDay(workLogs, guard.before, guard.overlap)
     assertDurationChanges(guard.before,workLogs)
@@ -10181,12 +10244,11 @@ export default function App() {
       if (!String(err).includes('HRS_PENDING_VERIFICATION')) {
         clear?.()
         await release()
-        // HRS may still change the day, or has changed it: the team data gets what it holds.
+        // HRS may still change the day, or has changed it: Supabase gets what it holds.
         if (/HRS_DIFFERENT|HRS_NOT_SAVED/.test(String(err))) await notePendingDay(date).catch(() => {})
       } else {
         await notePendingDay(date)
         setDeleteRevision(v=>v+1)
-        lookUpSoon()
       }
       throw err
     }
@@ -10207,7 +10269,11 @@ export default function App() {
     if (!status.hasCredentials) throw Error('Connect Jira first.')
     if (JSON.stringify([status.baseUrl,status.email]) !== expected) throw Error('Reconnect the original Jira account.')
     if (!status.configured) throw Error('JIRA_AUTH_REQUIRED')
+    if (status.problem) throw Error(refused(status.problem) ? 'JIRA 503: It lets this account in nowhere right now.' : status.problem)
   }
+  /** A site that is switched off, and one that lets the account in nowhere, refuse every single change as well. So a refusal counts
+      only when Jira knows the account. Returned is the refusal, or why it is none and the change waits. */
+  const refusal = async (error: unknown, expected: string) => refused(error) ? needJiraAccount(expected).then(() => error, (why: unknown) => why) : error
 
   function deletionSteps(owner: DeleteOwner, date: string, missionMap: Record<string,string>, session: string, guessed = false) {
     const alone = !owner.employeeId
@@ -10229,13 +10295,16 @@ export default function App() {
       }),
       ended: async (job:DeleteJob) => { await forgetDeletedJiraLinks(job); await notePendingDay(date) },
       deleteJira: async (target:JiraDeleteTarget, expectedAccount:string, retryUncertain:boolean, later:boolean) => {
-        await needJiraAccount(expectedAccount)
-        // It waited, so it can have been changed or deleted in Jira by hand since.
-        const now = later ? await worklogNow(target,jiraLook) : 'same'
-        if (now !== 'same') return now === 'gone' ? undefined : 'left'
         const {issueKey,worklogId,authorId} = target
-        if (await window.hrs.deleteJiraWorklog({issueKey,worklogId,authorId,expectedAccount,retryUncertain}) !== true)
-          throw Error('Jira did not confirm deletion.')
+        try {
+          await needJiraAccount(expectedAccount)
+          // It waited, so it can have been changed or deleted in Jira by hand since.
+          const now = later ? await worklogNow(target,jiraLook) : 'same'
+          if (now === 'hidden') throw Error('JIRA 404: ' + issueKey)
+          if (now !== 'same') return now === 'gone' ? undefined : 'left'
+          if (await window.hrs.deleteJiraWorklog({issueKey,worklogId,authorId,expectedAccount,retryUncertain}) !== true)
+            throw Error('Jira did not confirm deletion.')
+        } catch (error) { throw await refusal(error,expectedAccount) }
       },
       reconcile: async () => {
         if (alone) { await notePendingDay(date); return }
@@ -10258,10 +10327,8 @@ export default function App() {
 
   async function forgetDeletedJiraLinks({targets,loose = []}: DeleteJob) {
     if (!targets.length && !loose.length) return
-    const saved = await window.hrs.getJiraLoggedEntries()
-    const rest = [...targets.map(target => ({...target,loggedAt:''})),...loose].reduce((links,entry) => withoutJiraLoggedEntryAliases(links,{entry}),saved)
-    await window.hrs.setJiraLoggedEntries(rest)
-    setJiraLoggedEntries(rest)
+    await changeJiraLinks(saved => [...targets.map(target => ({...target,loggedAt:''})),...loose]
+      .reduce((links,entry) => withoutJiraLoggedEntryAliases(links,{entry}),saved))
     jiraBudgetDetailsCacheRef.current.clear()
     jiraIssuesCacheRef.current.clear()
   }
@@ -10284,7 +10351,7 @@ export default function App() {
     if (sharedFictiveTasks.length) void refreshSharedFictiveTaskUsage(sharedFictiveTasks, true)
   }
 
-  // What waits for Jira belongs to a person. The next sign-in of the same person has another key, and the team data can be connected later.
+  // What waits for Jira belongs to a person. The next sign-in of the same person has another key, and Supabase can be connected later.
   const authorOf = (session: string): Author => ({mark: people.of(session), user: savedUser})
   const isMine = (owner: string, by: Author | undefined, jira: string) => isTheirs({owner,by,jira}, {...authorOf(reportSession.current),
     session: reportSession.current, profile: supabaseStatus?.profile?.id ?? '', foreign: foreign('jira'),
@@ -10302,33 +10369,42 @@ export default function App() {
         return mine ? {profileId, employeeId, date, guessed: mine === 'maybe'} : []
       })]
   }
-  const pendingDeletes = [...new Set(waitingDeletes().map(job => job.date))].sort()
+  const keptDeletion = (job: DeleteOwner & {date: string}) => { try { return readDeleteJob(localStorage, job, job.date) } catch { return null } }
 
   // What Log says of a deletion that did not get through, by its day.
   const toldOfDeletion = useRef<Record<string, string>>({})
-  async function retryDeletedDay(date: string) {
-    const jobs = waitingDeletes().filter(job => job.date === date)
-    if (deletionBusy.current || !jobs.length) return false
-    let done = false
-    deletionBusy.current = true
-    setDeleteLoading(true); setSupabaseError(null); setSupabaseMessage(null)
-    try {
-      for (const {guessed, ...owner} of jobs) {
-        const job = await runDeletionDay(deletionSteps(owner, date, reportMissionMap, reportSession.current, guessed)).catch(sawJira)
-        if (!job) continue
-        done = !job.unsure
-        await forgetDeletedJiraLinks(job)
-        refreshDeletedReports(date)
-        if (job.unsure || job.left?.length) setSupabaseError(((job.unsure ? DAY_CHANGED_SINCE : '') + leftInJira(job.left)).trim())
-        else setSupabaseMessage('Deletion confirmed in HRS' + (owner.employeeId ? ', Supabase' : '') + ' and any linked Jira worklogs for ' + date + '.')
-      }
-    } catch (e) { setSupabaseError(getSupabaseErrorMessage(e)) }
-    finally {
-      deletionBusy.current = false; setDeleteLoading(false); setDeleteRevision(v => v + 1)
-      // Log sent the person here for this deletion. When it waits no longer, there is nothing left to press.
-      if (!waitingDeletes().some(job => job.date === date)) setLogError(said => said === toldOfDeletion.current[date] ? null : said)
-    }
+  /** The day whose deletion or Jira change is being brought right now. Nobody saves, changes or deletes there meanwhile. */
+  const bringing = useRef({date: '', done: Promise.resolve() as Promise<unknown>})
+  function bringNow(date: string, done: Promise<unknown>) {
+    bringing.current = {date, done: done.catch(() => {})}
     return done
+  }
+  const brought = (date: string) => bringing.current.date === date ? bringing.current.done : undefined
+  const sayOnLog = (date: string, text: string) => setNews(all => all.some(item => item.text === text) ? all : [...all, {date, text}])
+  async function endDeletion({guessed, ...owner}: DeleteOwner & {date: string; guessed: boolean}) {
+    const {date} = owner, told = toldOfDeletion.current[date]
+    // What was said of it goes on with this. `news`: the person has to know it, also after a restart.
+    const tell = (text: string, error: boolean, news = error) => {
+      if (told) {
+        toldOfDeletion.current[date] = text
+        setDeleteNotice(said => said?.text === told ? {date,error,text} : said)
+        setLogError(said => said === told ? null : said)
+      }
+      if (news) sayOnLog(date, niceDate(date) + ': ' + text)
+    }
+    try {
+      const job = await runDeletionDay(deletionSteps(owner, date, reportMissionMap, reportSession.current, guessed)).catch(sawJira)
+      if (!job) return
+      await forgetDeletedJiraLinks(job)
+      refreshDeletedReports(date)
+      tell((job.unsure ? DAY_CHANGED_SINCE : 'Deleted.') + leftInJira(job.left), Boolean(job.unsure), Boolean(job.unsure || job.left?.length))
+    } catch (e) {
+      // While it was looked up somebody may have pressed Delete again. That says what became of it.
+      if (!keptDeletion(owner)) return tell('HRS did not delete this. Try again.', true, toldOfDeletion.current[date] === told)
+      const text = notDeleted(getSupabaseErrorMessage(e))
+      if (text.startsWith('Deleted in HRS')) tell(text, false)
+      throw e
+    } finally { setDeleteRevision(v => v + 1) }
   }
 
   async function removePersonalReports(items: {dateKey: string; dayIndex: number}[], bulk: boolean) {
@@ -10348,6 +10424,9 @@ export default function App() {
       indexes.add(item.dayIndex)
       byDate.set(item.dateKey, indexes)
     }
+    // What was said of these days before is out of date now.
+    setNews(all => all.filter(item => !byDate.has(item.date)))
+    for (const date of byDate.keys()) toldOfDeletion.current[date] = ''
     const completedDays: string[] = []
     const left: string[] = []
     let activeDate = ''
@@ -10361,20 +10440,28 @@ export default function App() {
         activeDate = date
         const shown = reportsByDate.get(date)?.day.reports
         if (!shown || [...indexes].some(i => !Number.isInteger(i) || !shown[i])) throw Error('The selection changed. Select the reports again.')
+        await brought(date)
         await settleUnconfirmed(date)
         const guard = await readTimedDay(date, shownDay(date, shown), reportSession.current)
         const timed = guard.before
+        const leave = await bringLastChanges(date, timed.filter((_, i) => indexes.has(i)), true)
+        const last = keptDeletion({...owner, date})
+        if (last?.phase === 'hrs-confirmed' && last.completed < last.targets.length && last.jiraAccount !== await jiraAccount()) {
+          if (!window.confirm('The last deletion of this day still waits for a Jira account that is not connected.\nLeave Jira as it is?')) throw Error('Nothing was deleted.')
+          leaveJiraTargets(localStorage, owner, date)
+        }
         const before = await dayFingerprint(timed)
         const removed = withWorklogs(timed.filter((_, i) => indexes.has(i)), date, await window.hrs.getJiraLoggedEntries())
         const retained = timed.filter((_, i) => !indexes.has(i))
         const nextMap = { ...missionMap }
         for (const row of removed) forgetMission(nextMap, date, row, retained)
         // Validate the HRS/Supabase account pair before either system is changed.
-        if (profile) await prepareSnapshot(profile, date, date, true).catch(answered('the team data'))
+        if (profile) await prepareSnapshot(profile, date, date, true).catch(answered('Supabase'))
         const selected = [...indexes].sort((a,b) => a-b)
         const targetsForDate = async () => {
           let links = await window.hrs.getJiraLoggedEntries()
           const targets: JiraDeleteTarget[] = [], loose: JiraLoggedEntry[] = [], left: string[] = []
+          const found: ((links: JiraLoggedEntries) => JiraLoggedEntries)[] = []
           // Who is connected is known without Jira. Only the Keychain holds that answer back.
           const status = await withTimeout(window.hrs.getJiraStatus({ ask: false }), JIRA_STORED_TIMEOUT_MS, 'Reading the Jira account')
             .catch(() => { throw Error(JIRA_SILENT) })
@@ -10382,15 +10469,17 @@ export default function App() {
           for (const index of selected) {
             const row = timed[index]
             others.splice(others.indexOf(row), 1)
-            const { target, link, left: stays = [] } = await jiraOf(row, date, true, { links, others, taken: targets.map(t => t.worklogId),
+            const { target, link, left: stays = [] } = await jiraOf(row, date, true, { leave: leave.has(row), links, others, taken: targets.map(t => t.worklogId),
               issue: findMappedMissionForReport(reportMissions, reportMissionMap, missionFields(date, row))?.jiraIssueKey })
             left.push(...stays)
             if (target) {
               targets.push(target)
-              links = withJiraLoggedEntryAliases(links, row, date, { ...target, loggedAt: new Date().toISOString() })
+              const add = (links: JiraLoggedEntries) => withJiraLoggedEntryAliases(links, row, date, { ...target, loggedAt: new Date().toISOString() })
+              links = add(links)
+              found.push(add)
             } else if (link) loose.push(link)
           }
-          if (targets.length) { await window.hrs.setJiraLoggedEntries(links); setJiraLoggedEntries(links) }
+          if (targets.length) await changeJiraLinks(saved => found.reduce((links, add) => add(links), saved))
           return { account: JSON.stringify([status.baseUrl, status.email]), targets, loose, left }
         }
         const job = await runDeletionDay(deletionSteps(owner, date, nextMap, session), {
@@ -10406,15 +10495,16 @@ export default function App() {
         refreshDeletedReports(date)
       }
       clearReportSelection()
-      const text = (profile ? 'Deleted from HRS and the team data, and from Jira where it was linked.'
-        : 'Deleted from HRS, and from Jira where it was linked. ' + notInTeamData(away)) + leftInJira(left)
+      const text = (profile ? 'Deleted from HRS and Supabase, and from Jira where it was linked.'
+        : 'Deleted from HRS, and from Jira where it was linked. ' + supabaseLater(away)) + leftInJira(left)
       setDeleteNotice({error: false, text})
     } catch (e) {
       if (activeDate) refreshDeletedReports(activeDate)
       const message = e instanceof Error ? e.message : String(e)
-      if (/HRS deletion not confirmed/.test(message)) { unsureDeletes.current.add(activeDate); lookUpSoon() }
-      fail(toldOfDeletion.current[activeDate] = (completedDays.length ? 'Completed: ' + completedDays.map(niceDate).join(', ') + '. ' : '') +
-        (activeDate ? niceDate(activeDate) + ': ' : '') + notDeleted(message, niceDate(activeDate)))
+      const why = notDeleted(message), before = completedDays.length ? 'Completed: ' + completedDays.map(niceDate).join(', ') + '. ' : ''
+      // The reports are gone, and what Jira or Supabase still miss comes by itself: nothing went wrong.
+      if (why.startsWith('Deleted in HRS')) setDeleteNotice({error: false, text: toldOfDeletion.current[activeDate] = before + why})
+      else fail(toldOfDeletion.current[activeDate] = before + (activeDate ? niceDate(activeDate) + ': ' : '') + why)
       if (isSignedOut(message)) void recheckSession()
     } finally { deletionBusy.current = false; setDeleteLoading(false); setDeleteRevision(v => v + 1) }
   }
@@ -10439,6 +10529,7 @@ export default function App() {
   async function editPersonalDay(date:string, shown:WorkReportEntry[], changes: Map<number,EditChange>,
       previousMap:Record<string,string>, session:string) {
     if (reportSource !== 'hrs' || !session || !changes.size) throw Error(DAY_CHANGED)
+    const told = news
     const guard = {...await readTimedDay(date,shown,session), ...([...changes.values()].some(change => change.overlap) ? {overlap:true} : {})}
     const original = guard.before
     const revised = editedDay(original,new Map([...changes].map(([i,{target,...change}]) => [i,{...change,task:target?.task}])))
@@ -10450,12 +10541,15 @@ export default function App() {
     // The stored links of the changed reports, and the issues where a worklog may stay as it was.
     const loose: JiraLoggedEntry[] = [], left: string[] = []
     const rest = [...original]
-    let links = await window.hrs.getJiraLoggedEntries()
+    // What was said of this day before is out of date now. What Jira said since then, and what the change before this one still has to say, stays.
+    setNews(all => all.filter(item => item.date !== date || !told.includes(item)))
+    const leave = await bringLastChanges(date,[...changes.keys()].flatMap(i => original[i] ?? []),false)
+    const links = await window.hrs.getJiraLoggedEntries()
     for (const [index,{target:next}] of changes) {
       const old = original[index], row = revised[index]
       if (!old || !row) throw Error(DAY_CHANGED)
       if (hasPendingMove(localStorage,isMyEdit,date,old))
-        throw Error(JIRA_WAITS)
+        throw Error(jiraWaits())
       const others = original.filter((_, i) => i !== index)
       if (next && secondAbsence(others,next.task,old)) throw Error(absenceProblem(date))
       const mission = findMappedMissionForReport(allProjectMissions, previousMap, missionFields(date,old))
@@ -10487,7 +10581,7 @@ export default function App() {
       if (next?.mission?.virtual && (!next.mission.jiraIssueKey?.trim() || !await jiraIsReady())) throw Error(noJira(JIRA_NEEDED))
       rest.splice(rest.indexOf(old),1)
       // A worklog that already says what the report will say was corrected in Jira first. A move would delete it.
-      const side = await jiraOf(old,date,false,{links,others:rest,taken:targets.flatMap(t=>t.target?.worklogId ?? []),issue:(mission ?? past)?.jiraIssueKey,
+      const side = await jiraOf(old,date,false,{leave:leave.has(old),links,others:rest,taken:targets.flatMap(t=>t.target?.worklogId ?? []),issue:(mission ?? past)?.jiraIssueKey,
         ...(next ? {} : {next:jiraSaid(row,date)})})
       const target = side.target ?? null, present = target?.issueKey ?? null
       left.push(...side.left ?? [])
@@ -10505,10 +10599,8 @@ export default function App() {
     setReportMissionMap(changedRoutes(previousMap,map))
     for (const index of changes.keys()) followWrittenMeeting(meetingOwner,hrsReport(date,original[index]),hrsReport(date,revised[index]))
     const queued: PendingJiraEdit[] = []
-    for (const entry of loose) links = withoutJiraLoggedEntryAliases(links,{entry})
     for (const {target,issue,row,old} of targets) {
       const stays = target?.issueKey === issue
-      if (target && stays) links = withJiraLoggedEntryAliases(links,row,date,{...target,loggedAt: new Date().toISOString()})
       const at = (time:string) => buildJiraStarted(dayjs(date).toDate(),time)
       try {
         const edit = await noteForJira({...(target ?? {issueKey:issue!,worklogId:addOnly(date,row)}),date,
@@ -10523,21 +10615,88 @@ export default function App() {
       }
     }
     if (targets.length || loose.length) {
-      try { await persistJiraLoggedEntries(links) }
+      try {
+        await changeJiraLinks(saved => targets.reduce((links,{target,issue,row}) => target && target.issueKey === issue
+          ? withJiraLoggedEntryAliases(links,row,date,{...target,loggedAt: new Date().toISOString()}) : links,
+        loose.reduce((links,entry) => withoutJiraLoggedEntryAliases(links,{entry}),saved)))
+      }
       catch { warnings.push('Could not save Jira links locally. Check Jira before retrying.') }
     }
+    /** What comes by itself, in one sentence for each service. */
+    const later = new Set<string>()
     for (const edit of queued) {
       try { await finishJiraEdit(edit,true).catch(sawJira) }
-      catch (error) { warnings.push(notInJira(edit.move?.issue ?? edit.issueKey, getSupabaseErrorMessage(error))) }
+      catch (error) {
+        const missed = await missedByJira(edit, error)
+        if (missed.later) later.add(missed.text)
+        else warnings.push(missed.text)
+      }
     }
     if (left.length) warnings.push('Jira ' + [...new Set(left)].join(', ') + ' may still have this report as it was. Look there yourself.')
-    const sync = await syncHrsMonthToSupabaseReliably(dayjs(date).toDate())
-    if (sync.error) warnings.push(notInTeamData(sync.error))
+    const sync = await syncHrsMonthToSupabaseReliably(dayjs(date).toDate(), true)
+    if (sync.error) later.add(supabaseLater(sync.error))
     void refreshReportWorkLogsForDate(date)
-    return {map,warnings}
+    return {map,warnings,later:[...later]}
   }
 
-  // What Jira still needs after HRS confirmed an edit. "Retry Jira only" in Settings runs the same steps; HRS is never written here.
+  /** Why Jira does not have a change yet. What Jira refuses for good is given up. `when`: the reports it is about. */
+  async function missedByJira(edit: PendingJiraEdit, error: unknown, when: string[] = []) {
+    const why = await refusal(error, edit.expectedAccount), reason = getSupabaseErrorMessage(why), later = !refused(why)
+    // Its steps are noted while it runs, so it is read again.
+    const now = waitingForJira().find(({worklogId,date}) => worklogId === edit.worklogId && date === edit.date)
+    const text = later ? jiraLater(edit.issueKey, reason, when) : jiraRefused(now ?? edit, reason, when)
+    // While the links cannot be stored it waits on, and it is given up with the next try.
+    if (now && !later) await giveUp(now).catch(() => {})
+    setDeleteRevision(v => v + 1)
+    return { later, why, text }
+  }
+  /** A change that waited goes to Jira. That Jira refuses it is said once, and nothing waits for Jira then. */
+  async function bringToJira(edit: PendingJiraEdit) {
+    try { await finishJiraEdit(edit).catch(sawJira) }
+    catch (error) {
+      const {later, why, text} = await missedByJira(edit, error, [niceDate(edit.date)])
+      if (later) throw why
+      if (!waitingForJira().length) retell(said => said.replace(/ Jira gets it [^.]*\./, ''))
+      sayOnLog(edit.date, text)
+    } finally { setDeleteRevision(v => v + 1) }
+  }
+  /** The account at Jira, '' for none. It is asked once more when it did not answer yet. */
+  async function jiraAccount() {
+    if (jiraForeign || jiraAccountNow) return jiraAccountNow
+    const status = await (jiraAsking.current ?? loadJiraStatus())
+    if (!status) throw Error(JIRA_SILENT)
+    return status.email ? JSON.stringify([status.baseUrl, status.email]) : ''
+  }
+  /** The change before this one may still wait for Jira. It goes there first, because a worklog follows one change after the other.
+      When only another Jira account can do it, the person decides. Returned are the reports whose worklog stays as it is then. */
+  async function bringLastChanges(date: string, rows: WorkReportEntry[], deleting: boolean) {
+    await brought(date)
+    const leave = new Set<WorkReportEntry>(), waiting = waitingForJira().filter(edit => edit.date === date)
+    if (!waiting.length) return leave
+    const links = await window.hrs.getJiraLoggedEntries()
+    for (const edit of waiting) {
+      const row = rows.find(row => edit.move ? isReport(row,edit.move.row) : findJiraLoggedEntry(links,row,date)?.entry.worklogId === edit.worklogId)
+      if (!row) continue
+      if (edit.expectedAccount === await jiraAccount()) {
+        await bringToJira(edit).catch(why => { throw Error(jiraWaits(plainAnswer(getSupabaseErrorMessage(why),'Jira'))) })
+      } else {
+        const {issueKey,move} = edit, twice = move?.issue && ['sent','there','back'].includes(move.copy ?? '')
+          ? `\nJira ${issueKey} and Jira ${move.issue} may both have its hours now.` : ''
+        if (!window.confirm('The last change of this report still waits for a Jira account that is not connected.' + twice + onlyInHrs(deleting))) throw Error(deleting ? 'Nothing was deleted.' : 'Nothing was saved.')
+        await giveUp(edit).catch(() => { throw Error(jiraWaits()) })
+        setDeleteRevision(v => v + 1)
+        leave.add(row)
+      }
+    }
+    return leave
+  }
+  /** Nothing more is sent of a change. A report that was moved has its old worklog again before that. */
+  async function giveUp(edit: PendingJiraEdit) {
+    if (edit.move) await changeJiraLinks(links => keepOldWorklog(links,edit))
+    leaveJiraEdit(localStorage,edit)
+  }
+
+  // What Jira still needs after HRS confirmed an edit. What waited runs the same steps later; HRS is never written here.
   async function finishJiraEdit(edit: PendingJiraEdit, confirmed = false) {
     // A change that waited: the worklog can have been corrected or deleted in Jira by hand since. That is not undone here.
     const now = async (next?: Said) => {
@@ -10545,17 +10704,19 @@ export default function App() {
       if (found === 'changed') throw Error(`Jira ${edit.issueKey} was changed by hand in the meantime, so it stays as it is.`)
       return found
     }
+    await needJiraAccount(edit.expectedAccount)
     if (!edit.move) return retryJiraEdit(localStorage,edit,async payload => {
       await now({started:edit.started ?? null,seconds:edit.seconds,comment:edit.comment})
       return window.hrs.updateJiraWorklog(payload)
     })
-    await needJiraAccount(edit.expectedAccount)
     const {date,move} = edit
     await runJiraMove(localStorage,edit,{
+      there: async target => await now() !== 'gone' && window.hrs.canDeleteJiraWorklog(target),
       remove: async target => await now() === 'gone' || window.hrs.deleteJiraWorklog(target),
+      back: target => window.hrs.deleteJiraWorklog(target),
       linked: async () => {
         const link = findJiraLoggedEntry(await window.hrs.getJiraLoggedEntries(),move.row,date)?.entry
-        return !!link?.worklogId && await worklogNow({issueKey:link.issueKey,worklogId:link.worklogId},jiraLook) !== 'gone'
+        return link?.worklogId && await worklogNow({issueKey:link.issueKey,worklogId:link.worklogId},jiraLook) !== 'gone' ? link.worklogId : undefined
       },
       day: async () => (await readTimedDay(date,undefined,reportSession.current)).before,
       own: async issue => {
@@ -10564,7 +10725,7 @@ export default function App() {
           .map(log => ({...log,comment:extractJiraCommentText(log.comment ?? '')}))
       },
       add: async worklog => (await window.hrs.addJiraWorklog(worklog) as JiraWorklogEntry | null)?.id,
-      link: async link => persistJiraLoggedEntries(withJiraLoggedEntryAliases(await window.hrs.getJiraLoggedEntries(),move.row,date,link))
+      link: link => changeJiraLinks(links => withJiraLoggedEntryAliases(links,move.row,date,link))
     },confirmed)
     jiraBudgetDetailsCacheRef.current.clear()
     jiraIssuesCacheRef.current.clear()
@@ -10645,11 +10806,11 @@ export default function App() {
       const result = await editPersonalDay(dateKey,snapshot.rows,new Map([[index,{...change,hours,comment}]]),reportMissionMap,snapshot.session)
       cancelEditReport()
       setEditRequest(requestAfter(index))
-      if (isTray) setDeleteNotice({error:!!result.warnings.length,text:result.warnings.length ?
-        'Edit saved in HRS. ' + result.warnings.join(' ') : REPORT_SAVED})
+      const said = [...result.warnings, ...result.later], text = said.length ? 'Saved in HRS. ' + said.join(' ') : REPORT_SAVED
+      if (isTray) setDeleteNotice({error:!!result.warnings.length,text})
       // The dialog of the day has said it already; the old window has no such line.
       setLogSuccess(isTray || result.warnings.length ? null : `Report of ${dayLabel(dateKey)} saved.`)
-      setLogError(result.warnings.length ? 'Edit saved in HRS. ' + result.warnings.join(' ') : null)
+      setLogError(result.warnings.length ? text : null)
       setDeleteRevision(v=>v+1)
       void loadReportsForMonth(dayjs(dateKey).toDate(),{force:true})
     } catch (err) {
@@ -11015,6 +11176,8 @@ export default function App() {
     setTrayDayEditorOpen(false)
     cancelEditReport()
     setEditRequest(null)
+    // What stood in the dialog was seen.
+    setNews(all => all.filter(item => item.date !== trayDayEditorDateKey))
   }
 
   function beginMonthTransition(nextMonth: Date) {
@@ -11521,9 +11684,10 @@ export default function App() {
     return Math.round(raw * 60)
   }
 
-  const dayGroups = (reports: WorkReportEntry[]) => groupDay(reports,
-    report => taskMetaById.get(report.taskId)?.customerName?.trim() || report.projectInstance || report.taskName || 'Unknown',
-    report => parseHoursHHMMToMinutes(report.hours_HHMM))
+  const dayGroups = (reports: WorkReportEntry[]) => groupDay(reports, report => {
+    const customer = taskMetaById.get(report.taskId)?.customerName?.trim(), other = report.projectInstance || report.taskName || 'Unknown'
+    return { customer: customer || other, name: customer ? nameOnLog(customer) : other }
+  }, report => parseHoursHHMMToMinutes(report.hours_HHMM))
 
   const renderCalendarTooltip = (
     reports?: WorkReportEntry[],
@@ -11551,7 +11715,7 @@ export default function App() {
             return (
               <div key={group.customer} className="calendar-tooltip-group">
                 <div className="calendar-tooltip-group-top">
-                  <span className="calendar-tooltip-customer">{group.customer}</span>
+                  <span className="calendar-tooltip-customer">{group.name}</span>
                   <span className="calendar-tooltip-hours">{minutesToHHMM(group.minutes)}</span>
                 </div>
                 <span className="calendar-tooltip-task">
@@ -11977,7 +12141,7 @@ export default function App() {
     const was = formBefore.current, moved = was.projectName !== projectName || was.customerName !== customerName
     if (taskName || moved) taskAway.current = null
     if (!taskName) {
-      // Shared tasks are away while the team data signs in again. The one that was chosen comes back with them.
+      // Shared tasks are away while Supabase signs in again. The one that was chosen comes back with them.
       if (taskAway.current && offered(taskAway.current)) setTaskName(taskAway.current)
     } else if (!offered(taskName)) {
       // An HRS task that is offered only as its shared task by now is still the same work.
@@ -12076,20 +12240,27 @@ export default function App() {
     void window.hrs.getSessionUser(activeSession).then(mark => { if (mark) setHrsUser({ session: activeSession, mark }) }, () => {})
   }, [activeSession, supabaseStatus, pendingReportSyncMonths])
 
+  // At the start, and when a sign-in or a service is back, what waits for it goes at once.
+  useEffect(() => bringer.anew('HRS'), [loggedIn, activeSession, reportSource])
+  useEffect(() => bringer.anew('Jira'), [loggedIn, activeSession, jiraAccountNow, !jiraStatus?.problem])
+  useEffect(() => bringer.anew('Supabase'), [loggedIn, activeSession, hrsUser, !teamAway, canCopyDays, supabaseStatus?.profile?.id, supabaseStatus?.profile?.employee_id])
+  useEffect(() => bringer.plan(), [pendingReportSyncMonths, deleteRevision])
   useEffect(() => {
-    if (!loggedIn || !activeSession || !canCopyDays || !supabaseStatus?.profile?.employee_id || !pendingReportSyncMonths.length) {
-      return
+    const opened = () => { if (document.visibilityState === 'visible') bringer.opened() }
+    const dispose = window.hrs?.onTrayOpened?.(opened)
+    window.addEventListener('focus', opened)
+    window.addEventListener('online', opened)
+    document.addEventListener('visibilitychange', opened)
+    return () => {
+      bringer.stop()
+      dispose?.()
+      window.removeEventListener('focus', opened)
+      window.removeEventListener('online', opened)
+      document.removeEventListener('visibilitychange', opened)
     }
-    for (const scope of pendingReportSyncMonths) {
-      const date=waitingDay(scope)
-      if (!date || outstanding(localStorage,activeSession,date) || reportReconciliationPromisesRef.current.has(pendingDay(supabaseStatus.profile,date))) continue
-      const month = dayjs(date)
-      if (!month.isValid()) continue
-      void syncHrsMonthToSupabaseReliably(month.toDate())
-    }
-  }, [loggedIn, activeSession, hrsUser, canCopyDays, supabaseStatus?.profile?.id, supabaseStatus?.profile?.employee_id, pendingReportSyncMonths, reportMissionMap])
+  }, [])
 
-  // Reports of days before their shared task began, from an older version or from a save that the team data did not answer:
+  // Reports of days before their shared task began, from an older version or from a save that Supabase did not answer:
   // a task of one's own begins with the first of them. Once a report counts, whoever moved the first day, its day is copied
   // again. Nothing is written in HRS.
   const startsAsked = useRef(new Set<string>()), broughtNow = useRef(new Set<string>())
@@ -12765,7 +12936,7 @@ export default function App() {
     setPreviousMonthPreviewReport(cachedPrevious ?? null)
     let cancelled = false
     // Only the visible month and the one before it (calendar grid and previous-month hover). Older
-    // history is loaded for My month, read-only, when everything else is there.
+    // history is loaded for Botti, read-only, when everything else is there.
     const targets = Array.from({ length: 2 }, (_, index) =>
       base.subtract(index, 'month').toDate()
     )
@@ -13940,7 +14111,7 @@ export default function App() {
         return fail(`${niceDate(fill.date)} ${fill.from}–${fill.to} overlaps an existing report for the same HRS task. Nothing was saved.`)
       if (savingReport.current || savingEdit.current || deletionBusy.current || editingSnapshot.current)
         return fail('Another report is being saved. Nothing was saved.', true)
-      let warning = '', failure = ''
+      let warning = '', later = '', failure = ''
       const text = String(fill.comment ?? '').trim() || 'שוטף'
       sent = true
       const saved = await submitLogWork(route.taskId, duration, {
@@ -13958,7 +14129,8 @@ export default function App() {
         due: fill.due,
         session: expected,
         onError: message => { failure = message },
-        onWarning: message => { warning = message }
+        onWarning: message => { warning = message },
+        onLater: message => { later = message }
       })
       // The reload after a save belongs to the month that was on screen when the save began.
       if (!dayjs(smartMonth.current).isSame(reportMonth,'month')) void loadReportsForMonth(smartMonth.current)
@@ -13971,7 +14143,7 @@ export default function App() {
         void rememberMeetings(expected, written)
         meetingsLogged(written)
       }
-      return warning ? {saved:true, warning} : {saved:true}
+      return {saved:true, ...(warning ? {warning} : later ? {later} : {})}
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       if (isSignedOut(message)) void recheckSession()
@@ -13984,9 +14156,19 @@ export default function App() {
     ? filteredLogs.find(log => log.taskId === taskIdForLog) ?? null
     : null
 
+  // New tasks go where the dialog says. A list out of documents keeps its own place, whatever is chosen on Log meanwhile.
+  const taskList = fromDocuments ? listsByCustomer[quickFictivePlace.customer] : undefined
+  const newPlace = taskList?.place ?? quickFictivePlace
+  const setNewPlace = (place: TaskPlace) => taskList ? taskLists.put(place.customer, () => ({ place })) : setQuickFictivePlace(place)
+  /** What is on offer on Log, and for documents every task of the customer. */
+  const newTaskScope = useMemo(() => {
+    if (!fromDocuments) return activeTaskScope
+    const all = logs.filter(log => log.customerName === quickFictivePlace.customer), active = all.filter(log => log.isActiveTask !== false)
+    return active.length ? active : all
+  }, [activeTaskScope, fromDocuments, logs, quickFictivePlace.customer])
   const quickFictiveOriginalTaskOptions = useMemo(() => {
     const byTaskId = new Map<number, WorkLog>()
-    for (const log of activeTaskScope) {
+    for (const log of newTaskScope) {
       if (!log.taskId || byTaskId.has(log.taskId)) continue
       byTaskId.set(log.taskId, log)
     }
@@ -13996,17 +14178,10 @@ export default function App() {
         value: String(log.taskId),
         label: `${log.taskName || `Task ${log.taskId}`} · ${log.projectName || log.projectInstance}`
       }))
-  }, [activeTaskScope])
+  }, [newTaskScope])
 
-  const quickFictiveOriginalTask = useMemo(() => {
-    if (!quickFictiveOriginalTaskId) return null
-    const parsed = Number(quickFictiveOriginalTaskId)
-    return (
-      activeTaskScope.find(log => String(log.taskId) === quickFictiveOriginalTaskId) ??
-      (Number.isFinite(parsed) ? taskMetaById.get(parsed) : null) ??
-      null
-    )
-  }, [activeTaskScope, quickFictiveOriginalTaskId, taskMetaById])
+  // Only one that is on offer, so that the dialog always shows where new tasks go.
+  const quickFictiveOriginalTask = useMemo(() => newTaskScope.find(log => String(log.taskId) === newPlace.task) ?? null, [newPlace.task, newTaskScope])
 
   const reportingFromOptions = useMemo(() => {
     const values = new Set<string>()
@@ -14583,16 +14758,16 @@ export default function App() {
       selectedQuickLogMissionTaskId ??
       (taskName && !getMissionIdFromTaskValue(taskName) ? taskNameMap.get(taskName)?.taskId : null) ??
       (uniqueTaskIds.length === 1 ? uniqueTaskIds[0] : null)
-    const originalTaskId = selectedOriginalTaskId ? String(selectedOriginalTaskId) : null
-    setQuickFictiveOriginalTaskId(originalTaskId)
+    const place = placeOf(customerName ?? '', selectedOriginalTaskId ? String(selectedOriginalTaskId) : null)
+    setQuickFictivePlace(place)
     setQuickFictiveName('')
     setQuickFictivePlannedHours('')
     setQuickFictiveCappedHours('')
-    setQuickFictiveProjectCappedHours(null)
     setQuickFictiveNotes('')
     setQuickFictiveError(null)
-    setQuickFictiveJiraParentKey(null)
     setQuickFictiveAdded(false)
+    // A list that is not added yet comes back as it was left, but only for its own customer and project. Everywhere else it starts with one task.
+    setFromDocuments(taskLists.open(place, activeTaskScope.map(log => String(log.taskId))))
     // The list is as old as the start of the app. An epic can be new since then, or its project did not answer.
     if (jiraConfigured && !jiraLoading && jiraEpics.length < JIRA_LINES)
       void (jiraEpics.length ? addOtherJiraEpics(false).catch(() => {}) : loadJiraEpics())
@@ -14618,198 +14793,283 @@ export default function App() {
 
   function closeQuickFictiveTaskModal() {
     if (projectManagementLoading) return
+    if (fromDocuments) taskLists.leave(newPlace.customer)
     setQuickFictiveModalOpen(false)
     setQuickFictiveError(null)
   }
 
+  /** Nothing of new tasks stays when another person signed in, or this one left. */
+  function forgetNewTasks() {
+    stopAddingTasks.current = true
+    unfinishedTasks.current.clear()
+    taskLists.forget()
+    setQuickFictiveModalOpen(false)
+  }
+
+  // Where new tasks go, and the cap of their project. The dialog shows this, and nothing else is used: for one task and for those out of documents.
+  const newCustomer = quickFictiveOriginalTask?.customerName || newPlace.customer
+  const newProject = quickFictiveOriginalTask?.projectName || quickFictiveOriginalTask?.projectInstance || newCustomer
+  const customerEpic = quickFictiveOriginalTask ? getMappedJiraParentForTask(quickFictiveOriginalTask, newCustomer) : null
+  const newEpic = newPlace.epic ?? customerEpic
+  const newProjectHours = quickFictiveOriginalTask ? hoursOfProject(sharedProjectHours, newCustomer, newProject, supabaseStatus?.profile?.role === 'manager') : undefined
+  const newProjectCap = capFor(newPlace, newProjectHours, sharedProjectHoursAvailable ? taskList?.plan?.total : 0)
+
+  /** The same place, once everything is there that adding needs. Says what is missing. */
+  function newTaskPlace() {
+    const originalTask = quickFictiveOriginalTask, { task: originalTaskId, epic: chosenEpic } = newPlace
+    if (!originalTask || !originalTaskId) throw Error(TASK_NEEDS.task)
+    if (!newCustomer) throw Error(TASK_NEEDS.customer)
+    if (!newEpic) throw Error(jiraOff ? TASK_NEEDS.jira : TASK_NEEDS.epic)
+    if (!supabaseStatus?.email || teamAway) throw Error(teamAway ? TEAM_DATA_AWAY : 'Connect Supabase in Settings first.')
+    if (sharedFictiveTasksAvailable !== true || !window.hrs?.upsertSharedFictiveTask) throw Error('Shared tasks are not set up for this team yet.')
+    return {
+      originalTask, originalTaskId, customer: newCustomer, project: newProject, epic: newEpic, projectCap: newProjectCap,
+      /** Jira has to be there, and an epic that was chosen here is the one of this customer from now on. */
+      open: async () => {
+        if (!await jiraIsReady()) throw Error(noJira(TASK_NEEDS.jira))
+        if (chosenEpic && chosenEpic !== customerEpic) await updateJiraMapping(newCustomer, chosenEpic)
+      }
+    }
+  }
+  type NewTaskPlace = ReturnType<typeof newTaskPlace>
+  type NewSharedTask = { name: string; notes: string; planned: number | null; cap: number | null; projectCap: NewTaskPlace['projectCap'] }
+
+  /** One shared task: its issue in Jira, the task of this computer and the one of the team. A try that failed is remembered, and the next one for this task goes on from there. */
+  async function makeSharedTask(place: NewTaskPlace, { name, notes, planned, cap, projectCap }: NewSharedTask) {
+    const { customer, project, epic, originalTask, originalTaskId } = place
+    const description = notes.trim() || `UI task for ${originalTask.taskName || `HRS task ${originalTaskId}`}`
+    const key = triedKey(customer, project, epic, name), made = unfinishedTasks.current.get(key) ?? {}
+    const again = Boolean(made.tried), hours = cap || planned
+    unfinishedTasks.current.set(key, Object.assign(made, { tried: true, added: false }))
+    // The issue of an earlier try is known only by its name. Another project can have a task of that name under the same epic, and it keeps its issue.
+    const taken = again ? [...missionsNow.current.flatMap(task => task.jiraIssueKey ?? []), ...[...unfinishedTasks.current.values()].flatMap(other => other.issueKey ?? [])] : []
+    const issue = await window.hrs.createJiraIssue({
+      issueKey: made.issueKey,
+      again,
+      taken,
+      parentIssueKey: epic,
+      summary: name,
+      description,
+      estimateSeconds: hours && hours > 0 ? Math.round(hours * 3600) : null
+    }).catch(error => { throw Error(plainServiceText(error, 'Jira')) })
+    made.issueKey = issue.key
+    const mission = await window.hrs.upsertProjectMission({
+      id: made.missionId,
+      customerName: customer,
+      projectName: project,
+      name,
+      jiraIssueKey: issue.key,
+      hrsTaskIds: [originalTaskId],
+      virtual: true,
+      assignedEmployees: [],
+      plannedHours: planned,
+      cappedHours: cap,
+      projectCappedHours: projectCap.holds,
+      status: 'in_progress',
+      dependencies: [],
+      notes: description
+    })
+    made.missionId = mission.id
+    let task: ProjectMission = mission
+    let sharingFailure: string | null = null
+    try {
+      task = await window.hrs.upsertSharedFictiveTask({
+        id: mission.id,
+        customerName: customer,
+        projectName: project,
+        originalHrsTaskId: originalTaskId,
+        originalHrsTaskName: originalTask.taskName,
+        jiraIssueKey: issue.key,
+        name,
+        plannedHours: planned,
+        cappedHours: cap,
+        projectCappedHours: projectCap.changed,
+        projectCapIfNone: !projectCap.typed,
+        status: 'in_progress',
+        notes: description
+      })
+      showSharedTask(task)
+      // The answer says which cap the project has now. The next task goes by it, also when Supabase does not answer any more.
+      const hours = task.projectCappedHours
+      if (projectCap.changed !== null && hours != null) setSharedProjectHours(all => [
+        { customerName: customer, projectName: project, mine: hours === projectCap.changed, setBy: null, ...hoursOfProject(all, customer, project, false), hours }, ...all
+      ])
+    } catch (error) {
+      const reason = messageOf(error)
+      sharingFailure = reason
+      // It is sent again by itself. Until then that is said under the task when it is chosen, with "Try again".
+      setUnsharedTasks(previous => ({ ...previous, [mission.id]: reason }))
+      console.warn('[SHARED FICTIVE TASK CREATE]', error)
+    }
+    await window.hrs.addProjectSyncAuditEntry({
+      action: 'create',
+      entity: 'mission',
+      source: 'system',
+      status: 'applied',
+      customerName: customer,
+      taskName: task.name,
+      jiraIssueKey: task.jiraIssueKey,
+      hrsTaskId: originalTaskId,
+      message: `Quick-log task created under ${epic} from HRS task ${originalTaskId}.`
+    })
+    // Only when the team has it, too, the same name here is another task.
+    if (sharingFailure) made.added = true
+    else unfinishedTasks.current.delete(key)
+    return { issue, task, description, sharingFailure }
+  }
+  /** What is left to do by hand after tasks were added. */
+  function leftAfterAdding(noHours: string[], changed: number | null, holds: number | null | undefined) {
+    const minutes = Math.round((holds ?? 0) * 60)
+    return [
+      noHours.length === 1 ? `Its hours are not in Jira. Enter them there in ${noHours[0]}.` : noHours.length ? `The hours of ${noHours.join(', ')} are not in Jira. Enter them there.` : '',
+      changed !== null && minutes !== Math.round(changed * 60) ? `The project cap stays at ${clock(minutes)}, a colleague has set it meanwhile.` : ''
+    ].filter(Boolean).join(' ')
+  }
+
   async function saveQuickFictiveTask() {
-    const originalTask = quickFictiveOriginalTask
-    if (!originalTask || !quickFictiveOriginalTaskId) {
-      setQuickFictiveError(TASK_NEEDS.task)
+    const name = quickFictiveName.trim()
+    let place: NewTaskPlace
+    try {
+      if (quickFictiveOriginalTask && !name) throw Error(TASK_NEEDS.name)
+      place = newTaskPlace()
+    } catch (error) {
+      setQuickFictiveError(messageOf(error))
       return
     }
-    const safeName = quickFictiveName.trim()
-    if (!safeName) {
-      setQuickFictiveError(TASK_NEEDS.name)
-      return
-    }
-    const customer = originalTask.customerName || customerName
-    if (!customer) {
-      setQuickFictiveError(TASK_NEEDS.customer)
-      return
-    }
-
-    const parentIssueKey = getMappedJiraParentForTask(originalTask, customer)
-    const selectedParentIssueKey = quickFictiveJiraParentKey ?? parentIssueKey
-    if (!selectedParentIssueKey) {
-      setQuickFictiveError(jiraOff ? TASK_NEEDS.jira : TASK_NEEDS.epic)
-      return
-    }
-    if (!supabaseStatus?.email || teamAway) {
-      setQuickFictiveError(teamAway ? TEAM_DATA_AWAY : 'Connect the team data in Settings first.')
-      return
-    }
-    if (sharedFictiveTasksAvailable !== true || !window.hrs?.upsertSharedFictiveTask) {
-      setQuickFictiveError('Shared tasks are not set up for this team yet.')
-      return
-    }
-
-    const plannedHours = typedHours(quickFictivePlannedHours) ?? null
-    const cappedHours = typedHours(quickFictiveCappedHours) ?? null
-    const sharedProjectName = originalTask.projectName || originalTask.projectInstance || customer
-    // Hours of the project that hold already are not sent. Only its colleague or a manager can change those.
-    const setHours = hoursOfProject(sharedProjectHours, customer, sharedProjectName, supabaseStatus.profile?.role === 'manager')
-    const otherHours = setHours?.fixed ? null : typedHours(quickFictiveProjectCappedHours ?? '') ?? null
-    const projectCappedHours = otherHours ?? setHours?.hours ?? null
-    const newProjectHours = otherHours === setHours?.hours ? null : otherHours
-    const description =
-      quickFictiveNotes.trim() ||
-      `UI task for ${originalTask.taskName || `HRS task ${quickFictiveOriginalTaskId}`}`
+    const { customer, epic, originalTask, projectCap } = place
+    const planned = typedHours(quickFictivePlannedHours) ?? null, cap = typedHours(quickFictiveCappedHours) ?? null
 
     setProjectManagementLoading(true)
     setQuickFictiveError(null)
     try {
-      if (!await jiraIsReady()) throw Error(noJira(TASK_NEEDS.jira))
-      console.log(
-        '[FICTIVE TASK JIRA SYNC]',
-        `parent=${selectedParentIssueKey}`,
-        `customer=${customer}`,
-        `originalTaskId=${quickFictiveOriginalTaskId}`,
-        `taskCapHours=${cappedHours ?? 'none'}`,
-        `projectCapHours=${projectCappedHours ?? 'none'}`
-      )
-      if (quickFictiveJiraParentKey && quickFictiveJiraParentKey !== parentIssueKey) {
-        await updateJiraMapping(customer, quickFictiveJiraParentKey)
-      }
-      // Another name or another customer is another task. For the same one Jira gets no second issue.
-      const last = unfinishedTask.current
-      const again = last?.customer === customer && last.name === safeName
-      const task = again ? last : { customer, name: safeName }
-      unfinishedTask.current = task
-      const createdIssue = await window.hrs.createJiraIssue({
-        issueKey: task.issueKey,
-        again,
-        parentIssueKey: selectedParentIssueKey,
-        summary: safeName,
-        description,
-        estimateSeconds:
-          cappedHours && cappedHours > 0
-            ? Math.round(cappedHours * 3600)
-            : plannedHours && plannedHours > 0
-              ? Math.round(plannedHours * 3600)
-              : null
-      }).catch(error => { throw Error(plainServiceText(error, 'Jira')) })
-      console.log(
-        '[FICTIVE TASK JIRA SYNC]',
-        `createdIssue=${createdIssue.key}`,
-        `parent=${createdIssue.parentIssueKey}`,
-        `estimateSeconds=${createdIssue.estimateSeconds}`
-      )
-      task.issueKey = createdIssue.key
-      const mission = await window.hrs.upsertProjectMission({
-        id: task.missionId,
-        customerName: customer,
-        projectName: sharedProjectName,
-        name: safeName,
-        jiraIssueKey: createdIssue.key,
-        hrsTaskIds: [quickFictiveOriginalTaskId],
-        virtual: true,
-        assignedEmployees: [],
-        plannedHours,
-        cappedHours,
-        projectCappedHours,
-        status: 'in_progress',
-        dependencies: [],
-        notes: description
-      })
-      task.missionId = mission.id
-      let sharedMission: ProjectMission = mission
-      let sharingFailure: string | null = null
-      try {
-        sharedMission = await window.hrs.upsertSharedFictiveTask({
-          id: mission.id,
-          customerName: customer,
-          projectName: sharedProjectName,
-          originalHrsTaskId: quickFictiveOriginalTaskId,
-          originalHrsTaskName: originalTask.taskName,
-          jiraIssueKey: createdIssue.key,
-          name: safeName,
-          plannedHours,
-          cappedHours,
-          projectCappedHours: newProjectHours,
-          status: 'in_progress',
-          notes: description
-        })
-        showSharedTask(sharedMission)
-        await loadSharedFictiveTasks()
-      } catch (error) {
-        sharingFailure = error instanceof Error ? error.message : String(error)
-        console.warn('[SHARED FICTIVE TASK CREATE]', error)
-      }
-      await window.hrs.addProjectSyncAuditEntry({
-        action: 'create',
-        entity: 'mission',
-        source: 'system',
-        status: 'applied',
-        customerName: customer,
-        taskName: sharedMission.name,
-        jiraIssueKey: sharedMission.jiraIssueKey,
-        hrsTaskId: quickFictiveOriginalTaskId,
-        message: `Quick-log task created under ${selectedParentIssueKey} from HRS task ${quickFictiveOriginalTaskId}.`
-      })
-      const reporterName = getCurrentReporterName()
-      const createdCapMinutes = cappedHours && cappedHours > 0 ? Math.round(cappedHours * 60) : 0
+      await place.open()
+      const { issue, task, description, sharingFailure } = await makeSharedTask(place, { name, notes: quickFictiveNotes, planned, cap, projectCap })
+      if (!sharingFailure) await loadSharedFictiveTasks()
+      const capMinutes = cap && cap > 0 ? Math.round(cap * 60) : 0
       void postSlackCustomerUpdate({
         customer,
         title: 'Task created',
         lines: [
-          `Reporter: ${reporterName}`,
-          `Task: ${sharedMission.name}`,
-          `Jira: ${sharedMission.jiraIssueKey}`,
-          createdCapMinutes > 0 ? `Cap: ${formatMinutesToLabel(createdCapMinutes)}` : '',
-          createdCapMinutes > 0 ? `Used: 00:00 (0%)` : '',
-          createdCapMinutes > 0 ? `Remaining: ${minutesToHHMM(createdCapMinutes)}` : '',
-          sharedMission.projectCappedHours && sharedMission.projectCappedHours > 0
-            ? `Global project cap: ${formatMinutesToLabel(Math.round(sharedMission.projectCappedHours * 60))}`
+          `Reporter: ${getCurrentReporterName()}`,
+          `Task: ${task.name}`,
+          `Jira: ${task.jiraIssueKey}`,
+          capMinutes > 0 ? `Cap: ${formatMinutesToLabel(capMinutes)}` : '',
+          capMinutes > 0 ? `Used: 00:00 (0%)` : '',
+          capMinutes > 0 ? `Remaining: ${minutesToHHMM(capMinutes)}` : '',
+          task.projectCappedHours && task.projectCappedHours > 0
+            ? `Global project cap: ${formatMinutesToLabel(Math.round(task.projectCappedHours * 60))}`
             : '',
-          plannedHours && plannedHours > 0 ? `Planned: ${plannedHours}h` : '',
+          planned && planned > 0 ? `Planned: ${planned}h` : '',
           `Original HRS task: ${originalTask.taskName}`,
-          description ? `Notes: ${description}` : ''
+          `Notes: ${description}`
         ],
         metrics:
-          createdCapMinutes > 0
+          capMinutes > 0
             ? {
-                capLabel: formatMinutesToLabel(createdCapMinutes),
+                capLabel: formatMinutesToLabel(capMinutes),
                 usedLabel: '00:00',
-                remainingLabel: minutesToHHMM(createdCapMinutes),
+                remainingLabel: minutesToHHMM(capMinutes),
                 usedPercent: 0
               }
             : null
       })
-      void loadJiraWorkItems(selectedParentIssueKey, true)
+      void loadJiraWorkItems(epic, true)
       await loadProjectManagementConfig()
-      setJiraIssueKey(createdIssue.key.trim().toUpperCase())
+      setJiraIssueKey(issue.key.trim().toUpperCase())
       setLogToJira(true)
-      setTaskName(getMissionOptionValue(sharedMission.id))
+      setTaskName(getMissionOptionValue(task.id))
       setSuppressTaskAutoSelect(false)
-      unfinishedTask.current = null
       setQuickFictiveModalOpen(false)
       // The new task is chosen already. The comment is what is still missing.
       const next = document.getElementById('manual-comment')
       setQuickFictiveAdded(Boolean(next))
       if (next) window.setTimeout(() => next.focus(), 0)
-      // It is said under the chosen task, with "Try again".
-      if (sharingFailure) setUnsharedTasks(previous => ({ ...previous, [mission.id]: sharingFailure }))
-      const holds = Math.round((sharedMission.projectCappedHours ?? 0) * 60)
-      const still = [
-        createdIssue.estimateProblem ? `Its hours are not in Jira. Enter them there in ${createdIssue.key}.` : '',
-        !sharingFailure && newProjectHours !== null && holds !== Math.round(newProjectHours * 60)
-          ? `The project cap stays at ${clock(holds)}, a colleague has set it meanwhile.` : ''
-      ].filter(Boolean).join(' ')
+      const still = leftAfterAdding(issue.estimateProblem ? [issue.key] : [], sharingFailure ? null : projectCap.changed, task.projectCappedHours)
       if (still) setLogError(`The task was added. ${still}`)
     } catch (err) {
       setQuickFictiveError(err instanceof Error ? err.message : String(err))
     } finally {
+      setProjectManagementLoading(false)
+    }
+  }
+
+  /** What failed tries have left on this computer. It is still to be added. */
+  const leftByTries = [...unfinishedTasks.current.values()].map(({ added, missionId }) => added ? '' : missionId).join()
+  /** The names of the shared tasks of the project that is chosen in "Add tasks". */
+  const tasksOfNewPlace = useMemo(() => {
+    if (!quickFictiveOriginalTask) return new Set<string>()
+    const key = getSharedProjectKey(newCustomer, newProject)
+    return new Set(allProjectMissions.filter(other => other.virtual && !leftByTries.includes(other.id) && getSharedProjectKey(other.customerName, other.projectName) === key).map(other => nameKey(other.name)))
+  }, [allProjectMissions, leftByTries, newCustomer, newProject, quickFictiveOriginalTask])
+
+  /** Adds the chosen tasks of the documents, one after the other. After a failure those that are there stay, and the next press goes on. */
+  async function addPlannedTasks() {
+    const plan = taskList?.plan, { customer } = newPlace
+    if (!plan || projectManagementLoading) return
+    taskLists.put(customer, () => ({ problem: '' }))
+    const { chosen } = reviewPlan(plan, tasksOfNewPlace)
+    let place: NewTaskPlace
+    try {
+      place = newTaskPlace()
+    } catch (error) {
+      setQuickFictiveError(messageOf(error))
+      return
+    }
+    const added: { task: ProjectMission; length: number | null }[] = [], noHours: string[] = []
+    let { projectCap } = place, failure = ''
+    stopAddingTasks.current = false
+    setProjectManagementLoading(true)
+    setQuickFictiveError(null)
+    try {
+      await place.open()
+      for (const { row, length } of chosen) {
+        if (stopAddingTasks.current) break
+        setAddingTasks({ at: added.length + 1, of: chosen.length })
+        const name = row.name.trim()
+        const { issue, task, sharingFailure } = await makeSharedTask(place, { name, notes: row.notes, planned: length, cap: length, projectCap })
+          .catch(error => { throw Error(failed(`${named(name)} was not added.`, error)) })
+        if (issue.estimateProblem) noHours.push(issue.key)
+        added.push({ task, length })
+        taskLists.put(customer, list => ({ plan: list.plan && changeRow(list.plan, row.id, { added: true, on: true }) }))
+        // The others wait until Supabase answers.
+        if (sharingFailure) throw Error(failed(`${named(name)} was added, but the team does not see it yet.`, sharingFailure))
+        // The cap of the project is set with the first task that the team has.
+        projectCap = { ...projectCap, holds: task.projectCappedHours ?? projectCap.holds, changed: null }
+      }
+    } catch (error) {
+      failure = messageOf(error)
+    }
+    const all = added.length === chosen.length, shared = added.filter(({ task }) => task.shared).length
+    try {
+      if (added.length) {
+        void postSlackCustomerUpdate({
+          customer: place.customer,
+          title: `${tasksText(added.length)} created`,
+          lines: [
+            `Reporter: ${getCurrentReporterName()}`,
+            `Original HRS task: ${place.originalTask.taskName}`,
+            projectCap.holds ? `Global project cap: ${formatMinutesToLabel(Math.round(projectCap.holds * 60))}` : '',
+            ...added.map(({ task, length }) => `${task.jiraIssueKey}: ${task.name}${length ? `, ${formatMinutesToLabel(Math.round(length * 60))} hours` : ''}`)
+          ],
+          metrics: null
+        })
+        void loadJiraWorkItems(place.epic, true)
+        // Nobody waits for a Supabase that has just failed.
+        if (shared === added.length) await loadSharedFictiveTasks()
+        await loadProjectManagementConfig()
+      }
+      // From now on it is the cap of the team, and somebody else may change it.
+      if (shared) taskLists.put(customer, ({ place }) => ({ place: { ...place, cap: null } }))
+      const still = added.length ? leftAfterAdding(noHours, shared ? place.projectCap.changed : null, projectCap.holds) : ''
+      if (all) {
+        taskLists.discard(customer)
+        setQuickFictiveModalOpen(false)
+        setLogSuccess(failure || still ? null : `${tasksText(added.length)} added.`)
+      } else if (failure) setQuickFictiveError(failure)
+      const told = [all && failure, still && `${added.length === 1 ? 'The task was' : `${tasksText(added.length)} were`} added. ${still}`].filter(Boolean)
+      if (told.length) setLogError(told.join(' '))
+    } finally {
+      setAddingTasks(null)
       setProjectManagementLoading(false)
     }
   }
@@ -14994,7 +15254,7 @@ export default function App() {
     const task = selectedQuickLogMission
     if (!task?.virtual || task.shared || !supabaseStatus) return null
     const told = (reason: string) => failed('The team does not see this task yet.', reason)
-    if (!supabaseStatus.email) return <NotShared why={told('The team data is not connected.')} onSettings={() => openSettings('team')} />
+    if (!supabaseStatus.email) return <NotShared why={told('Supabase is not connected.')} onSettings={() => openSettings('team')} />
     if (sharedFictiveTasksAvailable === false) return <NotShared why={told('Shared tasks are not set up.')} />
     if (sharedFictiveTasksAvailable === null && sharedCapsFailed) return <NotShared why={told('')} onAgain={() => void loadSharedFictiveTasks()} />
     const reason = unsharedTasks[task.id]
@@ -15332,7 +15592,10 @@ export default function App() {
       regularTaskId: number | null
     }> = []
     const seenRoutes = new Set<string>()
-    for (const item of [...allReportItems]
+    // At the beginning of a month the work of the month before is what one goes on with.
+    const before: ReportItem[] = (previousMonthPreviewReport?.days ?? []).flatMap(day =>
+      day.reports.map((report, index) => ({ ...report, dateKey: day.date, dayIndex: index })))
+    for (const item of [...allReportItems, ...before]
       .sort((a, b) => {
         const aTime = dayjs(`${a.dateKey}T${a.from ?? '00:00'}`).valueOf()
         const bTime = dayjs(`${b.dateKey}T${b.from ?? '00:00'}`).valueOf()
@@ -15392,6 +15655,7 @@ export default function App() {
     return distinctItems
   }, [
     allReportItems,
+    previousMonthPreviewReport,
     logs,
     taskMetaById,
     allProjectMissions,
@@ -15535,6 +15799,12 @@ export default function App() {
     return alias || original
   }
 
+  /** The name on Log: the one given on this computer, or else the one of Jira. */
+  const nameOnLog = (customer: string) => {
+    const own = getReportCustomerDisplayName(customer)
+    return own === customer.trim() ? getCustomerDisplayName(customer) : own
+  }
+
   const saveReportCustomerAlias = (customer: string, name = customerAliasDraft) => {
     const original = customer?.trim() || 'No customer'
     const key = getReportCustomerAliasKey(original)
@@ -15623,7 +15893,7 @@ export default function App() {
     taskMetaById
   ])
 
-  // A report as the team data has it, with the names of this device.
+  // A report as Supabase has it, with the names of this device.
   function syncedEntry(row: SupabaseWorkReportRow): EmployeeWorkloadEntry {
     const rawCustomer = row.customer?.trim() || 'No customer'
     const project = row.project?.trim() || rawCustomer
@@ -15893,7 +16163,7 @@ export default function App() {
       if (typeof dispose === 'function') dispose()
     }
   }, [commitmentScope, refreshCommitments])
-  // They are read again when the team data answers again.
+  // They are read again when Supabase answers again.
   useEffect(() => {
     if (!employeeRoleUnverified) refreshCommitments()
   }, [employeeRoleUnverified, refreshCommitments])
@@ -15961,6 +16231,7 @@ export default function App() {
         mission.customerName,
         mission.projectName,
         mission.name,
+        mission.jiraIssueKey,
         mission.shared,
         mission.virtual
       ]),
@@ -16063,7 +16334,7 @@ export default function App() {
       complete = dates.has(cursor.format('YYYY-MM-DD'))
     }
     if (!complete) throw Error('HRS did not return this month in full. Nothing was assumed.')
-    const { tasks } = await tasksOf(days, taskMetaById, pastList)
+    const { tasks, answered } = await tasksOf(days, taskMetaById, pastList)
     if (session !== reportSession.current) throw Error('The HRS session changed. Open this tab again.')
 
     const entries = days.flatMap(day =>
@@ -16092,7 +16363,9 @@ export default function App() {
             taskId: report.taskId,
             from: range?.from ?? null,
             to: range?.to ?? null,
-            comment: stripMissionCommentMarkers(report.comment)
+            comment: stripMissionCommentMarkers(report.comment),
+            missionId: mission?.id,
+            issueKey: mission?.jiraIssueKey || findJiraLoggedEntry(jiraLoggedEntries, report, day.date)?.entry.issueKey
           }
         ]
       })
@@ -16116,7 +16389,8 @@ export default function App() {
       // An unreadable holiday list is not "no holidays": goals are withheld for the month, while the
       // HRS holiday flags on the days above still keep those days out of the workday count.
       holidaysKnown: holidayList !== null,
-      rows: entries.map(({ date, customer, project, minutes, category, task, taskId, comment, from, to }, index) => ({
+      ...(answered ? {} : { namesKnown: false as const }),
+      rows: entries.map(({ date, customer, project, minutes, category, task, taskId, comment, from, to, missionId, issueKey }, index) => ({
         date,
         customer,
         project,
@@ -16127,7 +16401,9 @@ export default function App() {
         taskId,
         comment,
         from: from ?? '',
-        to: to ?? ''
+        to: to ?? '',
+        missionId,
+        issueKey
       })),
       reported: days.filter(day => day.reports.length > 0).map(day => day.date),
       calendar: Boolean(cachedCalendar),
@@ -16141,8 +16417,8 @@ export default function App() {
   useEffect(() => {
     if (loggedIn) return myMonths.forget
   }, [loggedIn, myMonths])
-  // My month is read before it is opened, when Log has everything and nobody waits for an answer.
-  const monthOpen = trayPanel === 'reports'
+  // The months of Botti are read before it is opened, when Log has everything and nobody waits for an answer.
+  const monthOpen = trayPanel === 'reports' || trayPanel === 'botti'
   const quiet = bootComplete && hrsCredentialsSettled && tasksKnown && logs.length > 0 && !loading && !employeesLoading &&
     reportSource === 'hrs' && monthlyReport !== null && !reportsLoading && !reportsError &&
     !logLoading && !editLoading && !deleteLoading && !supabaseSyncing && !smart.working
@@ -16193,7 +16469,7 @@ export default function App() {
     }
   }
 
-  // My month, "2 days missing": the first of them, selected on the Log tab.
+  // A day that is pressed in Botti, or the first one of "2 days missing" in My month, selected on the Log tab.
   function openLogDay(date: string) {
     const day = dayjs(date).toDate()
     handleCalendarChange(day)
@@ -16960,7 +17236,7 @@ export default function App() {
     const nick = aliasKey(selector)
     if (nick && meta?.customerName && book.items.some(item => item.customer === meta.customerName && aliasKey(item.alias) === nick)) return true
     return selectorMatches(selector, [meta?.customerName, meta?.customerName && getCustomerDisplayName(meta.customerName),
-      meta?.projectName, report.projectInstance])
+      meta?.customerName && getReportCustomerDisplayName(meta.customerName), meta?.projectName, report.projectInstance])
   }
   /** What an engine read for this report of the day, in exact values. */
   const exactFor = (index: number, rows: WorkReportEntry[]) => editRequest?.exact?.find(edit => !edit.remove && sameReports(rows, edit.was).includes(index))
@@ -17023,9 +17299,9 @@ export default function App() {
     if (!row) return null
     const mission = findMappedMissionForReport(reportMissions, reportMissionMap, missionFields(dateKey,row))
     return {dateKey,index,row,mission,...editOptions({tasks:logs,missions:allProjectMissions,hidden:hiddenProjects,favorites:favoriteProjects,
-      shownName:getCustomerDisplayName,nicknames:book.items,row,mission})}
+      shownName:nameOnLog,nicknames:[...book.items,...Object.entries(jiraCustomerAliases).map(([customer,alias]) => ({customer,alias}))],row,mission})}
   }, [isTray, trayDayEditorOpen, editingEntry, editRows, reportsByDate, allProjectMissions, reportMissions, reportMissionMap, logs, hiddenProjects,
-    favoriteProjects, jiraCustomerAliases, book.items])
+    favoriteProjects, jiraCustomerAliases, reportCustomerAliases, book.items])
   const editMission = (option: EditOption) => option.missionId ? allProjectMissions.find(m => m.id === option.missionId) ?? null : null
   // What the edit would do outside HRS, shown before Save. The save itself verifies the worklog again.
   const editEffect = (option: EditOption): MoveEffect => {
@@ -17051,17 +17327,21 @@ export default function App() {
     // Equal reports of one day are told apart by their times.
     const mission = findMappedMissionForReport(reportMissions, reportMissionMap, missionFields(dateKey,row))
     const names = countsFor(taskMetaById.get(row.taskId),mission,row.projectInstance)
-    return {index,customer:names.customer ? getCustomerDisplayName(names.customer) : names.project || 'Report',
+    return {index,customer:names.customer ? nameOnLog(names.customer) : names.project || 'Report',
       project:names.project === names.customer ? '' : names.project,task:mission?.virtual ? mission.name : row.taskName,
       hours:clock(parseHoursHHMMToMinutes(row.hours_HHMM)),time:row.from ? row.from + '–' + row.to : '',comment:shownComment(row.comment || '')}
   })
+  const dayNotice = !deleteNotice?.date || deleteNotice.date === trayDayEditorDateKey ? deleteNotice : null
+  // The notice can say the same already.
+  const dayToKnow = [...unnoted.filter(date => date === trayDayEditorDateKey).map(date => keepOpen([date])),
+    ...news.filter(item => item.date === trayDayEditorDateKey && !(dayNotice && item.text.endsWith(dayNotice.text))).map(item => item.text)].join(' ')
   const dayReports = namedReports(trayDayEditorDateKey || '', trayDayEditorReports)
     .map(report => ({ ...report, asked: editCandidates.includes(report.index) }))
 
   function askDelete(date: string, indexes: number[]) {
     const names = dayReports.filter(item => indexes.includes(item.index)).map(report => [report.customer, report.task, report.time || report.hours].map(named).join(' · '))
     const [what, worklogs] = indexes.length > 1 ? [`these ${indexes.length} reports`, 'Jira worklogs that belong to them are'] : ['this report', 'A Jira worklog that belongs to it is']
-    if (!window.confirm(`Delete ${what} of ${niceDate(date)} from HRS${supabaseStatus?.profile ? ' and the team data' : ''}? ${worklogs} deleted, too.${names.length ? '\n\n' + names.join('\n') : ''}`)) return
+    if (!window.confirm(`Delete ${what} of ${niceDate(date)} from HRS${supabaseStatus?.profile ? ' and Supabase' : ''}? ${worklogs} deleted, too.${names.length ? '\n\n' + names.join('\n') : ''}`)) return
     setLeavingReports(indexes)
     void removePersonalReports(indexes.map(dayIndex => ({dateKey: date, dayIndex})), false).finally(() => setLeavingReports([]))
   }
@@ -17073,6 +17353,8 @@ export default function App() {
   const todayKey = dayjs().format('YYYY-MM-DD')
   const reportDateKey = logDate ? dayjs(logDate).format('YYYY-MM-DD') : ''
   const manualDateValid = !!reportDateKey && manualDateInput === null && dayjs(logDate).isSame(reportMonth,'month')
+  // HRS did not say yet whether it has the last report of this day, so the day takes no other one. It goes away by itself.
+  const dayWaits = Boolean(activeSession && calendarDayKey && calendarDayKey !== sendingDay.current && outstanding(localStorage,activeSession,calendarDayKey))
   const calendarDayReports = reportSource === 'hrs' && calendarDayKey ? reportsByDate.get(calendarDayKey)?.day.reports : undefined
   const manualNeeds: { field: string; text: string }[] = []
   if (!manualDateValid) manualNeeds.push({ field: 'manual-date', text: 'a valid date' })
@@ -17476,7 +17758,7 @@ export default function App() {
                     color="red"
                     loading={deleteLoading}
                     onClick={() => {
-                      const message = 'Delete this report from HRS and the team data? A Jira worklog that belongs to it is deleted, too.'
+                      const message = 'Delete this report from HRS and Supabase? A Jira worklog that belongs to it is deleted, too.'
                       if (window.confirm(message)) {
                         deleteReportEntry(report.dateKey, report.dayIndex)
                       }
@@ -18073,18 +18355,7 @@ export default function App() {
     />
   )
 
-  const quickFictiveMappingCustomer =
-    quickFictiveOriginalTask?.customerName || customerName || null
-  const quickFictiveMappedJiraParent = quickFictiveOriginalTask
-    ? getMappedJiraParentForTask(quickFictiveOriginalTask, quickFictiveMappingCustomer)
-    : null
-  const quickFictiveJiraParentValue = quickFictiveJiraParentKey ?? quickFictiveMappedJiraParent
-
-  const quickFictiveProjectHours = quickFictiveOriginalTask && quickFictiveMappingCustomer
-    ? hoursOfProject(sharedProjectHours, quickFictiveMappingCustomer, quickFictiveOriginalTask.projectName || quickFictiveOriginalTask.projectInstance,
-        supabaseStatus?.profile?.role === 'manager')
-    : undefined
-
+  const customerReading = readingFor(listsByCustomer)
   const quickFictiveTaskModal = (
     <AddTaskDialog
       opened={quickFictiveModalOpen}
@@ -18104,20 +18375,16 @@ export default function App() {
       name={quickFictiveName}
       onName={setQuickFictiveName}
       tasks={quickFictiveOriginalTaskOptions}
-      task={quickFictiveOriginalTask ? quickFictiveOriginalTaskId : null}
-      onTask={value => {
-        setQuickFictiveOriginalTaskId(value)
-        setQuickFictiveJiraParentKey(null)
-        setQuickFictiveProjectCappedHours(null)
-      }}
-      remembersFor={quickFictiveJiraParentKey && quickFictiveJiraParentKey !== quickFictiveMappedJiraParent ? quickFictiveMappingCustomer : null}
+      task={quickFictiveOriginalTask ? newPlace.task : null}
+      onTask={task => setNewPlace(placeOf(newPlace.customer, task))}
+      remembersFor={newPlace.epic && newPlace.epic !== customerEpic ? newCustomer : null}
       epics={jiraEpicOptions}
       onAllEpics={addOtherJiraEpics}
       epicsProblem={jiraEpics.length ? '' : jiraEpicsProblem}
       onEpicsAgain={() => void loadJiraEpics()}
-      epic={quickFictiveJiraParentValue}
-      onEpic={value => {
-        setQuickFictiveJiraParentKey(value)
+      epic={newEpic}
+      onEpic={epic => {
+        setNewPlace({ ...newPlace, epic })
         if (quickFictiveError) setQuickFictiveError(null)
       }}
       jira={jiraOff ? 'off' : !jiraConfigured || jiraLoading ? 'loading' : 'ready'}
@@ -18125,16 +18392,37 @@ export default function App() {
       onPlanned={setQuickFictivePlannedHours}
       cap={quickFictiveCappedHours}
       onCap={setQuickFictiveCappedHours}
-      projectCapSet={quickFictiveProjectHours}
-      projectCap={quickFictiveProjectCappedHours ?? quickFictiveProjectHours?.hours ?? ''}
-      onProjectCap={setQuickFictiveProjectCappedHours}
+      projectCapSet={newProjectHours}
+      projectCap={newProjectCap.shown}
+      onProjectCap={cap => setNewPlace({ ...newPlace, cap })}
       notes={quickFictiveNotes}
       onNotes={setQuickFictiveNotes}
       error={quickFictiveError}
-      made={unfinishedTask.current?.issueKey}
+      made={unfinishedTasks.current.get(triedKey(newCustomer, newProject, newEpic ?? '', quickFictiveName))?.issueKey}
       added={quickFictiveAdded}
       busy={projectManagementLoading}
       onAdd={() => void saveQuickFictiveTask()}
+      documents={window.hrs?.ai ? {
+        on: fromDocuments,
+        onSwitch: on => { setQuickFictiveError(null); if (fromDocuments && !on) taskLists.leave(newPlace.customer); setFromDocuments(on) },
+        plan: taskList?.plan ?? null,
+        onPlan: plan => { setQuickFictiveError(null); taskLists.put(newPlace.customer, () => ({ plan: { ...plan, changed: true }, problem: '' })) },
+        onDiscard: () => { setQuickFictiveError(null); taskLists.discard(newPlace.customer); keepFocusAt('.td .tu-go') },
+        reading: taskList?.reading ?? null,
+        readingFor: customerReading && customerReading !== newPlace.customer ? getCustomerDisplayName(customerReading) : '',
+        problem: taskList?.problem ?? '',
+        onChoose: engine => { setQuickFictiveError(null); void taskLists.choose(engine, newPlace) },
+        onStop: () => taskLists.stop(newPlace.customer),
+        taken: tasksOfNewPlace,
+        adding: addingTasks,
+        onStopAdding: () => { stopAddingTasks.current = true },
+        onAdd: () => void addPlannedTasks(),
+        onSettings: () => {
+          closeQuickFictiveTaskModal()
+          if (isTray) openSettings('ai')
+          else void openSettingsWindow()
+        }
+      } : undefined}
       onSettings={() => {
         closeQuickFictiveTaskModal()
         if (isTray) openSettings('team')
@@ -18510,14 +18798,15 @@ export default function App() {
                 onMonth={delta => trayPanel === 'log' ? shiftReportMonth(delta) : viewMonth(dayjs(reportMonth).add(delta, 'month').toDate())}
                 active={trayPanel}
                 onTab={id => switchTrayPanel(id as typeof trayPanel)}
-                tabs={[
+                tabs={([
                   { id: 'log', label: 'Log', icon: <IconClipboardText size={18} stroke={1.8} /> },
+                  { id: 'botti', label: 'Botti', icon: <IconRobotFace size={18} stroke={1.8} /> },
                   ...(employeesPanelAllowed ? [{ id: 'employees', label: 'Team', icon: <IconUsers size={18} stroke={1.8} /> }] : []),
                   { id: 'reports', label: 'My month', icon: <IconChartBar size={18} stroke={1.8} /> },
                   { id: 'sprints', label: 'Sprint', icon: <IconLayoutKanban size={18} stroke={1.8} /> },
                   { id: 'settings', label: 'Settings', icon: <IconSettings size={18} stroke={1.8} />,
                     note: shouldShowUpdateBubble && trayPanel !== 'settings' ? ['Update', 'available'] : undefined }
-                ]}
+                ] satisfies TrayTab[]).filter(tab => !isHidden(tab.id))}
               />
               <DamagedSettings onSettings={trayPanel === 'settings' ? undefined : () => switchTrayPanel('settings')} />
               {trayPanel !== 'settings' && <SmartSetup setup={smartSetup} />}
@@ -18525,7 +18814,7 @@ export default function App() {
               <Glide role="tabpanel" aria-labelledby={`tray-tab-${trayPanel}`}
                 when={[trayPanel, smartOpen, manualOpen, calendarOpen, isWeb && calendarDayKey].join()}
                 className={`tray-panel-body${trayPanel === 'clockify' ? ' is-clockify' : ''}`}>
-                <div
+                {!isHidden('sprints') && <div
                   className={`tray-sprint-preloaded-panel${
                     trayPanel === 'sprints' ? ' is-visible' : ''
                   }`}
@@ -18546,11 +18835,11 @@ export default function App() {
                     onSettings={openSettings}
                     onClose={() => switchTrayPanel('log')}
                   />
-                </div>
+                </div>}
                 {trayPanel === 'log' ? (
                   <Stack gap={4}>
                     {quickLogMeetingsPanel}
-                    {goneNote ? <GoneNote why={goneNote} onSeen={() => smart.store.set({ gone: '' })} /> : null}
+                    {toKnow ? <KnowNote text={toKnow} onSeen={goneNote || news.length ? knowSeen : undefined} /> : null}
                     {recoveredDraft && activeSession === draftOwner ? (
                       <DraftNote draft={recoveredDraft} busy={logLoading} onDiscard={()=>setRecoveredDraft(null)} onRestore={()=>{
                         setProjectName(recoveredDraft.projectName)
@@ -18588,6 +18877,8 @@ export default function App() {
                         folded={isTouch || writingReport}
                         capOf={capOf}
                         onCap={askCap}
+                        customerName={getReportCustomerDisplayName}
+                        onRenameCustomer={saveReportCustomerAlias}
                       />
                     ) : null}
                     <div className="tray-calendar-shell tu tu-card">
@@ -18812,7 +19103,7 @@ export default function App() {
                           {/* What did not load at all is told right below, once. */}
                           <Tick>{tasksFailed ? '' : reportsLoading ? 'Loading…' : !calendarDayReports ? 'Reports not loaded' :
                             (!calendarDayReports.length ? 'No reports' : calendarDayReports.length === 1 ? '1 report' : calendarDayReports.length+' reports') +
-                            (reportsError ? ' · not up to date' : '')}</Tick>
+                            (reportsError ? ' · not up to date' : '') + (dayWaits ? ' · waiting for HRS' : '')}</Tick>
                         </span>
                         <span className="tu-end" />
                         {/* The boxes above ask for the month again; while a report is written they are not on screen. */}
@@ -19750,6 +20041,36 @@ export default function App() {
                   ) : (
                     <MonthWaiting ended={reportsLoaded && !reportsLoading} onRetry={() => void loadReportsForMonth(reportMonth, { force: true })} />
                   )
+                ) : trayPanel === 'botti' ? (
+                  activeSession ? (
+                    <Botti
+                      key={activeSession}
+                      month={visibleSharedProjectMonthKey}
+                      today={israelDay}
+                      scopeKey={insightsScopeKey}
+                      months={myMonths}
+                      onRetry={() => { if (!logs.length) void loadLogs() }}
+                      kept={botti}
+                      source={() => ({ routes: smartRoutes, look: lookSource() })}
+                      // A save, a change and a deletion count at once, before their month is read again.
+                      seen={() => ({
+                        saves: reportEpoch.current, caps: allProjectMissions, goals: ownCommitments, hidden: meetingExcludedSubjects,
+                        ...Object.fromEntries(Object.entries(meetingsCache).map(([month, calendar]) => [`meetings ${month}`, calendar.meetings]))
+                      })}
+                      // The mail belongs to the saved user, and somebody else can be signed in by hand.
+                      mail={foreign('calendar') || otherPerson.current ? null : window.hrs?.mail ?? null}
+                      around={[allProjectMissions, sharedFictiveTasksAvailable, sharedFictiveTaskUsage, ownCommitments, meetingsCache, meetingExcludedSubjects, meetingLoggedKeys, meetingLoggedKeysFromHrs]}
+                      customerName={getReportCustomerDisplayName}
+                      customerOf={customerOfDomains}
+                      isInternal={isNonBillableEmployeeCustomer}
+                      onOpenDay={openLogDay}
+                      onLog={openSmartWith}
+                      onConnect={() => openSettings('ai')}
+                      onAccess={() => openSettings('calendar')}
+                    />
+                  ) : (
+                    <MonthWaiting ended={reportsLoaded && !reportsLoading} onRetry={() => void loadReportsForMonth(reportMonth, { force: true })} />
+                  )
                 ) : trayPanel === 'sprints' ? null : renderSettings()}
               </Glide>
 
@@ -19774,7 +20095,7 @@ export default function App() {
                 <DayReports reports={dayReports}
                   empty={reportsLoading ? 'Loading reports…' : reportsError || !reportsByDate.has(trayDayEditorDateKey || '') ?
                     <>HRS did not answer for this day. <button type="button" className="tu-link" onClick={() => void loadReportsForMonth(reportMonth, { force: true })}>Try again</button></> : 'No reports for this day.'}
-                  error={editing ? null : editError} notice={!deleteNotice?.date || deleteNotice.date === trayDayEditorDateKey ? deleteNotice : null}
+                  error={editing ? null : editError} notice={dayNotice} toKnow={dayToKnow}
                   status={editRequest && !editingEntry ? editRequest.state === 'failed' ? 'Could not verify the reports for this day. Nothing was changed. Close and try again.' :
                     editChecking ? 'Checking this day in HRS…' :
                     editCandidates.length ? onlyDeletes ? 'Choose the report to delete.' : 'Choose the report to change. Your request is filled in for review before saving.' :
@@ -20359,7 +20680,8 @@ export default function App() {
 
               <Group justify="space-between" align="center">
                 <Group gap="xs">
-                  {meetingsDuoActionRequired ? (
+                  {/* The mail signs in the same way and asks on its own screen. */}
+                  {meetingsLoading && meetingsDuoActionRequired ? (
                     meetingsDuoActionButtons
                   ) : (
                     <Button
@@ -22310,6 +22632,12 @@ export default function App() {
                   <Collapse in={logWorkOpen} transitionDuration={180}>
                     <div className="log-work-content">
                       <Stack gap="md">
+                        {toKnow && (
+                          <Alert color="yellow" variant="light" radius="md" withCloseButton={Boolean(goneNote || news.length)} closeButtonLabel="OK" onClose={knowSeen}>
+                            {toKnow}
+                          </Alert>
+                        )}
+
                         {logError && (
                           <Alert color="red" variant="light" radius="md">
                             {logError}
@@ -22953,7 +23281,7 @@ export default function App() {
                               variant="outline"
                               color="red"
                               onClick={() =>
-                                window.confirm('Delete the selected reports from HRS and the team data? Jira worklogs that belong to them are deleted, too.') &&
+                                window.confirm('Delete the selected reports from HRS and Supabase? Jira worklogs that belong to them are deleted, too.') &&
                                 bulkDeleteReports(
                                   filteredReportItems.filter(item =>
                                     selectedReportEntries[deletionSelectionKey(item)]

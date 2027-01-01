@@ -1,8 +1,9 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import { _electron as electron, type ElectronApplication } from 'playwright'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { hiddenTest as test } from './hidden-screens'
 
 async function launch(role?: string) {
   const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hrs-sprint-tray-'))
@@ -63,7 +64,7 @@ test('employee can read the Tray Sprint board without seeing edit controls', asy
   }
 })
 
-/** An invented sprint with six issues in progress. `sprintDemo` in the main process says what Jira and the team data answer. */
+/** An invented sprint with six issues in progress. `sprintDemo` in the main process says what Jira and Supabase answer. */
 const installDemo = (app: ElectronApplication) =>
   app.evaluate(({ ipcMain }) => {
     const mock = (channel: string, fn: (...args: any[]) => unknown) => {
@@ -153,7 +154,7 @@ const installDemo = (app: ElectronApplication) =>
 type Demo = {
   app: ElectronApplication
   tray: Page
-  /** Another answer of Jira or the team data: single values of a list are added to it. */
+  /** Another answer of Jira or Supabase: single values of a list are added to it. */
   change: (patch: Record<string, unknown>) => Promise<void>
   calls: () => Promise<unknown[][]>
   row: (n: number) => ReturnType<Page['locator']>
@@ -428,7 +429,7 @@ test('a refusal is said in plain words where it was pressed, and what did not lo
   await toggle(1)
   await expect(row(1)).toContainText('The details did not load. Jira took too long to answer. Try again')
   await row(1).getByRole('button', { name: 'Confirm and move to Done' }).click()
-  await expect(row(1).getByRole('alert')).toHaveText('Not saved. The team data cannot be reached.')
+  await expect(row(1).getByRole('alert')).toHaveText('Not saved. Supabase cannot be reached.')
   await expect(row(1).getByRole('button', { name: 'Confirm and move to Done' })).toBeEnabled()
   await isPlain()
   // The answer goes with its row.
@@ -438,12 +439,12 @@ test('a refusal is said in plain words where it was pressed, and what did not lo
   // Hours that cannot be read again stay as they were read last, and are not shown as none.
   await change({ fail: { 'supabase:getSprintTaskUsage': 'JWT expired {"code":"PGRST301"}' } })
   await tray.getByRole('button', { name: 'Refresh', exact: true }).click()
-  await expect(tray.locator('.sprint-head')).toContainText('The hours could not be read again. The team data needs a new sign-in. Open Settings')
+  await expect(tray.locator('.sprint-head')).toContainText('The hours could not be read again. Supabase needs a new sign-in. Open Settings')
   await expect(tray.locator('.sprint-head')).toContainText(/Hours this sprint\s*6:00/)
   await isPlain()
 }, { before: ({ change }) => change({ fail: { 'jira:getSprintIssues': 'JIRA 500: {"errorMessages":["<b>Internal server error</b>"]}' } }) }))
 
-test('without issues, Jira or team data one line says so and leads out', () => withDemo(async ({ app, tray, row }) => {
+test('without issues, Jira or Supabase one line says so and leads out', () => withDemo(async ({ app, tray, row }) => {
   await expect(row(1)).toBeVisible()
   await tray.getByRole('radio', { name: /^Backlog/ }).click()
   await expect(tray.getByText('The backlog is empty.')).toBeVisible()
@@ -471,7 +472,7 @@ test('without issues, Jira or team data one line says so and leads out', () => w
   }
   await answer('supabase:getStatus', { configured: true, url: 'https://demo.example.invalid', hasPublishableKey: true, email: null, profile: null })
   await again()
-  await expect(tray.locator('.sprint-head')).toContainText('Hours need the team data. Open Settings')
+  await expect(tray.locator('.sprint-head')).toContainText('Hours need Supabase. Open Settings')
   await expect(row(6)).toBeVisible()
   await leadsOut()
 
@@ -573,9 +574,9 @@ test('a refresh that nobody asked for keeps the last board when it fails, says s
   await change({ fail: { 'supabase:setSprintTaskCompletion': 'TypeError: fetch failed' } })
   await toggle(1)
   await row(1).getByRole('button', { name: 'Confirm and move to Done' }).click()
-  await expect(row(1).getByRole('alert')).toHaveText('Not saved. The team data cannot be reached.')
+  await expect(row(1).getByRole('alert')).toHaveText('Not saved. Supabase cannot be reached.')
   await tray.clock.runFor(6 * 60_000)
-  await expect(row(1).getByRole('alert')).toHaveText('Not saved. The team data cannot be reached.')
+  await expect(row(1).getByRole('alert')).toHaveText('Not saved. Supabase cannot be reached.')
   await toggle(1)
 
   // A refresh by itself that overtakes a pressed one gives the answer in its place.

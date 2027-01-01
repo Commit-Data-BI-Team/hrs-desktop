@@ -1,18 +1,19 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import dayjs from 'dayjs'
-import { keepMatters, mattersOnTop, type Matter, type UpdatePhase, type Waiting } from '../settingsMatters'
-import { passing, plainAnswer } from '../settingsWords'
+import { keepMatters, mattersOnTop, type Matter, type UpdatePhase } from '../settingsMatters'
+import { plainAnswer } from '../settingsWords'
 import { APP, isWeb, keepText } from '../shell'
 import { glide, Slide } from './motion'
 import { CalendarAccount, HrsAccount, JiraAccount, SlackAccount, TeamAccount, type CalendarSettings, type HrsSettings, type JiraSettings, type SlackSettings, type TeamSettings } from './SettingsAccounts'
 import { AiRow, type LocalModel } from './SettingsAi'
 import { keepFocus } from './focus'
-import { Bar, Fact, Item, OpenRow, Press, Row, Said, SwitchRow, Trouble, useAsk, useFirst, type Ask, type SettingsRow } from './SettingsParts'
+import { Bar, Fact, Item, OpenRow, Press, Row, Said, SwitchRow, useAsk, useFirst, type SettingsRow } from './SettingsParts'
 import { WebCalendar, WebHrs } from './SettingsWeb'
 import './Settings.css'
 
-// The Settings screen. On top stands what needs the user, each matter with the one press that solves it. Below it are the
-// five accounts, and last the app itself. In the usual state everything is closed and there is nothing to do.
+// The Settings screen. On top stands an account that needs the user, or an update, with the one press that solves it. Below are the
+// other accounts, and last the app itself. In the usual state everything is closed and there is nothing to do. What HRS has and
+// another service does not have yet is no matter of Settings: the app brings it by itself.
 
 export type { SettingsRow }
 export type UpdateSettings = {
@@ -45,8 +46,6 @@ type Props<T extends string> = {
   today: string
   /** The saved settings. macOS holds them back while it asks for the Keychain, and what is not read yet cannot be changed. */
   saved: { state: 'read' | 'waiting' | 'failed'; onRead: () => void }
-  /** Whose hours wait. Those of somebody else are not solved when they are gone. */
-  owner: string
   /** The row that a press on another screen leads to. */
   target: SettingsRow | null
   onArrived: () => void
@@ -55,10 +54,6 @@ type Props<T extends string> = {
   calendar: CalendarSettings & { /** Of the last sync. */ error: string | null; renewed: boolean }
   jira: JiraSettings & { refused: boolean }
   slack: SlackSettings
-  waiting: Waiting[]
-  onSend: (item: Waiting) => Promise<unknown>
-  /** Jira stays as it is, and the row is settled. */
-  onLeave: (item: Waiting) => Promise<unknown>
   update: UpdateSettings
   theme: Theme<T>
   reminder: { on: boolean; onChange: (on: boolean) => void }
@@ -68,31 +63,29 @@ type Props<T extends string> = {
 
 const ACCOUNTS = ['hrs', 'team', 'calendar', 'jira', 'slack'] as const
 type Account = (typeof ACCOUNTS)[number]
-const FIRST_WAITING = 4
 const FIRST_PROJECTS = 8
 
 export function Settings<T extends string>(props: Props<T>) {
-  const { today, saved, owner, target, hrs, team, calendar, jira, slack, waiting, update, projects } = props
+  const { today, saved, target, hrs, team, calendar, jira, slack, update, projects } = props
   const unread = saved.state === 'read' ? '' : saved.state === 'failed' ? 'Not read' : 'Checking…'
   const root = useRef<HTMLDivElement>(null)
   const ask = useAsk()
   /** The phone signs in to the calendar like the desktop app, when the computer that serves it can read one. */
   const calendarHere = !isWeb || window.hrsWeb?.calendar === 'sync'
   const found = mattersOnTop({
-    today, waiting, jira, update,
+    jira, update,
     calendar: calendarHere ? { connected: Boolean(calendar.user && calendar.saved), error: calendar.error, renewed: calendar.renewed } : { connected: true, error: null, renewed: false },
-    team: { connected: Boolean(team.email), numbered: Boolean(team.number), foreign: team.foreign, unread: team.unread }
+    team: { connected: Boolean(team.email), numbered: Boolean(team.number), foreign: team.foreign, unread: team.unread, unconfirmed: team.unconfirmed }
   })
   const [row, setRow] = useState<SettingsRow | null>(null)
   // An account that was opened in the list stays there, whatever happens to it.
   const [opened, setOpened] = useState<readonly string[]>([])
-  const [kept, setKept] = useState<{ owner: string; list: Matter[] }>({ owner, list: [] })
-  const before = kept.owner === owner ? kept.list : kept.list.filter(matter => !matter.waiting)
-  const matters = keepMatters(before, found.filter(matter => !opened.includes(matter.id) || before.some(old => old.id === matter.id)))
-  if (matters !== kept.list || kept.owner !== owner) setKept({ owner, list: matters })
+  const [kept, setKept] = useState<Matter[]>([])
+  const matters = keepMatters(kept, found.filter(matter => !opened.includes(matter.id) || kept.some(old => old.id === matter.id)))
+  if (matters !== kept) setKept(matters)
   useEffect(() => {
     // Closing the window is leaving Settings: what was solved is not there when it opens again.
-    const leave = () => { if (document.visibilityState === 'hidden') setKept(now => ({ ...now, list: [] })) }
+    const leave = () => { if (document.visibilityState === 'hidden') setKept([]) }
     document.addEventListener('visibilitychange', leave)
     return () => document.removeEventListener('visibilitychange', leave)
   }, [])
@@ -130,7 +123,7 @@ export function Settings<T extends string>(props: Props<T>) {
   }, [goal])
 
   const matterOf = (id: string) => matters.find(matter => matter.id === id) ?? found.find(matter => matter.id === id)
-  const first = matters.find(matter => !matter.done && matter.why !== 'number' && matter.waiting?.kind !== 'month')?.id
+  const first = matters.find(matter => !matter.done && matter.why !== 'number')?.id
   const need = (id: Account) => ({ matter: matterOf(id), first: first === id })
   const accounts: Record<Account, ReactNode> = {
     hrs: isWeb ? <WebHrs key="hrs" /> : <HrsAccount key="hrs" hrs={hrs} unread={Boolean(unread)} />,
@@ -157,9 +150,6 @@ export function Settings<T extends string>(props: Props<T>) {
     open(account); team.onEmail(teamEmail); jira.onEmail(jiraEmail)
   }), [])
 
-  const days = matters.filter(matter => matter.waiting)
-  const { shown, more } = useFirst(days, FIRST_WAITING, 'days')
-
   // Answers arrive a while after their press. What stands below them slides to its new place.
   const layout = JSON.stringify([
     matters.map(matter => [matter.id, matter.done, matter.why]), ask.last, team.email, team.number, team.error, team.message, hrs.user, hrs.temporary,
@@ -180,14 +170,7 @@ export function Settings<T extends string>(props: Props<T>) {
               {matters.map(matter =>
                 matter.id === 'update' ? (
                   <UpdateRow key="update" matter={matter} first={first === 'update'} update={update} />
-                ) : !matter.waiting ? (
-                  accounts[matter.id as Account]
-                ) : shown.includes(matter) ? (
-                  <WaitingRow key={matter.id} matter={matter} first={first === matter.id} ask={ask}
-                    copied={Boolean(team.email) && !waiting.some(other => other.kind === 'copy' && other.date === matter.waiting?.date)} busy={team.busy} error={team.error} onSend={props.onSend} onLeave={props.onLeave} />
-                ) : matter === days[shown.length] ? (
-                  <Item key="more"><div className="set-row"><span className="set-name" />{more}</div></Item>
-                ) : null
+                ) : accounts[matter.id as Account]
               )}
             </section>
           )}
@@ -219,50 +202,6 @@ export function Settings<T extends string>(props: Props<T>) {
         </div>
       </Slide>
     </OpenRow.Provider>
-  )
-}
-
-type Words = { press: string; wait: string; /** `copied`: the team data has the day as well. */ solved: (item: Waiting, copied: boolean) => string; said: string; /** Who answers first. */ service: string }
-const WORDS: Record<Waiting['kind'], Words | null> = {
-  check: { press: 'Check', wait: 'Checking…', solved: (_, copied) => copied ? 'The same in HRS and team data' : 'You can change this day again', said: 'Checked', service: 'HRS' },
-  copy: { press: 'Send again', wait: 'Sending…', solved: () => 'In the team data', said: 'Copied', service: 'the team data' },
-  edit: { press: 'Send again', wait: 'Sending…', solved: item => `${item.issue} changed in Jira`, said: 'Sent', service: 'Jira' },
-  deletion: { press: 'Check', wait: 'Checking…', solved: (_, copied) => copied ? 'Deleted everywhere' : 'Deleted in HRS', said: 'Checked', service: 'HRS' },
-  month: null
-}
-type WaitingProps = { matter: Matter; first: boolean; copied: boolean; ask: Ask; busy: boolean; error: string | null } & Pick<Props<string>, 'onSend' | 'onLeave'>
-function WaitingRow({ matter, first, copied, ask, busy, error, onSend, onLeave }: WaitingProps) {
-  const item = matter.waiting as Waiting
-  const words = WORDS[item.kind]
-  const running = ask.busy === matter.id, done = Boolean(matter.done) && !running
-  // What went wrong stays below its row when another row is pressed. Solved in another way, it is not wrong any more.
-  const [wrong, setWrong] = useState('')
-  useEffect(() => { if (matter.done) setWrong('') }, [matter.done])
-  useEffect(() => { if (ask.last === matter.id) setWrong(error ?? '') }, [ask.last, error])
-  // The user let Jira be: its account can be another one now, or the report is gone from HRS.
-  const [left, setLeft] = useState(false)
-  const mayLeave = !done && (item.kind === 'edit' || /^Deleted in HRS\. Jira/.test(wrong)) && !passing(wrong)
-  const press = (action: typeof onSend, leave: boolean) => { setLeft(leave); void ask.press(matter.id, () => action(item)) }
-  // A change is also given up when a later one took its place, and a deletion when its report is still there.
-  const givenUp = done && (item.kind === 'edit' || item.kind === 'deletion') && (left || Boolean(wrong))
-  const fact = !done ? matter.text : !givenUp ? words?.solved(item, copied)
-    : item.kind === 'edit' ? left ? 'Jira stays as it is' : `${item.issue} was not changed in Jira`
-      : left || /^A worklog on/.test(wrong) ? 'Deleted in HRS' : 'Deletion not finished'
-  return (
-    <Item>
-      <div className="set-row">
-        <span className="set-name">{matter.name}</span>
-        <Fact tone={done && !(givenUp && wrong) ? undefined : matter.tone} title={fact}>{fact}</Fact>
-        {words && !givenUp && (done ? <Said>{words.said}</Said> : (
-          <Press look={first ? 'go' : 'btn'} word={words.press} wait={words.wait} about={`${matter.name}, ${matter.text}`} busy={running} disabled={busy || Boolean(ask.busy)}
-            onPress={() => press(onSend, false)} />
-        ))}
-      </div>
-      {!words && <div className="tu-inside"><p className="tu-muted">Choose this month in Team data below and copy it.</p></div>}
-      {words && wrong && <div className="tu-inside"><Trouble error={wrong} service={done && item.kind === 'check' ? 'the team data' : words.service} running={running}>
-        {mayLeave && <Press look="link" word="Leave Jira as it is" about={`${matter.name}, ${matter.text}`} disabled={busy || Boolean(ask.busy)} onPress={() => press(onLeave, true)} />}
-      </Trouble></div>}
-    </Item>
   )
 }
 

@@ -4,6 +4,7 @@ import type { ElectronApplication, Locator, Page } from 'playwright'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { hiddenTest } from './hidden-screens'
 
 const ids = {
   dana: '00000000-0000-4000-8000-00000000d101',
@@ -134,7 +135,7 @@ test('manager allocation chooser lists only the selected person\'s own clients a
   })
 })
 
-test('My month shows six months of history for an empty month without a 100% drop or local AI ranking', async () => {
+hiddenTest('My month shows six months of history for an empty month without a 100% drop or local AI ranking', async () => {
   await withTray(async (page, app) => {
     const month = page.locator('.mm')
     await openSection(page, 'My month', month)

@@ -7,7 +7,7 @@ import { dayLabel } from './teamView'
 import type { JiraSprint, JiraSprintIssue, SupabaseSprintTaskUsage } from './types/hrs'
 
 // What the Sprint screen says, as pure functions: dates as the rest of the app writes them, the budget of a task, and
-// what a refusal of Jira or of the team data means for the person in front of it.
+// what a refusal of Jira or of Supabase means for the person in front of it.
 
 /**
  * The hours of one shared task during the sprint, and the minutes everybody reported on the whole
@@ -114,7 +114,7 @@ const CODES: [RegExp, string, SprintProblem['settings']?][] = [
   [/not enabled for HRS sprint/i, 'This Jira project is not set up in this app.'],
   [/report hours on this task/i, 'Report hours on this task first.'],
   [/profile is not linked/i, 'Your account has no employee number yet. Ask an administrator.'],
-  [/authentication is required|auth required|jwt|refresh token/i, 'The team data needs a new sign-in.', 'team'],
+  [/authentication is required|auth required|jwt|refresh token/i, 'Supabase needs a new sign-in.', 'team'],
   [/^Only managers/i, 'Only a manager can move work items.'],
   [/^Every reporting employee/i, 'Not everybody who reported hours has confirmed it yet.'],
   [/not linked to this Jira issue/i, 'Its shared task belongs to another work item.'],

@@ -124,13 +124,15 @@ for (const delayed of [false, true]) test(delayed
     await page.getByLabel('Comment', { exact: true }).fill('Fixture saved in HRS')
     await page.getByRole('button', { name: 'Log work', exact: true }).click()
     if (delayed) {
-      await expect(page.getByText(/Hours saved in HRS\. Do not log them again\. Not in the team data yet\. .* Send it again in Settings\.$/)).toBeVisible()
+      await expect(page.getByText('Saved in HRS. Supabase gets it once an administrator links your account.', { exact: true })).toBeVisible()
       await app.evaluate(() => { (globalThis as any).accessTest.employee = 17 })
+      // The number is known with the next answer of Supabase, and then the day goes by itself.
       await page.getByRole('tab', { name: 'Settings', exact: true }).click()
-      await page.getByRole('button', { name: /^Send again: .*, Not in team data yet$/ }).click()
-      await expect(page.getByText('In the team data', { exact: true })).toBeVisible()
+      await page.getByRole('button', { name: /^Supabase/ }).click()
+      await page.getByRole('button', { name: 'Refresh: Supabase' }).click()
+      await expect.poll(() => app.evaluate(() => (globalThis as any).accessTest.rows.length), { timeout: 20_000 }).toBe(1)
       await page.getByRole('tab', { name: 'Log', exact: true }).click()
-      await expect(page.getByText(/Not in the team data yet/)).toHaveCount(0)
+      await expect(page.getByText(/Supabase gets it/)).toHaveCount(0)
     } else {
       await expect(page.getByText('Report saved.', { exact: true })).toBeVisible()
     }
@@ -175,9 +177,9 @@ test('Settings refresh shows an administrator change without reading HRS identit
     })
     await page.reload()
     await page.getByRole('tab', { name: 'Settings', exact: true }).click()
-    const row=page.getByRole('button',{name:/^Team data/})
+    const row=page.getByRole('button',{name:/^Supabase/})
     await row.click()
-    const refresh=page.getByRole('button',{name:'Refresh: team data'})
+    const refresh=page.getByRole('button',{name:'Refresh: Supabase'})
     for(const [id, expected] of [[135,'Employee number 135'],[null,'No employee number yet'],[1757,'Employee number 1757']] as const) {
       await app.evaluate((_,id)=>{(globalThis as any).mappingFixture.id=id},id)
       await refresh.click()
@@ -199,7 +201,7 @@ test('the Jira link for a long HRS comment survives a renderer reload', async ()
   } finally {await close()}
 })
 
-test('tray deletion preserves sibling hours, resumes Jira in Settings and retries only Supabase after restart', async () => {
+test('tray deletion preserves sibling hours, and every next start goes on with what is missing in Jira, then in Supabase', async () => {
   const {app,page,close} = await launch()
   try {
     const date = await page.evaluate(() => {
@@ -268,21 +270,16 @@ test('tray deletion preserves sibling hours, resumes Jira in Settings and retrie
     const modal = page.getByRole('dialog')
     const target = modal.getByRole('button',{name:'Delete',exact:true}).nth(1)
     await target.click()
-    await expect(modal.getByRole('status')).toContainText('Deleted in HRS, but not in Jira yet.')
+    await expect(modal.getByRole('status')).toHaveText('Deleted in HRS. Jira gets it later.')
     expect(await app.evaluate(()=>{const x=(globalThis as any).deleteFixture;return [x.writes,x.dbAttempts,x.jira.length]})).toEqual([1,0,0])
-    await page.reload()
-    await page.getByRole('tab', { name: 'Settings', exact: true }).click()
     await app.evaluate(()=>{(globalThis as any).deleteFixture.allowJira=true})
-    const check = page.getByRole('button',{name:/^Check: \w+ 12 \w+, Deletion not confirmed$/})
-    await check.click()
-    await expect(page.getByRole('alert').filter({hasText:'Deleted in HRS, but not in the team data yet.'})).toBeVisible()
+    await page.reload()
+    await expect.poll(()=>app.evaluate(()=>(globalThis as any).deleteFixture.dbAttempts),{timeout:20_000}).toBe(1)
     expect(await app.evaluate(()=>{const x=(globalThis as any).deleteFixture;return [x.writes,x.hrs.map((v:any)=>v.from),x.jira,x.db]}))
       .toEqual([1,['09:00'],['second'],['09:00','13:00']])
-    await page.reload()
-    await page.getByRole('tab', { name: 'Settings', exact: true }).click()
     await app.evaluate(()=>{(globalThis as any).deleteFixture.allowDb=true})
-    await check.click()
-    await expect(page.getByText('Deleted everywhere',{exact:true})).toBeVisible()
+    await page.reload()
+    await expect.poll(()=>page.evaluate(()=>Object.keys(localStorage).filter(key=>key.startsWith('hrs.personal-delete.v1:')).length),{timeout:20_000}).toBe(0)
     expect(await app.evaluate(()=>{const x=(globalThis as any).deleteFixture;return [x.db,x.writes,x.jira,x.dbAttempts]}))
       .toEqual([['09:00'],1,['second'],2])
   } finally {await close()}

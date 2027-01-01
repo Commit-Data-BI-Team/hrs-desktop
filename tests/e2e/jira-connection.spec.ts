@@ -3,13 +3,15 @@ import type { ElectronApplication } from 'playwright'
 import { button, days, lastMonth, month, pickDay, preview, row, run, smart, tab } from './saving-app'
 import { answer, connectJira, EMAIL, jiraMain, SITE } from './jira-main'
 import { openManualReport } from './manual-form'
+import { hiddenTest } from './hidden-screens'
 
 // Jira that does not answer for a while. Only a refused token disconnects anybody; everything else is waited for, and the
 // hours are saved meanwhile. The window, the bridge and electron/ipc/jira.ts are the real ones, only Jira itself is invented.
 
 test.setTimeout(90_000)
 const PAGE = '<html><body>Service Unavailable</body></html>'
-type Trouble = null | 'network' | 'wait' | { status: number; body?: unknown }
+const LATER = 'Saved in HRS. Jira gets it later.'
+type Trouble = null | 'network' | 'wait' | { status: number; body?: unknown; /** Jira knows the account, and refuses only this. */ worklogs?: true }
 
 /** A Jira with one work item. `trouble` is what it answers to everything; with 'wait' the test answers who is signed in.
     With `lost` a worklog is written, and only the answer does not arrive. */
@@ -18,8 +20,11 @@ async function jiraWithTrouble(trouble: Trouble) {
   const main = await jiraMain(async (url, options) => {
     if (x.trouble === 'network') throw new TypeError('fetch failed')
     if (x.trouble === 'wait') return url.pathname === '/rest/api/3/myself' ? new Promise<Response>(done => x.waiting.push(done)) : answer(PAGE, 503)
-    if (x.trouble) return answer(x.trouble.body ?? PAGE, x.trouble.status)
+    if (x.trouble && (!x.trouble.worklogs || url.pathname.endsWith('/worklog'))) return answer(x.trouble.body ?? PAGE, x.trouble.status)
     if (url.pathname === '/rest/api/3/myself') return { accountId: 'u-dana', displayName: 'Dana Example' }
+    if (url.pathname === '/rest/api/3/mypermissions') return { permissions: { DELETE_OWN_WORKLOGS: { havePermission: true } } }
+    const one = x.worklogs.findIndex(({ id }) => url.pathname.endsWith('/worklog/' + id))
+    if (one >= 0) return options.method === 'DELETE' ? (x.worklogs.splice(one, 1), {}) : x.worklogs[one]
     if (url.pathname.endsWith('/worklog')) {
       if (options.method !== 'POST') return { startAt: 0, total: x.worklogs.length, worklogs: x.worklogs }
       const worklog = { id: String(9000 + x.worklogs.length), author: { accountId: 'u-dana' }, ...JSON.parse(String(options.body)) }
@@ -77,6 +82,8 @@ test('a refused token does not make a worklog, an epic or a work item look missi
   // Nobody knows then who asks.
   who = 503
   expect(await say([...worklogs, ...lists])).toEqual(Array(7).fill('JIRA 503'))
+  // A site that is switched off says 404 to everything, and that is no answer about a worklog.
+  for (who of [404, 410]) expect(await say(worklogs)).toEqual(Array(3).fill('JIRA 503'))
   // An account that Jira knows, but does not let in.
   who = 403
   expect(await say(worklogs)).toEqual(Array(3).fill('JIRA 404'))
@@ -101,48 +108,50 @@ test('Jira that was away at the start: the report is saved, its worklog waits, a
   await lastMonth(page)
   await preview(page, `Acme Launch page 9-12 ${days[0]}, prepared the page`)
   await smart(page).getByRole('button', { name: 'Log work', exact: true }).click()
-  await expect(smart(page)).toContainText('Report saved.Not in Jira DEMO-7 yet.', { timeout: 20_000 })
+  await expect(smart(page)).toContainText(LATER, { timeout: 20_000 })
   expect((await hours())[days[0]]).toEqual([`101 09:00 12:00 prepared the page`])
   expect(jira.worklogs).toEqual([])
   await button(page, 'Close Smart Log').click()
   await tab(page, 'Settings').click()
-  const send = page.getByRole('button', { name: /^Send again: .* DEMO-7 not changed in Jira yet$/ })
-  await expect(send).toBeVisible()
+  // Only the account is named here, not the day that waits.
+  await expect(needsYou(page).getByRole('button')).toHaveCount(2)
+  await expect(needsYou(page).getByRole('button', { name: /^Jira|^Try again: Jira$/ })).toHaveCount(2)
 
-  // Jira is back. One press asks it, another one sends the worklog, once.
+  // Jira is back. The worklog goes by itself, once.
   jira.trouble = null
   await button(page, 'Try again: Jira').click()
   await expect(jiraRow(page)).toContainText(EMAIL)
   await expect(needsYou(page)).toContainText('Connected')
-  await send.click()
-  await expect(page.getByText('Sent', { exact: true })).toBeVisible({ timeout: 20_000 })
+  await expect.poll(() => jira.worklogs.length, { timeout: 20_000 }).toBe(1)
+  await page.waitForTimeout(1500)
   expect(jira.worklogs).toMatchObject([{ timeSpentSeconds: 3 * 3600 }])
   expect((await get()).posts).toHaveLength(1)
 }))
 
-test('every worklog that waited for Jira arrives once, also after a try too early and with double clicks', async () => run({ shared: [{}] }, async ({ app, page, hours }) => {
+test('every worklog that waited for Jira arrives once, by itself, also after a try too early and a restart', async () => run({ shared: [{}] }, async ({ app, page, hours }) => {
   const jira = await jiraWithTrouble({ status: 503 })
   await start(app, page, jira)
   await page.evaluate(() => { window.confirm = () => true })
   await lastMonth(page)
   await preview(page, `Acme Launch page 9-10 ${days[0]}, part one; Acme Launch page 10-12 ${days[0]}, part two`)
   await smart(page).getByRole('button', { name: 'Log 2 reports', exact: true }).click()
-  await expect(smart(page)).toContainText('All 2 reports saved in HRS. Do not log them again.', { timeout: 20_000 })
-  await expect(smart(page)).toContainText('Not in Jira DEMO-7 yet. Jira is not available at the moment. Send it again in Settings.')
+  await expect(smart(page)).toContainText('All 2 reports saved.', { timeout: 20_000 })
   expect((await hours())[days[0]]).toEqual(['101 09:00 10:00 part one', '101 10:00 12:00 part two'])
-  await button(page, 'Close Smart Log').click()
-  await tab(page, 'Settings').click()
-  const send = page.getByRole('button', { name: /^Send again: .* DEMO-7 not changed in Jira yet$/ })
-  await expect(send).toHaveCount(2)
-  await send.first().click()
-  await expect(needsYou(page).getByRole('alert')).toHaveText('Jira is not available at the moment. Try again later.')
-  await expect(send).toHaveCount(2)
+  // The next start tries them at once, and Jira is still away.
+  // One question is the one of the start. The other one is the try, which first asks Jira who it is.
+  const before = questions(jira.asked)
+  await page.reload()
+  await expect.poll(() => questions(jira.asked), { timeout: 20_000 }).toBeGreaterThan(before + 1)
+  expect(jira.worklogs).toEqual([])
   jira.trouble = null
-  await expect(async () => {
-    if (await send.count()) await send.first().dblclick({ timeout: 1000 })
-    expect(await send.count()).toBe(0)
-  }).toPass({ timeout: 20_000 })
-  await expect.poll(() => jira.worklogs.map(({ started, timeSpentSeconds }) => [started.slice(11, 16), timeSpentSeconds / 3600])).toEqual([['09:00', 1], ['10:00', 2]])
+  await tab(page, 'Settings').click()
+  await button(page, 'Try again: Jira').click()
+  const there = () => jira.worklogs.map(({ started, timeSpentSeconds }) => [started.slice(11, 16), timeSpentSeconds / 3600]).sort()
+  await expect.poll(there, { timeout: 20_000 }).toEqual([['09:00', 1], ['10:00', 2]])
+  await page.reload()
+  await expect(tab(page, 'Log')).toBeVisible()
+  await page.waitForTimeout(2500)
+  expect(there()).toEqual([['09:00', 1], ['10:00', 2]])
 }))
 
 test('a report that was deleted and logged again while its worklog waited is in Jira once', async () => run({ shared: [{}] }, async ({ app, page, hours }) => {
@@ -154,7 +163,7 @@ test('a report that was deleted and logged again while its worklog waited is in 
   const log = async () => {
     await preview(page, `Acme Launch page 9-12 ${days[0]}, prepared the page`)
     await smart(page).getByRole('button', { name: 'Log work', exact: true }).click()
-    await expect(smart(page)).toContainText(jira.trouble ? 'Report saved.Not in Jira DEMO-7 yet.' : 'Report saved.', { timeout: 20_000 })
+    await expect(smart(page)).toContainText(jira.trouble ? LATER : 'Report saved.', { timeout: 20_000 })
     await button(page, 'Close Smart Log').click()
   }
   await log()
@@ -166,9 +175,9 @@ test('a report that was deleted and logged again while its worklog waited is in 
   await log()
   expect((await hours())[days[0]]).toEqual(['101 09:00 12:00 prepared the page'])
   await expect.poll(() => jira.worklogs.length).toBe(1)
-  await tab(page, 'Settings').click()
-  await page.getByRole('button', { name: /^Send again: .* DEMO-7 not changed in Jira yet$/ }).click()
-  await expect(page.getByText('Sent', { exact: true })).toBeVisible({ timeout: 20_000 })
+  // The worklog of the first report went to Jira before the deletion, and away with it. The next start adds no other one.
+  await page.reload()
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('hrs.jira-edit.v1:')).length), { timeout: 20_000 }).toBe(0)
   expect(jira.worklogs.map(worklog => worklog.timeSpentSeconds / 3600)).toEqual([3])
 }))
 
@@ -271,7 +280,7 @@ test('a failure that comes after the wait of the start is told with its own reas
   await expect(needsYou(page)).toContainText('There is no connection to Jira. Check your internet.')
 }))
 
-test('while nobody knows yet whether Jira is connected, Sprint does not send anybody to Settings', async () => run({ shared: [{}] }, async ({ app, page }) => {
+hiddenTest('while nobody knows yet whether Jira is connected, Sprint does not send anybody to Settings', async () => run({ shared: [{}] }, async ({ app, page }) => {
   await holdStatus(app)
   await page.clock.install()
   await page.reload()
@@ -388,7 +397,7 @@ test('a token that Jira refuses while something is changed is asked for in Setti
   await button(page, 'Close Smart Log').click()
   jira.trouble = { status: 503 }
   await log('Acme Launch page 14-15, wrote the text')
-  await expect(smart(page)).toContainText('Not in Jira DEMO-7 yet.')
+  await expect(smart(page)).toContainText(LATER)
   await button(page, 'Close Smart Log').click()
   const kept = (await hours())[days[0]]
 
@@ -403,24 +412,16 @@ test('a token that Jira refuses while something is changed is asked for in Setti
   await editor.press('Escape')
   await tab(page, 'Settings').click()
   await expect(jiraRow(page)).toHaveText('JiraCould not sign in')
-  const again = async () => {
-    jira.trouble = null
-    await page.reload()
-    await tab(page, 'Settings').click()
-    await expect(jiraRow(page)).toContainText(EMAIL)
-  }
-  await again()
-
-  // A worklog that waited is sent.
-  jira.trouble = { status: 401 }
-  const send = page.getByRole('button', { name: /^Send again: .* DEMO-7 not changed in Jira yet$/ })
-  await send.click()
-  await expect(needsYou(page)).toContainText('Jira ended the sign-in. Create a new token and connect again.')
-  await expect(jiraRow(page)).toHaveText('JiraCould not sign in')
-  await again()
-  await send.click()
-  await expect.poll(() => jira.worklogs.map(({ timeSpentSeconds }) => timeSpentSeconds / 3600)).toEqual([3, 1])
-  await expect(send).toHaveCount(0)
+  // An ended sign-in is no refusal: the worklog that waited is not lost, and goes as soon as Jira knows the person again.
+  await page.reload()
+  await expect(tab(page, 'Log')).toBeVisible()
+  await page.waitForTimeout(1500)
+  expect(jira.worklogs).toHaveLength(1)
+  jira.trouble = null
+  await page.reload()
+  await tab(page, 'Settings').click()
+  await expect(jiraRow(page)).toContainText(EMAIL)
+  await expect.poll(() => jira.worklogs.map(({ timeSpentSeconds }) => timeSpentSeconds / 3600), { timeout: 20_000 }).toEqual([3, 1])
 }))
 
 test('a report that can have a worklog is not deleted before Jira was asked, and whoever has no Jira any more disconnects it', async () => run({
@@ -474,7 +475,7 @@ test('a report that can have a worklog is not deleted before Jira was asked, and
   await expect(jiraRow(page)).toHaveText('JiraCould not sign in')
   await jiraRow(page).click()
   await button(page, 'Disconnect: Jira').click()
-  await expect(jiraRow(page)).toHaveText('JiraSprint board')
+  await expect(jiraRow(page)).toHaveText('JiraWorklogs')
   await expect(page.locator('.set').getByRole('alert')).toHaveCount(0)
   await remove()
   await expect.poll(async () => (await hours())[days[0]]).toEqual([])
@@ -488,23 +489,19 @@ test('the worklog of a meeting waits as well, and a lost answer does not write i
   await lastMonth(page)
   await button(page, 'Sync Meetings').click()
   await button(page, '2 to report').click()
-  const alert = page.locator('.log-messages').getByRole('alert')
+  const said = page.locator('.log-messages').getByRole('status')
   await (await openMeeting(page)).log.click()
-  await expect(alert).toHaveText(/^Meeting saved to HRS\. Not in Jira DEMO-7 yet: .* 10:00\. Jira is not available at the moment\. Send it again in Settings\.$/, { timeout: 20_000 })
+  await expect(said).toHaveText('Meeting logged. Jira gets it later.', { timeout: 20_000 })
   jira.trouble = null
   jira.lost = true
   await (await openMeeting(page)).log.click()
-  await expect(alert).toHaveText(/^Meeting saved to HRS\. Not in Jira DEMO-7 yet: .* 10:00\. There is no connection to Jira\. Check your internet\. Send it again in Settings\.$/, { timeout: 20_000 })
+  await expect.poll(async () => (await hours())[days[1]]?.length, { timeout: 20_000 }).toBe(1)
+  await expect(said).toHaveText('Meeting logged. Jira gets it later.', { timeout: 20_000 })
   jira.lost = false
   expect([(await hours())[days[0]], (await hours())[days[1]]]).toEqual([['101 10:00 11:00 Weekly status'], ['101 10:00 11:00 Weekly status']])
   expect(jira.worklogs).toHaveLength(1)
-  await tab(page, 'Settings').click()
-  const send = page.getByRole('button', { name: /^Send again: .* DEMO-7 not changed in Jira yet$/ })
-  await expect(send).toHaveCount(2)
-  await send.first().click()
-  await expect(send).toHaveCount(1)
-  await send.first().click()
-  await expect(send).toHaveCount(0)
+  await page.reload()
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('hrs.jira-edit.v1:')).length), { timeout: 20_000 }).toBe(0)
   expect(jira.worklogs.map(({ started, timeSpentSeconds }) => [started.slice(0, 10), timeSpentSeconds / 3600]).sort()).toEqual([[days[0], 1], [days[1], 1]])
 }))
 
@@ -533,24 +530,27 @@ test('somebody else who signs in to HRS while Jira is asked does not get the rep
   expect((await get()).posts).toEqual([])
 }))
 
-test('a worklog that Jira refused is told in plain words everywhere, with the way on behind it', async () => run({ shared: [{}] }, async ({ app, page, hours }) => {
+test('only what Jira refuses for good is a warning, with its reason; everything else comes later', async () => run({ shared: [{}] }, async ({ app, page, hours }) => {
   const jira = await jiraWithTrouble(null)
   await start(app, page, jira)
   await expect.poll(() => questions(jira.asked)).toBe(1)
   await lastMonth(page)
   let hour = 7
   for (const [trouble, words] of [
-    [{ status: 502, body: '<html><head><title>502 Bad Gateway</title></head><body>gateway</body></html>' }, 'Jira is not available at the moment. Send it again in Settings.'],
-    [{ status: 400, body: { errorMessages: [], errors: { comment: 'Comment is required.' } } }, 'Jira refused it: Comment is required. Send it again in Settings.'],
-    [{ status: 401 }, 'Jira ended the sign-in. Create a new token and connect again. Send it again in Settings.']
+    [{ status: 502, body: '<html><head><title>502 Bad Gateway</title></head><body>gateway</body></html>' }, 'Jira gets it later.'],
+    [{ status: 400, body: { errorMessages: [], errors: { comment: 'Comment is required.' } }, worklogs: true }, 'Jira DEMO-7 stays as it is. Jira refused it: Comment is required.'],
+    [{ status: 401 }, 'Jira gets it once it is connected again in Settings.']
   ] as [Trouble, string][]) {
     jira.trouble = trouble
     await preview(page, `Acme Launch page ${hour}-${hour + 1} ${days[0]}, prepared part ${hour++}`)
     await smart(page).getByRole('button', { name: 'Log work', exact: true }).click()
-    const said = `Not in Jira DEMO-7 yet. ${words}`
-    await expect(smart(page).getByText(said, { exact: true })).toBeVisible({ timeout: 20_000 })
+    const refused = words.includes('refused')
+    await expect(smart(page).getByText(refused ? words : 'Saved in HRS. ' + words, { exact: true })).toBeVisible({ timeout: 20_000 })
     await button(page, 'Close Smart Log').click()
-    await expect(page.locator('.log-messages').getByRole('alert')).toHaveText('Hours saved in HRS. Do not log them again. ' + said)
+    // Only what nobody brings later stays on Log.
+    const stays = page.locator('.log-messages').getByRole('alert')
+    if (refused) await expect(stays).toHaveText('Saved in HRS. ' + words)
+    else await expect(stays).toHaveCount(0)
   }
   expect((await hours())[days[0]]).toHaveLength(3)
   expect(jira.worklogs).toEqual([])

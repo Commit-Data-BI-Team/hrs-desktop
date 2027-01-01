@@ -84,7 +84,7 @@ const writtenFor = (s: SmartState, { today, day }: Moment, at: number) =>
 export type SmartStore = ReturnType<typeof createSmartStore>
 const UNDO_FOR = 60_000
 export function createSmartStore() {
-  let state = NOTHING, turn = 0, handled = 0, typed = 0, changed = 0
+  let state = NOTHING, turn = 0, handled = 0, typed = 0, changed = 0, unwait = () => {}
   const listeners = new Set<() => void>()
   const set = (patch: Partial<SmartState>) => {
     state = { ...state, ...patch }
@@ -119,6 +119,30 @@ export function createSmartStore() {
       store.clear({ cleared, talk: null, later: [] })
       setTimeout(() => { if (state.cleared === cleared) set({ cleared: null }) }, UNDO_FOR)
     },
+    /**
+     * Words from another screen. What stands here can be brought back for a minute. A save that runs ends first, and the words come in only
+     * when nothing of it is left to look at. taken: they are in the field.
+     */
+    hand(text: string, then: () => Moment, taken = () => {}) {
+      unwait()
+      if (state.busy !== 'save') {
+        store.drop(then())
+        set({ sentence: text })
+        return taken()
+      }
+      const end = store.subscribe(() => {
+        if (state.busy === 'save') return
+        unwait()
+        if (unsaved(state)) return
+        // What was saved, and what somebody still has to do about it, is read beside the new words.
+        const { batch, saved, error, waiting } = state, warns = !!batch && Object.values(batch.stat).includes('saved, warning')
+        store.clear({ sentence: text, talk: null, waiting, ...(!batch ? { saved, error } : warns ? { error: batch.note } : { saved: batch.note }) })
+        taken()
+      })
+      unwait = () => { end(); unwait = () => {} }
+    },
+    /** Another account: words that wait for the end of a save are not for them. */
+    unhand: () => unwait(),
     /** Takes the × back. On the same day the calendar says what a text without a date is for, as before. */
     restore(today: string) {
       const { cleared, gone } = state
@@ -251,6 +275,7 @@ export function useSmartKeep(host: Host) {
         // A list that had stopped is gone too, but which days it had reached is still told, and which day HRS may have saved.
         const now = store.get(), { batch, draft } = now
         why.current = whyGone(was, owner.current, person)
+        store.unhand()
         const days = batch?.phase === 'done' && savedCount(batch) < Object.keys(batch.stat).length
           ? Object.entries(batch.stat).map(([i, stat]) => [batch.items[Number(i)].date, stat] as const)
           : now.unsure && draft ? [[draft.dateField, 'check HRS'] as const] : null

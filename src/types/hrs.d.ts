@@ -675,6 +675,8 @@ type AppUpdateState = {
 type HrsApi = {
   smartLog?: import('../smartLogContract').SmartLogApi
   ai?: import('../ai/contract').AiApi
+  /** Tasks out of the person's mail. The web version has none. */
+  mail?: import('../mail/contract').MailApi
   login: () => Promise<boolean>
   connectViaAdminLogin: () => Promise<boolean>
   getCredentials: () => Promise<{ username: string | null; hasPassword: boolean; passwordTemporary?: boolean }>
@@ -799,6 +801,8 @@ type HrsApi = {
     issueKey?: string
     /** An earlier try may have made one. It is looked for first. */
     again?: boolean
+    /** The issues of other tasks. None of them is the one of an earlier try. */
+    taken?: string[]
   }) => Promise<JiraCreatedIssue>
   addJiraWorklog: (payload: {
     issueKey: string
@@ -808,6 +812,8 @@ type HrsApi = {
   }) => Promise<JiraWorklogEntry | null>
   getJiraWorklogHistory: (issueKey: string) => Promise<JiraWorklogEntry[]>
   updateJiraWorklog: (payload: {issueKey:string;worklogId:string;expectedAccount:string;authorId?:string;seconds:number;comment:string;started?:string;previousStarted?:string}) => Promise<boolean>
+  /** Whether this worklog is there and can be deleted. It throws when this account may not. */
+  canDeleteJiraWorklog: (payload: { issueKey: string; worklogId: string; expectedAccount?:string; authorId?:string; retryUncertain?:boolean }) => Promise<boolean>
   deleteJiraWorklog: (payload: { issueKey: string; worklogId: string; expectedAccount?:string; authorId?:string; retryUncertain?:boolean }) => Promise<boolean>
   /** `again`: do not wait for the pause after a failed attempt. */
   getSupabaseStatus: (again?: boolean) => Promise<SupabaseStatus>
@@ -860,10 +866,12 @@ type HrsApi = {
     plannedHours?: number | null
     cappedHours?: number | null
     projectCappedHours?: number | null
+    /** Nobody typed these hours of the project: they are kept only when it has none. */
+    projectCapIfNone?: boolean
     status?: MissionStatus
     notes?: string
     assignedEmployeeIds?: Array<string | number>
-    /** A copy of this computer goes out again: what the team has or had is only told, never written. */
+    /** A copy of this computer goes out again: what the team has or had is only told, never written. Only a cap that its project does not have is added. */
     repeat?: boolean
   }) => Promise<ProjectMission>
   renameSharedFictiveTask: (id: string, name: string) => Promise<{ name: string; updatedAt: string }>
@@ -978,7 +986,7 @@ type HrsApi = {
     attachmentIds?: string[]
     threadTs?: string | null
   }) => Promise<SlackPostResult>
-  selectIntegrationAttachments: (options?: { imagesOnly?: boolean }) => Promise<IntegrationAttachment[]>
+  selectIntegrationAttachments: (options?: { imagesOnly?: boolean; documents?: boolean }) => Promise<IntegrationAttachment[]>
   setSlackCustomerMapping: (payload: {
     customerName: string
     channelId: string
@@ -1066,6 +1074,10 @@ type HrsApi = {
     format: 'csv' | 'xlsx'
     encoding?: 'utf8' | 'base64'
   }) => Promise<string | null>
+  /** An Excel file (base64) for the Downloads folder, under a name that is free there, or with the window for saving. null: cancelled. Not on a phone. */
+  saveDownload?: (file: { name: string; content: string; choose?: boolean }) => Promise<{ id: string; name: string } | null>
+  /** Only what was saved like that since the app was started. false: it is not there any more. */
+  openDownload?: (id: string, where?: 'folder') => Promise<boolean>
   exportPdf: (payload: { defaultPath: string; html: string }) => Promise<string | null>
   /** `open`: a press on it shows this screen. */
   notify: (payload: { title: string; body: string; open?: 'log' }) => Promise<boolean>

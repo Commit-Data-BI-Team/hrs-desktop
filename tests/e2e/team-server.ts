@@ -152,7 +152,7 @@ type Computer = ReturnType<typeof makeComputer>
 const SIGN_IN = 'hrs-desktop-supabase|session'
 export const storedSignIn = (computer: Computer) => computer.secrets.get(SIGN_IN) ?? null
 
-/** Starts the app's team data on a computer. A second start on the same computer is a restart. */
+/** Starts the app's Supabase on a computer. A second start on the same computer is a restart. */
 export async function startTeamData(team: Team, clock: Clock, { computer = makeComputer(), account = undefined as Account | undefined, login = null as string | null } = {}) {
   if (account) {
     const { access_token, refresh_token, expires_at } = team.signIn(account)

@@ -1,36 +1,10 @@
 /* The answer to a question. It has no ground of its own, because it stands in the card of Smart Log. The sentence counts;
    the question above it and the numbers below it stay quiet. */
-.sa, .sa-new, .sa-table { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.sa, .sa-new { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .sa { gap: 6px; }
 .sa-new { gap: 12px; padding-bottom: 5px; }
-.sa-table { gap: 4px; }
 .sa p { overflow-wrap: anywhere; }
 .sa-question { display: -webkit-box; flex: 1; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.sa-text { font-size: 15px; line-height: 1.5; text-align: start; text-wrap: pretty; white-space: pre-line; }
-/* A number behind a name of the other direction stays where it was said. */
-.sa-number { unicode-bidi: isolate; }
-.sa-number.is-whole { white-space: nowrap; }
-
-.sa-table table { width: 100%; border-collapse: collapse; }
-.sa-table :is(th, td) { padding: 0; font-weight: 400; text-align: start; vertical-align: top; }
-/* The name takes what the numbers leave, and goes on below when that is not enough. */
-.sa-table th:first-child { width: 100%; max-width: 0; overflow-wrap: anywhere; }
-.sa-table tr > :not(:first-child) { padding-inline-start: 14px; text-align: end; white-space: nowrap; }
-.sa-table thead th { padding-block: 2px 5px; border-bottom: 1px solid var(--tu-line); color: var(--tu-muted); font-size: 11px; line-height: 1.3; vertical-align: bottom; }
-.sa-table thead th:not(:first-child) { white-space: normal; }
-.sa-table thead span { white-space: nowrap; }
-.sa-table :is(.sa-row, tfoot > tr) > * { padding-block: 6px; }
-.sa-table :is(.sa-row + .sa-row, tfoot > tr) > * { border-top: 1px solid var(--tu-line); }
-.sa-beside { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.sa-table .sa-total > * { font-weight: 600; }
-/* With shares the bar is the line between two rows. */
-.sa-bar .tu-bar { height: 2px; background: var(--tu-line); }
-.sa-table.has-bars tfoot > tr:first-child > * { border-top: 0; }
-.sa-table > table + p { margin-top: 3px; }
-
-.sa-table.is-long .is-less { display: none; }
-@media (max-width: 429px) { .sa-table .is-less, .sa-table.is-long .is-third { display: none; } }
 @media (prefers-reduced-motion: no-preference) {
   .sa-new { animation: tu-drop 240ms var(--tu-ease); }
-  .sa-table tr.is-more { animation: tu-fade 240ms var(--tu-ease); }
 }

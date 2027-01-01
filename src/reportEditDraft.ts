@@ -57,10 +57,20 @@ function clock(n:number) {
   return String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0')
 }
 
+/** The end of a report. In here midnight is 24:00, the last minute of the day. */
+const endClock = (n:number) => n === 1440 ? '24:00' : clock(n)
+/** HRS writes the midnight at which a report ends as 00:00, and there it stays. One that did not end then gets 23:59, as everywhere in the app. */
+function untilMidnight<T extends EditFields>(base:EditFields, read:(base:EditFields)=>T):T {
+  const held = base.to === '00:00' && base.from > '00:00', got = read(held ? {...base,to:'24:00'} : base)
+  return got.to === '24:00' ? {...got,to:held ? '00:00' : '23:59'} : got
+}
+/** "21:00-24:00", "until 00:00": midnight as an end. The reader of times knows no such hour. */
+const MIDNIGHT = /((?:\d\s*[-–—]|\d\s+(?:to|until|till)|(?<!\p{L})(?:until|till|עד))\s*[-־]?\s*)(?:24:00|00:00)(?![\d:])/giu
+
 /** "it was at 14:00" for 9:00–12:00: a start behind the old end moves the report, and its length stays. */
 const slid = (from:string, base:EditFields) => {
   const end = minutes(from)+minutes(base.to)-minutes(base.from)
-  return end < 1440 ? clock(end) : base.to
+  return end <= 1440 ? endClock(end) : base.to
 }
 // Words people use for a plain change, written the way the readers below know them. Only in front of the text, and never
 // inside a comment. In a list the name of a row may stand before them.
@@ -155,7 +165,7 @@ function editFields(input:string, date:string, today:string, base:EditFields, no
     if (parsed.to && minutes(parsed.to) < 480 && (durationMinutes || minutes(parsed.to) <= minutes(base.from))) parsed.to = clock(minutes(parsed.to)+720)
   }
   const from = parsed.from ?? (parsed.to && durationMinutes ? clock(minutes(parsed.to)-durationMinutes) : base.from)
-  let to = parsed.to ?? (durationMinutes ? clock(minutes(from)+durationMinutes) : base.to)
+  let to = parsed.to ?? (durationMinutes ? endClock(minutes(from)+durationMinutes) : base.to)
   if (parsed.from && !parsed.to && !durationMinutes && minutes(from) >= minutes(to)) to = slid(from,base)
   if (minutes(from) >= minutes(to)) throw Error('End must be after start on the same day.')
   return {from,to,comment:note()}
@@ -163,11 +173,13 @@ function editFields(input:string, date:string, today:string, base:EditFields, no
 
 const NO_CHANGE = 'No changes detected. Specify a new time or comment.'
 const same = (a:EditFields, b:EditFields) => a.from===b.from && a.to===b.to && a.hours===b.hours && a.comment===b.comment
-export function previewEdit(input:string, date:string, today:string, base:EditFields, noteHint?:string):EditFields {
+function changedFields(input:string, date:string, today:string, base:EditFields, noteHint?:string):EditFields {
   const next = editFields(input,date,today,base,noteHint)
   if (same(next,base)) throw Error(NO_CHANGE)
   return next
 }
+export const previewEdit = (input:string, date:string, today:string, base:EditFields, noteHint?:string):EditFields =>
+  untilMidnight(base,base=>changedFields(input,date,today,base,noteHint))
 
 export type ReportIntent = {kind:'create'}|{kind:'clarify',message:string}|{kind:'edit',date:string|null,instruction:string,selector:string}
 
@@ -439,7 +451,7 @@ function timeCommand(text:string, now:EditFields, today:string):EditFields|null 
       if (minutes(now.hours)+to <= 0) throw Error(NO_TIME)
       return {...now,hours:clock(minutes(now.hours)+to)}
     }
-    return {...now,from:clock(minutes(now.from)+from),to:clock(minutes(now.to)+to)}
+    return {...now,from:clock(minutes(now.from)+from),to:endClock(minutes(now.to)+to)}
   }
   // The direction may stand anywhere: "30 minutes later", "longer by an hour", "one more hour".
   let way:[RegExp,'length'|'both',1|-1]|undefined
@@ -572,7 +584,12 @@ const NOTHING = new RegExp(String.raw`^(?:${VERB}|set|move|שני)(?:\s+(?:the|m
 export type EditReading = EditFields & {option:string|null; search:string; message:string; exact:boolean}
 type EditContext = {date:string; today:string; base:EditFields; choices:Choice[]; current:string; noteHint?:string}
 const TAKEN = /(?:^|[\s,;]+)(?:ו?לא|(?:and\s+)?not|instead\s+of|rather\s+than|במקום)\s+([^,;]+?)(?:\s+(?:but|אלא)(?=\s)|(?=\s*[,;]|$))/iu
-export function readEdit(input:string, {date,today,base,choices,current,noteHint}:EditContext):EditReading {
+export function readEdit(input:string, context:EditContext):EditReading {
+  const got = untilMidnight(context.base,base=>readWords(input,{...context,base}))
+  if (!got.option && !got.search && same(got,context.base)) throw Error(NO_CHANGE)
+  return got
+}
+function readWords(input:string, {date,today,base,choices,current,noteHint}:EditContext):EditReading {
   if (/[\r\n]|\[HRS-PM:/i.test(input)) throw Error('Describe a time or comment change for this report only.')
   // The small words may be part of another name: "it was 3 hours at Think Labs" is not about Orchid Labs.
   const mine = (name:string, said:string) => {
@@ -594,6 +611,9 @@ export function readEdit(input:string, {date,today,base,choices,current,noteHint
   const spoken = plainText(input).trim(), mark = cutNote(spoken).body.length, renamed = RENOTE.exec(spoken), extra = moreNote(spoken)
   const limit = Math.min(mark,renamed ? renamed.index : mark), more = extra && extra.head.length <= limit ? extra : null
   let head = more ? more.head : spoken.slice(0,limit)
+  // It is read as 23:59, and then it is midnight again.
+  const midnight = head.search(MIDNIGHT) >= 0
+  if (midnight) head = head.replace(MIDNIGHT,'$123:59')
   // The report on screen by its name or its day. "of Orchid" beside a report of Acme is about another one.
   const sameDay = (name:string) => { try { return keepsDay(name,date,today,mine) === '' } catch (error) { if (/^(?:of|של)\s/iu.test(more!.words)) throw error; return false } }
   const his = more && whose(more.words,name=>mine(name,name) || !/[\p{L}\p{N}]/u.test(name.replace(ROW_WORDS,' ')) || sameDay(name) || null,name=>choices.some(c=>nameFits(name,c)))
@@ -738,12 +758,13 @@ export function readEdit(input:string, {date,today,base,choices,current,noteHint
   // "לא Acme", "Orchid Labs instead of Acme": the customer that is taken back.
   const taken = [...new Set(choices.map(c=>c.customer))].map(n=>n.replace(/[^\p{L}\p{N}\s]/gu,'.')).join('|'), undone = new RegExp(`(?:^|\\s)(?:לא|not|instead\\s+of|במקום)\\s+[לב]?[-־]?(?:${taken})(?![\\p{L}\\p{N}])`,'iu')
   const work = (fields:EditFields) => { if (!exact && fields.comment !== base.comment && (ORDER.test(fields.comment) || DOTTED.test(fields.comment) || undone.test(fields.comment))) throw Error(UNCLEAR); return fields }
-  if (!wanted && !read && !exact) return {...work(previewEdit(body,date,today,base,noteHint)),option:null,search:'',message:'',exact}
+  const ended = (fields:EditFields) => midnight && fields.to === '23:59' ? {...fields,to:'24:00'} : fields
+  if (!wanted && !read && !exact) return {...ended(work(changedFields(body,date,today,base,noteHint))),option:null,search:'',message:'',exact}
   // "add a comment: …", "עם הערה: …": these words belong to the mark.
   if (exact) rest = rest.replace(/(?:^|[\s,]+)(?:(?:and|with|add|write|put|replace|change|set|a|the|new|also|עם|להוסיף|תוסי[ףפ]י?|הוסף|חדשה|ו)(?=[\s,]|$)[\s,]*)+$/iu,'')
   const left = rest ? editFields(rest,date,today,now,noteHint) : now
   if (exact && left.comment !== now.comment) throw Error(UNCLEAR)
-  const fields = {...work(left),...(exact ? {comment:note} : {})}
+  const fields = {...ended(work(left)),...(exact ? {comment:note} : {})}
   if (fields.hours===undefined && fields.from !== base.from && fields.to === base.to && minutes(fields.from) >= minutes(fields.to)) fields.to = slid(fields.from,base)
   if (fields.hours===undefined && minutes(fields.from) >= minutes(fields.to)) throw Error('End must be after start on the same day.')
   if (!wanted) {

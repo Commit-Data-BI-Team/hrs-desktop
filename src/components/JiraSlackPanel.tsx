@@ -225,6 +225,14 @@ export function JiraSlackPanel(props: Props) {
   const { jira, slack, people, replyTo, targets, tools, files, messages } = props
   const id = useId()
   const panel = useRef<HTMLDivElement>(null)
+  // What came of sending stands below the button, and that can be below the edge of the window.
+  const outcome = useRef<HTMLDivElement>(null), told = useRef(`${props.sent}${props.problem}`)
+  useEffect(() => {
+    const now = `${props.sent}${props.problem}`
+    if (now === told.current) return
+    told.current = now
+    if (props.sent || props.problem) (props.problem && outcome.current?.nextElementSibling || outcome.current)?.scrollIntoView({ block: 'nearest' })
+  }, [props.sent, props.problem])
   const [only, setOnly] = useState<'all' | UpdateService>('all')
   const [openProblem, setOpenProblem] = useState('')
 
@@ -418,7 +426,7 @@ export function JiraSlackPanel(props: Props) {
         {/* It stays focusable while it cannot be pressed, so the keyboard does not lose its place after sending. */}
         <button type="button" className="tu-go" aria-disabled={!ready} aria-busy={props.sending} onClick={() => { if (ready) props.onSend() }}>{action}</button>
         {!ready && !props.sending && !props.sent && needs.length > 0 && <p className="up-needs tu-muted">Still needed: {needs.join(' and ')}</p>}
-        <div role="status" className="up-sent">{props.sent && <p className="tu-row tu-ok"><DoneMark />{props.sent}</p>}</div>
+        <div ref={outcome} role="status" className="up-sent">{props.sent && <p className="tu-row tu-ok"><DoneMark />{props.sent}</p>}</div>
         {props.problem && <div role="alert" className="tu-note is-bad up-problem">{props.problem}</div>}
       </section>
 

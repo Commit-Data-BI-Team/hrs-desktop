@@ -153,7 +153,7 @@ function clear(batch: Batch, i: number, routes: Route[]) {
   return day === 'free' || (!!day && typeof day === 'object' && !!route && !alreadyReported(day, it, route) && mins(it.from) < mins(it.to) && !hrsClash(day, route.taskId, it.from, it.to, may(batch, i, routes)))
 }
 
-// Which meetings are reported depends on the calendar too, and the shared task on the team data. That is not HRS.
+// Which meetings are reported depends on the calendar too, and the shared task on Supabase. That is not HRS.
 const inHrs = (day: SmartDay) => JSON.stringify(typeof day === 'object' ? { ...day, reported: undefined, occupied: day.occupied.map((o) => ({ ...o, mission: undefined })) } : day)
 /** HRS holds something else on this day than when it was reviewed. A day that cannot be read says nothing. */
 export const differs = (was: SmartDay | undefined, now: SmartDay | undefined) =>

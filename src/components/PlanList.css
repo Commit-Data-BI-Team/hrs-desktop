@@ -1,0 +1,12 @@
+/* The tasks out of the documents of a project. The rows are those of a list under review in Smart Log. */
+.pl { display: grid; gap: var(--tu-gap-field); min-width: 0; }
+.pl > * { min-width: 0; }
+.pl-line { margin-top: -4px; }
+/* The last line of the dialog covers what is right behind it. */
+.pl-ask { display: grid; gap: var(--tu-gap-line); scroll-margin-block: 60px; }
+.pl-name { font-weight: 600; }
+.pl .sbp-toggle > .tu-row > .tu-end + .tu-chevron { margin-inline-start: 7px; }
+.pl .sbp-edit textarea { display: block; min-height: 54px; max-height: 180px; resize: none; field-sizing: content; }
+/* Who reads the documents, and their names. */
+.pl-files { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.td > .tu-seg { justify-self: start; }

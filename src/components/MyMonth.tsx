@@ -77,7 +77,7 @@ type MyMonthProps = {
   onOpenDay: (date: string) => void
   onExport: () => void
   onAsk: () => void
-  /** Opens the row of the team data in Settings. */
+  /** Opens the row of Supabase in Settings. */
   onSettings: () => void
 }
 type Ranking = { key: string; state: 'busy' | 'done' | 'off'; order: number[] }
@@ -467,6 +467,7 @@ export function MyMonth({
         )}
         {days && days.later > 0 && <p className="tu-small tu-muted">{clock(days.later)} more reported for later days</p>}
         {data?.holidaysKnown === false && data !== asked && <p className="tu-small tu-muted">Holidays did not load, so one may count as a workday. {again(retry)}</p>}
+        {data?.namesKnown === false && data !== asked && <p className="tu-small tu-muted">Some customers did not load, so their projects stand in their place. {again(retry)}</p>}
         <Bars model={model} today={today} />
         {failed > 0 && <p className="tu-small tu-muted">{plural(failed, 'month')} did not load. {again(retry)}</p>}
       </section>
@@ -521,7 +522,7 @@ export function MyMonth({
         </Row>
         <Row name="Shared projects" value={sharing.state === 'off' ? 'Not connected' : sharing.state === 'error' ? 'Unavailable' : sharing.state === 'loading' ? '' : sharing.rows.length}>
           {sharing.state === 'off' ? (
-            <p className="tu-muted">Hours of colleagues need the team data. <button type="button" className="tu-link" onClick={onSettings}>Open Settings</button></p>
+            <p className="tu-muted">Hours of colleagues need Supabase. <button type="button" className="tu-link" onClick={onSettings}>Open Settings</button></p>
           ) : sharing.state === 'error' ? (
             <p>Hours of colleagues could not be loaded. {again(sharing.retry)}</p>
           ) : sharing.state === 'loading' ? (

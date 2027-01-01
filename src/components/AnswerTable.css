@@ -1,0 +1,64 @@
+/* The numbers below an answer. They stay quiet. */
+.sa-table { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
+.sa-table p { overflow-wrap: anywhere; }
+.sa-table table { width: 100%; border-collapse: collapse; }
+.sa-table :is(th, td) { padding: 0; font-weight: 400; text-align: start; vertical-align: top; }
+/* The name takes what the numbers leave, and goes on below when that is not enough. */
+.sa-table th:first-child { width: 100%; max-width: 0; overflow-wrap: anywhere; }
+.sa-table tr > :not(:first-child) { padding-inline-start: 14px; text-align: end; white-space: nowrap; }
+.sa-table thead th { padding-block: 2px 5px; border-bottom: 1px solid var(--tu-line); color: var(--tu-muted); font-size: 11px; line-height: 1.3; vertical-align: bottom; }
+.sa-table thead th:not(:first-child) { white-space: normal; }
+.sa-table thead span { white-space: nowrap; }
+.sa-table :is(.sa-row, tfoot > tr) > * { padding-block: 6px; }
+.sa-table :is(.sa-row + .sa-row, tfoot > tr) > * { border-top: 1px solid var(--tu-line); }
+.sa-beside { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.sa-table .sa-total > * { font-weight: 600; }
+/* With shares the bar is the line between two rows. */
+.sa-bar .tu-bar { height: 2px; background: var(--tu-line); }
+.sa-table.has-bars tfoot > tr:first-child > * { border-top: 0; }
+.sa-table > table + p { margin-top: 3px; }
+
+.sa-table.is-long .is-less { display: none; }
+@media (max-width: 429px) { .sa-table .is-less, .sa-table.is-long .is-third { display: none; } }
+@media (prefers-reduced-motion: no-preference) {
+  .sa-table tr.is-more { animation: tu-fade 240ms var(--tu-ease); }
+}
+
+/* On a page of Botti all the columns are there that were asked for. A wide table goes on to the side, below its names, and fades where it does. A Hebrew page has its names at the right. */
+@property --sa-more { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --sa-side { syntax: '<length>'; inherits: true; initial-value: 0px; }
+.sa-wide {
+  --sa-row: color-mix(in srgb, var(--ink) 6%, var(--tu-card)); --sa-start: left; --sa-end: right; --sa-out: -6px; container-type: inline-size; min-width: 0; margin-inline: -6px; padding-inline: 6px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: var(--tu-track) transparent;
+  mask-image: linear-gradient(to var(--sa-start), transparent, #000 var(--sa-more)); animation: sa-more linear both; animation-timeline: scroll(self x);
+}
+[dir='rtl'] .sa-wide { --sa-start: right; --sa-end: left; --sa-out: 6px; }
+@keyframes sa-more { from { --sa-more: 36px; --sa-side: 30px; } 90% { --sa-more: 36px; } to { --sa-more: 0px; --sa-side: 30px; } }
+.sa-wide > table { border-collapse: separate; border-spacing: 0; }
+.sa-wide tr > th:first-child { position: sticky; inset-inline-start: 0; z-index: 1; min-width: 116px; padding-inline-end: 4px; background: var(--tu-card); box-shadow: var(--sa-out) 0 0 var(--tu-card); }
+/* The numbers go under the names softly. */
+.sa-wide tr > th:first-child::after { content: ''; position: absolute; inset-block: 0; inset-inline-end: -10px; width: 10px; background: linear-gradient(to var(--sa-end), var(--tu-card), transparent); pointer-events: none; }
+/* In half a page the first numbers are still there as a whole. */
+@container (max-width: 240px) { .sa-wide tr > th:first-child { min-width: 80px; } }
+.sa-wide thead span { display: inline-block; max-width: 9em; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+/* A time stays on one line. The words beside it take the rest. */
+.is-dated tr > th:first-child { max-width: none; min-width: 0; overflow-wrap: normal; white-space: nowrap; }
+.is-dated .sa-total > th:first-child { width: auto; white-space: normal; }
+.is-dated tr:has(> .sa-own) > :first-child { width: auto; }
+.sa-table .is-dated .sa-own, .sa-table.is-dated .sa-own { width: 100%; max-width: 0; min-width: 104px; overflow-wrap: anywhere; text-align: start; white-space: normal; }
+.sa-table.is-dated .sa-own.is-short { max-width: none; min-width: 0; white-space: nowrap; }
+.sa-wide .is-nothing { color: var(--tu-muted); }
+/* A row that opens, like those of a list. */
+.sa-wide .can-open { cursor: pointer; }
+.sa-open { display: inline; margin: 0; padding: 0; border: 0; background: none; text-align: start; overflow-wrap: anywhere; cursor: pointer; appearance: none; }
+.sa-open > .tu-chevron { display: inline-block; margin-inline: 6px 0; vertical-align: 1px; opacity: 0.45; }
+.sa-wide .can-open:hover > :is(th, td) { background: var(--sa-row); }
+.sa-wide .can-open:hover > :first-child { border-start-start-radius: 7px; border-end-start-radius: 7px; box-shadow: var(--sa-out) 0 0 var(--sa-row); }
+.sa-wide .can-open:hover > :first-child::after { background: none; }
+.sa-wide .can-open:hover > :last-child { border-start-end-radius: 7px; border-end-end-radius: 7px; box-shadow: calc(-1 * var(--sa-out)) 0 0 var(--sa-row); }
+/* What stands open, the bars and "Show all" are as wide as what is seen of the table, not as the table. */
+.sa-below > td > *, .sa-wide .sa-bar .tu-bar, .sa-wide td > .tu-link { position: sticky; inset-inline-start: 0; }
+.sa-wide td > .tu-link { inset-inline-start: -2px; }
+.sa-below > td > *, .sa-wide .sa-bar .tu-bar { width: 100cqw; }
+.sa-below > td > * { padding-block: 2px 12px; padding-inline: 12px var(--sa-side); }
+/* Numbers are compared digit by digit, so in a Hebrew table too they end at the right of their column, below its head. */
+[dir='rtl'] .sa-wide tr > :not(:first-child, .sa-own) { text-align: right; }

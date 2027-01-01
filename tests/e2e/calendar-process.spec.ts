@@ -67,11 +67,10 @@ test('Cancel asks the calendar script to close its browser, and the next sync st
   await expect(sync.run()).rejects.toThrow('already running')
   expect(await sync.cancel()).toBe(true)
   expect(await first).toBe('Meeting sync cancelled.')
-  // Its browser is still closing. A second one with the same profile would fail.
-  await expect(sync.run()).rejects.toThrow('already running')
-  await expect.poll(async () => (await sync.said()).at(-1), { timeout: 4000 }).toBe('closed')
+  // Its browser is still closing. A second one with the same profile would fail, so the next sync waits for its end.
   sync.set({ FINISH: '1' })
-  await expect.poll(() => sync.run().then(() => 'finished', (error: Error) => error.message)).toBe('finished')
+  expect(await sync.run().then(() => 'finished', (error: Error) => error.message)).toBe('finished')
+  expect(await sync.said()).toEqual([expect.stringMatching(/^started /), 'closed', expect.stringMatching(/^started /)])
   expect(await sync.cancel()).toBe(false)
 })
 

@@ -52,6 +52,7 @@ logs/
 
 # Credentials (DO NOT COMMIT)
 credentials.json
+client_secret*.json
 secrets.json
 local-secrets-export.json
 *.pem

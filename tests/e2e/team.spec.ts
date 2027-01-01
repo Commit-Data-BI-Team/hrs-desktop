@@ -2,9 +2,10 @@ import { expect, test } from '@playwright/test'
 import type { ElectronApplication, Page } from 'playwright'
 import { expectRows } from './row-look'
 import { change, defaultWork, exportedRows, exportedScope, people, profiles, retail, server, withTeam } from './team-app'
+import { hiddenTest } from './hidden-screens'
 
 // The Team screen in the running app, with an invented team on Wed 23 Dec 2026 (see team-app.ts).
-const TABS = ['Log', 'Team', 'My month', 'Sprint', 'Settings']
+const TABS = ['Log', 'Botti', 'Team', 'My month', 'Settings']
 const tab = (page: Page, name: string) => page.getByRole(TABS.includes(name) ? 'tab' : 'button', { name, exact: true }).first().click()
 const openTeam = (page: Page) => tab(page, 'Team')
 const person = (page: Page, name: string) => page.locator('.team-person').filter({ has: page.getByRole('button', { name: new RegExp(`^${name}`) }) })
@@ -59,7 +60,7 @@ test('People: missing days are the same with every filter, a holiday and today a
 
     // Another tab changes nothing here, and coming back asks HRS for nobody again.
     await head(page, 'Omer Katz').click()
-    await tab(page, 'My month')
+    await tab(page, 'Settings')
     await tab(page, 'Log')
     await openTeam(page)
     await expect(head(page, 'Omer Katz')).toHaveAttribute('aria-expanded', 'true')
@@ -297,15 +298,18 @@ test('Projects, the filter and an export that holds exactly what the filter show
     expect(new Set((await saveExport(page, app)).map(row => row.customer))).toEqual(new Set(['Orchid Bank']))
     expect(await exportedScope(app)).toMatchObject({ scope: 'Customer', customer: 'Orchid Bank', employees: 3 })
     await tab(page, 'Clear filter')
+  }, { work })
+})
 
-    // From My month a manager exports his own rows only.
+hiddenTest('from My month a manager exports his own rows only', async () => {
+  await withTeam(async (page, app) => {
     await tab(page, 'My month')
     await page.getByRole('button', { name: /^Export/ }).first().click()
     const mine = await saveExport(page, app)
     expect(new Set(mine.map(row => row.employee))).toHaveProperty('size', 1)
     expect(mine).toHaveLength(15)
     expect(mine[0]).toMatchObject({ date: '2026-12-01', customer: 'Commit', project: 'Management', from: '09:00', to: '18:00', comment: 'Planning' })
-  }, { work })
+  })
 })
 
 test('a late answer for another month neither replaces this month nor leaves it loading, and a half loaded month cannot be exported', async () => {
@@ -509,7 +513,7 @@ test('Caps running out and What if: exact dates, recalculated while typing, noth
 
     // A failed read is said and retried; it is never shown as an unused cap.
     await change(app, { usageFail: true })
-    await tab(page, 'My month')
+    await tab(page, 'Settings')
     await page.clock.setFixedTime(new Date('2026-12-23T08:06:00Z'))
     await openTeam(page)
     await expect.poll(async () => (await server<string[]>(app, 'usageCalls')).length).toBeGreaterThan(4)
@@ -537,9 +541,9 @@ test('when the manager role is taken away, Team closes at once, also while it is
   })
 })
 
-test('a regular employee has no Team, asks for nobody\'s hours, and still exports colleagues on shared projects', async () => {
+hiddenTest('a regular employee has no Team, asks for nobody\'s hours, and still exports colleagues on shared projects', async () => {
   await withTeam(async (page, app) => {
-    await expect(page.getByRole('tab', { name: 'My month', exact: true })).toBeVisible()
+    await expect(page.getByRole('tab', { name: 'Log', exact: true })).toBeVisible()
     await expect(page.getByRole('tab', { name: 'Team', exact: true })).toHaveCount(0)
     await expect(page.locator('.team')).toHaveCount(0)
     await tab(page, 'My month')

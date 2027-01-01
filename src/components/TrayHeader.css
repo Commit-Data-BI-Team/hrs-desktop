@@ -20,9 +20,9 @@ body.tray-mode .tray-header { background: var(--tu-ground); }
 .tray-top-tabs [role='tab']:hover { background: var(--tu-hover); color: var(--ink); }
 .tray-top-tabs [role='tab'][aria-selected='true'] { background: none; color: var(--tu-accent); }
 
-/* News above a screen, between the arrow of the month and close. It is text and lets every press through. */
+/* News above a screen, between the arrow of the month and close, also where few tabs are wide. It is text and lets every press through. */
 .tray-update-note {
-  position: absolute; left: 50%; bottom: calc(100% + 6px); display: flex; align-items: center; gap: 5px; transform: translateX(-50%);
+  position: absolute; left: max(50%, 100% - 31px); bottom: calc(100% + 6px); display: flex; align-items: center; gap: 5px; transform: translateX(-50%);
   color: var(--ink); font-size: 11px; line-height: 16px; white-space: nowrap; pointer-events: none;
 }
 .tray-update-note > .tu-dot { width: 6px; height: 6px; }

@@ -29,7 +29,7 @@ export type MonthLoader = {
   want: (months: string[], token: string | null, made?: Made, open?: boolean) => void
   /** Nothing more is asked for until the next want(). */
   pause: () => void
-  /** Asks again for every month that failed or has no holidays. */
+  /** Asks again for every month that failed, or has no holidays or not all customers. */
   retry: () => void
   /** Somebody opened the screen or came back to it: what failed or is old has to be read again. */
   renew: () => void
@@ -62,6 +62,7 @@ export function cleanMonth(value: unknown, month: string): InsightMonth | null {
     days: Array.isArray(data.days) ? data.days : [],
     holidays: Array.isArray(data.holidays) ? data.holidays : [],
     holidaysKnown: data.holidaysKnown !== false && Array.isArray(data.holidays),
+    ...(data.namesKnown === false ? { namesKnown: false } : {}),
     rows: data.rows.filter(row => row && typeof row.date === 'string' && row.date.startsWith(`${month}-`) && Number.isFinite(row.minutes) && row.minutes > 0),
     calendar: data.calendar === true,
     reported: Array.isArray(data.reported) ? data.reported : undefined,
@@ -86,7 +87,7 @@ async function fetchMonth(load: (month: string) => Promise<unknown>, month: stri
 
 /** Nothing about this month has changed since it was read, and that is not long ago. */
 export const isFresh = (entry: MonthEntry, made: string | null, token: string | null) =>
-  entry.state === 'ready' && !entry.failed && entry.data.holidaysKnown && made !== null && entry.made === made &&
+  entry.state === 'ready' && !entry.failed && entry.data.holidaysKnown && entry.data.namesKnown !== false && made !== null && entry.made === made &&
   (token === null || entry.data.token === token) && Date.now() - entry.at < MAX_AGE_MS
 
 export function createMonthLoader(
@@ -154,8 +155,8 @@ export function createMonthLoader(
     }
     if (those.length) show()
   }
-  /** Without anything, with numbers from before the last try, or without its holidays. */
-  const incomplete = (entry: MonthEntry) => entry.state === 'error' || entry.failed || entry.data.holidaysKnown === false
+  /** Without anything, with numbers from before the last try, or without its holidays or some of its customers. */
+  const incomplete = (entry: MonthEntry) => entry.state === 'error' || entry.failed || entry.data.holidaysKnown === false || entry.data.namesKnown === false
   return {
     want(months, nextToken, nextMade = made, nextOpen = true) {
       if (!live) return

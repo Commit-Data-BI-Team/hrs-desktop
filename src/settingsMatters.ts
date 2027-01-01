@@ -1,36 +1,25 @@
 import dayjs from 'dayjs'
 
-// What needs the user, for the top of Settings: the most urgent first. Pure, so every case can be tested.
-
-/** Something that HRS has and another service does not have yet. `date` is YYYY-MM-DD, of a 'month' YYYY-MM. */
-export type Waiting = {
-  /** 'check': HRS may have saved the day. 'copy': the team data lacks it. 'month': an old one, saved without a name. */
-  kind: 'check' | 'copy' | 'edit' | 'deletion' | 'month'
-  date: string
-  /** Of an 'edit': the Jira worklog that has to change, and its issue. */
-  key?: string
-  issue?: string
-}
+// The accounts that need the user, and the update, for the top of Settings: the most urgent first. Pure, so every case can be tested.
 
 export type UpdatePhase = 'disabled' | 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'error'
 
 export type SettingsFacts = {
-  /** YYYY-MM-DD */
-  today: string
   calendar: { connected: boolean; /** Of the last sync. */ error: string | null; /** Another password was saved since. */ renewed: boolean }
   team: {
     connected: boolean
     /** The account has an HRS employee number. */
     numbered: boolean
-    /** Somebody else is signed in to HRS than to the team data. */
+    /** Somebody else is signed in to HRS than to Supabase. */
     foreign: boolean
     /** The last question who is signed in had no answer. */
     unread: boolean
+    /** HRS did not say that it is the same person. */
+    unconfirmed: boolean
   }
   /** `refused`: Jira does not accept the token. `problem`: why it did not answer the last question. */
   jira: { refused: boolean; problem?: string | null }
   update: { state: UpdatePhase; version?: string | null; /** Only the full installer can bring it. */ manual: boolean }
-  waiting: Waiting[]
 }
 
 export type Matter = {
@@ -42,8 +31,7 @@ export type Matter = {
   /** Where it stands: a matter that comes later is put in by this. */
   rank: string
   /** Why an account is here. It decides what stands below its row. */
-  why?: 'password' | 'user' | 'token' | 'number' | 'foreign' | 'unread'
-  waiting?: Waiting
+  why?: 'password' | 'user' | 'token' | 'number' | 'foreign' | 'unread' | 'same'
   /** It was solved while Settings was open. */
   done?: boolean
 }
@@ -58,40 +46,25 @@ const CALENDAR: [RegExp, string, 'password' | 'user'][] = [
 export const dayName = (date: string, today: string) =>
   dayjs(date).format(date.slice(0, 4) === today.slice(0, 4) ? 'ddd D MMM' : 'D MMM YYYY')
 
-const WAITING: Record<Waiting['kind'], (item: Waiting) => string> = {
-  check: () => 'Not sure HRS saved it',
-  copy: () => 'Not in team data yet',
-  edit: item => `${item.issue} not changed in Jira yet`,
-  deletion: () => 'Deletion not confirmed',
-  month: () => 'Not copied under your name'
-}
-const ORDER = Object.keys(WAITING)
 /** Jira knows the person and does not let them in. Another token would not change that. */
 export const noAccess = (problem: string) => /\bJIRA 403\b/.test(problem)
 
-export function mattersOnTop({ today, calendar, team, jira, update, waiting }: SettingsFacts): Matter[] {
+export function mattersOnTop({ calendar, team, jira, update }: SettingsFacts): Matter[] {
   const found: Matter[] = []
   if (team.foreign) {
-    found.push({ id: 'team', tone: 'bad', name: 'Team data', text: 'Belongs to somebody else', rank: '1 team', why: 'foreign' })
+    found.push({ id: 'team', tone: 'bad', name: 'Supabase', text: 'Belongs to somebody else', rank: '1 team', why: 'foreign' })
   } else if (team.unread) {
-    found.push({ id: 'team', tone: 'warn', name: 'Team data', text: 'Could not be reached', rank: '4 team', why: 'unread' })
+    found.push({ id: 'team', tone: 'warn', name: 'Supabase', text: 'Could not be reached', rank: '4 team', why: 'unread' })
   } else if (team.connected && !team.numbered) {
-    found.push({ id: 'team', tone: 'warn', name: 'Team data', text: 'No employee number yet', rank: '4 team', why: 'number' })
+    found.push({ id: 'team', tone: 'warn', name: 'Supabase', text: 'No employee number yet', rank: '4 team', why: 'number' })
+  } else if (team.connected && team.unconfirmed) {
+    found.push({ id: 'team', tone: 'warn', name: 'Supabase', text: 'Is this your account?', rank: '4 team', why: 'same' })
   }
   const refused = calendar.connected && !calendar.renewed && CALENDAR.find(([pattern]) => pattern.test(calendar.error ?? ''))
   if (refused) found.push({ id: 'calendar', tone: 'bad', name: 'Calendar', text: refused[1], rank: '2 calendar', why: refused[2] })
   if (jira.refused) found.push({ id: 'jira', tone: 'bad', name: 'Jira', text: 'Could not sign in', rank: '3 jira', why: 'token' })
   else if (jira.problem) {
     found.push({ id: 'jira', tone: 'warn', name: 'Jira', text: noAccess(jira.problem) ? 'Refused this account' : 'Could not be reached', rank: '4 jira', why: 'unread' })
-  }
-  for (const item of waiting) {
-    const id = [item.kind, item.date, item.key].filter(Boolean).join(' ')
-    // A day can wait twice, from before and after the account got its employee number. One press sends it.
-    if (found.some(matter => matter.id === id)) continue
-    found.push({
-      id, tone: 'warn', text: WAITING[item.kind](item), rank: `5 ${item.date} ${ORDER.indexOf(item.kind)} ${id}`, waiting: item,
-      name: item.kind === 'month' ? dayjs(`${item.date}-01`).format('MMM YYYY') : dayName(item.date, today)
-    })
   }
   // A check that failed has no version. It is said beside the version of this app, because nothing waits for the user.
   const news = update.manual || ['available', 'downloading', 'ready'].includes(update.state) || (update.state === 'checking' && Boolean(update.version))

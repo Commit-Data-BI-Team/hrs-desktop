@@ -1,0 +1,22 @@
+/* The reports behind a number: the day, what was done and the hours, in three columns that all of them share. */
+.br { display: grid; grid-template-columns: max-content minmax(0, 1fr) auto; column-gap: 12px; min-width: 0; line-height: 1.45; }
+.br > * { grid-column: 1 / -1; }
+.br > ul, .br li, .br-report { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; min-width: 0; }
+.br-report { width: calc(100% + 12px); margin: 0 -6px; padding: 5px 6px; border: 0; border-radius: 7px; background: none; text-align: start; appearance: none; }
+button.br-report { cursor: pointer; }
+button.br-report:hover { background: var(--tu-hover); }
+.br-report > .tu-num { justify-self: end; }
+.br-day { justify-self: start; color: var(--tu-muted); white-space: nowrap; }
+/* Reports of the same day stand below its first one. */
+.br-again { opacity: 0; }
+/* A comment stands at the edge where the page begins, whatever its language is. */
+.br-what { display: -webkit-box; justify-self: start; min-width: 0; max-width: 100%; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.br-where { grid-column: 2 / 3; min-width: 0; color: var(--tu-muted); font-size: 11px; overflow-wrap: anywhere; }
+.br-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; margin-bottom: 2px; }
+.br-top > h4 { font-weight: 600; }
+.br-top > .tu-icon { margin-inline-end: -7px; }
+:where(.br) > .tu-link { margin-block: 2px; }
+.br-sum { display: flex; justify-content: space-between; gap: 12px; margin-top: 4px; padding-top: 7px; border-top: 1px solid var(--tu-line); font-weight: 600; }
+@media (prefers-reduced-motion: no-preference) {
+  .br, .br li.is-more { animation: tu-fade 240ms var(--tu-ease); }
+}

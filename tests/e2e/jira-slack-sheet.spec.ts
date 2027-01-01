@@ -75,6 +75,8 @@ test('the main button names where the update goes, and after a half-failed sendi
     await send(page).click()
     // What went wrong is said in words, without the code of the service.
     await expect(sheet(page).getByRole('alert')).toHaveText('Slack message not confirmed. The Slack app is not in this channel. Invite it there first.')
+    // It stands below the button, and comes into view by itself.
+    await expect(sheet(page).getByRole('alert')).toBeInViewport({ ratio: 1 })
     await expect(sheet(page).getByText('Jira comment posted.')).toBeVisible()
     await expect(sheet(page).getByRole('textbox', { name: 'Update' })).toHaveValue('The new page is online.')
     await expect(send(page)).toHaveText('Send to Slack')
@@ -398,7 +400,7 @@ test('the sheet takes the focus and gives it back, and what was written there wa
     await expect(sheet(page).locator(':focus')).toHaveCount(1)
 
     await text.fill('Half written')
-    await page.getByRole('tab', { name: 'My month', exact: true }).click()
+    await page.getByRole('tab', { name: 'Botti', exact: true }).click()
     await expect(sheet(page)).toHaveCount(0)
     await page.getByRole('tab', { name: 'Log', exact: true }).click()
     await expect(text).toHaveValue('Half written')

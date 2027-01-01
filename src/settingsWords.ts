@@ -1,9 +1,11 @@
 import { isSignedOut, signedOutText } from './hrsErrors'
 import { jiraRefusal } from './integrationEditor'
+import type { PendingJiraEdit } from './jiraLinks'
 import { messageOf } from './loads'
 import { noAccess } from './settingsMatters'
-import { TEAM_DATA_AWAY } from './reportProfile'
+import { CONFIRM_REPORT_ACCOUNT, TEAM_DATA_AWAY, WRONG_REPORT_ACCOUNT } from './reportProfile'
 import { isWeb } from './shell'
+import { refused, type Service } from './waiting'
 
 // The answers of the services in the words of the Settings screen. Pure, so every one can be tested.
 
@@ -21,10 +23,9 @@ const KNOWN: [RegExp, string][] = [
   [/HRS (?:session|sign-in) (?:or reports )?changed/i, 'The HRS sign-in changed in the meantime. Try again.'],
   [/HRS returned \d+|HRS is not available|could not reach HRS/i, 'HRS is not available at the moment. Try again later.'],
   [/this day changed in HRS|the HRS day has changed|review the changed day/i, 'HRS has changed this day. Look at it on Log, then try again.'],
-  [/^(This day has changed since the deletion\. .*)$/, '$1'],
   [/delete the same reports again|legacy Jira link/i, 'This deletion did not get through. Open the day on Log and delete the same reports again.'],
-  // Team data
-  [/the team data does not answer\./i, TEAM_DATA_AWAY],
+  // Supabase
+  [/supabase does not answer\./i, TEAM_DATA_AWAY],
   [/^Partial report:/, 'The list did not arrive completely. Try again.'],
   [/invalid login credentials/i, 'The e-mail or the password is not right.'],
   [/already (?:been )?registered|user already exists/i, 'There is already an account with this e-mail. Sign in instead.'],
@@ -36,7 +37,8 @@ const KNOWN: [RegExp, string][] = [
   [/signups? (?:not allowed|(?:is )?disabled)/i, 'New accounts are switched off. Ask an administrator for one.'],
   [/account or its employee/i, 'The account or its employee number changed. Refresh it, then try again.'],
   [/no valid employee ID/i, 'Your account has no employee number yet. Ask an administrator to add it. Do not log the hours again.'],
-  [/account does not match/i, 'Somebody else is signed in to HRS than to the team data. Sign in with your own account here.'],
+  [/confirm the current HRS account/i, 'Confirm in Settings that this is your account.'],
+  [/account does not match/i, 'Somebody else is signed in to HRS than to Supabase. Sign in with your own account here.'],
   [/did not answer for this day yet/i, 'HRS did not answer, so nothing was copied yet. Try again in a moment.'],
   [/different set of reports/i, 'HRS has other reports for this day than you saved. Look at the day on Log first.'],
   [/did not confirm every report/i, 'Not every report arrived. Copy them again. Do not log the hours again.'],
@@ -46,8 +48,8 @@ const KNOWN: [RegExp, string][] = [
   [/duplicate keys in|ownership review required/i, 'It is not clear whose reports these are, so nothing was copied. Ask an administrator.'],
   [/no profile for the signed-in/i, 'Your account is not set up yet. Ask an administrator to add it.'],
   [/original supabase account/i, 'This day belongs to another account. Sign in to that one first.'],
-  [/supabase account changed/i, 'Somebody else is signed in to the team data now. Check the account, then try again.'],
-  [/sign in to supabase|supabase auth(?:entication)?\b/i, 'Sign in to the team data first.'],
+  [/supabase account changed/i, 'Somebody else is signed in to Supabase now. Check the account, then try again.'],
+  [/sign in to supabase|supabase auth(?:entication)?\b/i, 'Sign in to Supabase first.'],
   // Jira
   [/jira credentials are invalid/i, 'Jira did not accept this e-mail and token. Check the e-mail or create a new token.'],
   [/jira session expired|JIRA_AUTH_REQUIRED/i, 'Jira ended the sign-in. Create a new token and connect again.'],
@@ -68,40 +70,74 @@ const KNOWN: [RegExp, string][] = [
 ]
 const OFFLINE = /there is no connection(?! to )|fetch failed|failed to fetch|\bnetwork\b|\b(?:ENOTFOUND|ECONN\w+|ETIMEDOUT|EAI_AGAIN)\b|\bERR_[A-Z_]+|socket hang up/i
 const SLOW = /timed? ?out/i
-/** Later it can work, so nobody has to give up. */
-export const passing = (error: string) => OFFLINE.test(error) || SLOW.test(error) || isSignedOut(error) ||
-  /\b(?:JIRA (?:429|5\d\d)|HRS (?:returned|is not available|did not answer|ended))\b/.test(error)
-/** A deletion that stopped on its way: how far it came. The reason stands behind it. */
-const STOPPED = /^Deleted in HRS.*?Retry in Settings\. /
+/** The service that cannot help right now, whatever it is asked, or null. An answer that names nobody is the one of `asked`. */
+export const away = (error: unknown, asked: Service): Service | null => {
+  const text = messageOf(error)
+  return text.includes(TEAM_DATA_AWAY) ? 'Supabase'
+    : /\bJIRA(?: (?:429|5\d\d)|_AUTH_REQUIRED|_REQUEST_TIMEOUT)\b/.test(text) ? 'Jira'
+    : isSignedOut(text) || /\bHRS (?:returned|is not available|did not answer|ended)\b/.test(text) ? 'HRS'
+    : OFFLINE.test(text) || SLOW.test(text) ? asked : null
+}
+/** A deletion that HRS confirmed and that stopped on its way after that. The reason stands behind it. */
+const STOPPED = /^Deleted in HRS.*?(?:deletions confirmed|yet for [\d-]+)\. /
 /** Written for people: a whole sentence without codes, addresses or JSON. */
 const readable = (text: string) => /^[A-Z"“][^{}<>_\\]*[.!?]$/.test(text) && /\s/.test(text) && !/:\/\/|\b[A-Za-z]*Error\b|\b[45]\d\d\b/.test(text)
 
-const parts = (text: string) => text.split(/(?<=[.!?]) /)
-/** HRS has something that another service does not have yet: why, and where it is sent again. What the reason says about trying again would stand there twice. */
-const notYet = (what: string, reason: string, service: string, then = reason.includes(TEAM_DATA_AWAY) ? 'It is copied by itself later.' : 'Send it again in Settings.') =>
-  [what, ...parts(plainAnswer(reason, service)).filter(part => !/^(?:Try again|Copy|Do not log)\b/.test(part)), then].filter(Boolean).join(' ')
-export const notInTeamData = (reason: string) => notYet('Not in the team data yet.', reason, 'the team data')
-/** `when`: the reports that have no worklog on this issue yet. */
-export const notInJira = (issue: string, reason: string, when: string[] = []) =>
-  notYet(`Not in Jira ${issue} yet${when.length ? ': ' + when.join(', ') : ''}.`, reason, 'Jira')
+/** HRS has it, and the app brings it to Supabase by itself. When somebody has to do something first, this says what. */
+export const supabaseLater = (reason: string) =>
+  /sign in to supabase/i.test(reason) ? 'Supabase gets it once it is connected in Settings.'
+    : reason.includes(CONFIRM_REPORT_ACCOUNT) ? 'Supabase gets it once you confirm your account in Settings.'
+    : reason.includes(WRONG_REPORT_ACCOUNT) ? 'Supabase gets it once your own account is connected in Settings.'
+    : /no valid employee ID|no profile for the signed-in/i.test(reason) ? 'Supabase gets it once an administrator links your account.'
+    : /duplicate keys in|ownership review required/i.test(reason) ? 'Supabase does not take it yet. Ask an administrator.'
+    : 'Supabase gets it later.'
+/** The same for Jira. What Jira refuses is not tried again, so Jira stays as it is. `when`: the reports it is about. */
+export const jiraLater = (issue: string, reason: string, when: string[] = []) =>
+  refused(reason) ? `Jira ${issue} stays as it is${when.length ? ` for ${when.join(', ')}` : ''}. ${plainAnswer(reason, 'Jira')}`
+    : /JIRA_AUTH_REQUIRED|jira session expired|connect jira/i.test(reason) ? 'Jira gets it once it is connected again in Settings.' : 'Jira gets it later.'
+/** What Jira has after it refused a change for good. A report that moved has two work items, and how far it came tells where its hours are. */
+export function jiraRefused({ issueKey, worklogId, move }: Pick<PendingJiraEdit, 'issueKey' | 'worklogId' | 'move'>, reason: string, when: string[] = []) {
+  const why = plainAnswer(reason, 'Jira'), days = when.length ? ` for ${when.join(', ')}` : ''
+  const changed = /\bJIRA_REPORT_CHANGED\b/.test(reason)
+  if (move?.issue && (changed || /\bJIRA_HAS_HOURS\b/.test(reason))) {
+    const two = !worklogId.startsWith('new:') && (move.step === 'delete' || move.step === 'deleting')
+    // Nobody looked at Jira for a report that was changed. After a lost answer either of them can have the hours.
+    return (changed ? `Jira ${move.issue} may not have the right hours${days}, because this report was changed in HRS since.`
+      : `Jira ${move.issue} already has hours${days} that may be this report, so nothing was added.`) +
+      (two ? ` Jira ${issueKey} ${changed && move.step === 'deleting' ? 'may still have them' : 'stays as it is'}. Look at both in Jira yourself.` : ' Look there yourself.')
+  }
+  if (!move?.issue || worklogId.startsWith('new:')) return jiraLater(issueKey, reason, when)
+  if (move.step === 'add' || move.step === 'adding')
+    return `Jira ${issueKey} no longer has these hours${days}, and Jira ${move.issue} did not take them. ${why} Add them in Jira yourself.`
+  if (move.copy === 'there') return `Jira ${move.issue} has these hours now${days}. Jira ${issueKey} may still have them, too. ${why}`
+  if (move.copy === 'kept') return `Jira ${issueKey} stays as it is${days}, because these hours cannot be deleted there. ${why}`
+  if (move.copy === 'sent' || move.copy === 'back') return `Jira ${issueKey} stays as it is${days}. Jira ${move.issue} may have these hours, too. ${why}`
+  return move.copy ? `Jira ${issueKey} stays as it is${days}, because Jira ${move.issue} did not take the hours. ${why}` : jiraLater(issueKey, reason, when)
+}
 
-/** Why a deletion did not happen, or how far it came. `day` stands in "Press Check for Sun 8 Nov in Settings." */
-export function notDeleted(error: string, day: string): string {
-  const text = messageOf(error), check = `Press Check for ${day} in Settings.`
-  const more = /^(Nothing more was deleted, [^.]*\.) (.+)$/s.exec(text)
-  if (more) return `${more[1]} ${notDeleted(more[2], day).replace(/^Deleted/, 'It is deleted')}`
-  if (STOPPED.test(text)) return notYet('', text, 'HRS', check)
+/** Why a deletion did not happen, or what is still on its way. */
+export function notDeleted(error: string): string {
+  const text = messageOf(error)
+  const more = /^Nothing more was deleted, [^.]*\. (.+)$/s.exec(text)
+  const last = more && STOPPED.exec(more[1])?.[0]
+  if (last) return `Nothing was deleted. The last deletion of this day is still on its way. ${plainAnswer(more[1].slice(last.length), /Jira deletion/.test(last) ? 'Jira' : 'Supabase')}`
+  if (more) return `Nothing more was deleted. ${notDeleted(more[1])}`
+  const stopped = STOPPED.exec(text)?.[0]
+  if (stopped) {
+    const reason = text.slice(stopped.length)
+    return `Deleted in HRS. ${/Jira deletion not confirmed/.test(stopped) ? jiraLater('', reason) : supabaseLater(reason)}`
+  }
   // HRS replaces the whole day, so it did all of it or nothing.
   if (/^HRS deletion not confirmed/.test(text)) return 'HRS did not answer, so it is not clear yet whether this was deleted. This is checked by itself.'
   if (/HRS_DIFFERENT/.test(text)) return 'HRS has other hours for this day now. Look at them, then delete again.'
   const kept = /HRS_NOT_SAVED: (.*?) The day is as it was\./s.exec(text)
   if (kept) return `${kept[1]} Nothing was deleted. Try again.`
-  const refused = /HRS (?:rejected the save(?: \(\d+\))?|did not accept the report\. Nothing was saved)\.\s*(.*)$/s.exec(text)
-  if (refused) return `HRS refused the deletion. Nothing was deleted. ${refused[1]}`.trim()
+  const refusal = /HRS (?:rejected the save(?: \(\d+\))?|did not accept the report\. Nothing was saved)\.\s*(.*)$/s.exec(text)
+  if (refusal) return `HRS refused the deletion. Nothing was deleted. ${refusal[1]}`.trim()
   // In Settings these are about the copy, or they lead to the day. Here the day stands in front of the person.
   const why = /^HRS_DAY_CHANGED/.test(text) ? text.replace(/^HRS_DAY_CHANGED: /, '') : plainAnswer(text.replace(/^Nothing was deleted\. (?=.)/, ''), 'HRS')
   if (/nothing was deleted/i.test(why)) return why
-  const [first, ...rest] = parts(why)
+  const [first, ...rest] = why.split(/(?<=[.!?]) /)
   // A deletion that an old version began had Jira before HRS.
   return [first, /\b[1-9]\d* Jira deletions? /.test(text) ? 'Nothing was deleted in HRS.' : 'Nothing was deleted.', ...rest].join(' ')
 }
@@ -116,11 +152,6 @@ export const jiraAway = (problem: string) => noAccess(problem)
 export function plainAnswer(error: string | null | undefined, service: string): string {
   if (!error) return ''
   let text = signedOutText(messageOf(error)).replace(/\s+/g, ' ')
-  const stopped = STOPPED.exec(text)?.[0]
-  if (stopped) {
-    const where = /Jira deletion not confirmed/.test(stopped) ? 'Jira' : 'the team data'
-    return `Deleted in HRS, but not in ${where} yet. ${plainAnswer(text.slice(stopped.length), where)}`
-  }
   for (const [pattern, words] of KNOWN) {
     const match = pattern.exec(text)
     if (match) return words.replace('$1', match[1] ?? '')

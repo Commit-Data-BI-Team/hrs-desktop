@@ -184,6 +184,13 @@ export function aliasedRoutes(routes: Route[], items: AliasBook['items']): Route
   })
 }
 
+/** The names that customers were given on this computer: a sentence can say them, too. */
+export const ownNames = (routes: Route[], nameOf: (customer: string) => string | undefined): AliasBook['items'] =>
+  [...new Set(routes.map(route => route.customerName))].flatMap(customer => {
+    const alias = nameOf(customer)?.trim()
+    return alias && alias !== customer ? [{ alias, customer }] : []
+  })
+
 /** Nicknames that another place of the same person has learned. Each comes once: after that it can be changed or forgotten here. */
 function bring(scope: string, known: Items): void {
   const items = read(scope), place = BROUGHT + encodeURIComponent(scope)

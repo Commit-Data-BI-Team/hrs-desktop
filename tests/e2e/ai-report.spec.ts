@@ -3,6 +3,7 @@ import dayjs from 'dayjs'
 import type { AiAnswer, AiState, Step, StepEdit, StepRow } from '../../src/ai/contract'
 import { onPhone, phoneTest } from './phone-look'
 import { button, days, lastMonth, opener, pickDay, row, run, smart, tab, type Ctx } from './saving-app'
+import { niceDate } from '../../src/niceDates'
 
 // Smart Log with an engine. The engine is invented: it answers what the test says, and everything it was told is kept.
 test.setTimeout(150_000)
@@ -66,7 +67,7 @@ async function start(page: Page, date = days[0]) {
   await lastMonth(page)
   await pickDay(page, date)
 }
-const nice = (date: string) => dayjs(date).format('ddd D MMM')
+const nice = (date: string) => niceDate(dayjs(date).format('YYYY-MM-DD'))
 
 test('a sentence goes to the engine with the facts, and its rows are reviewed and logged as every other list', async () => withEngine({ held: { [days[1]]: [row(103, '09:00', '18:00', 'Numbers')] } }, async ({ page, next, told, hours }) => {
   await start(page)
@@ -299,7 +300,7 @@ test('reports are only deleted after the question of today, once for a day', asy
   await next(both, both)
   await tell(page, 'delete Northwind and Acme on Sunday')
   await expect.poll(() => page.evaluate(() => (window as any).asked.map((text: string) => text.replace(/[\u2066-\u2069]/g, '')))).toEqual([
-    `Delete these 2 reports of ${nice(days[0])} from HRS and the team data? Jira worklogs that belong to them are deleted, too.\n\nNorthwind · Triage · 09:00–12:00\nAcme Labs · Design sync · 15:00–18:00`])
+    `Delete these 2 reports of ${nice(days[0])} from HRS and Supabase? Jira worklogs that belong to them are deleted, too.\n\nNorthwind · Triage · 09:00–12:00\nAcme Labs · Design sync · 15:00–18:00`])
   // No is no.
   expect((await hours())[days[0]]).toHaveLength(3)
   await page.getByRole('dialog').getByRole('button', { name: /Close/ }).first().click()
@@ -463,7 +464,8 @@ async function signedOut({ app, page, set }: Ctx, who: string) {
   await page.waitForTimeout(800)
   return async () => {
     await set({ signedIn: false })
-    await tab(page, 'My month').click()
+    await tab(page, 'Settings').click()
+    await tab(page, 'Log').click()
     await expect(button(page, 'Sign in to HRS')).toBeVisible()
   }
 }

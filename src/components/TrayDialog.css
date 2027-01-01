@@ -39,6 +39,7 @@
 .td-foot > .tu-link:first-child { margin-inline-end: auto; }
 .td-foot > :is(.tu-btn, .tu-go) { width: auto; min-width: 78px; min-height: 32px; padding: 5px 14px; }
 .td-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--tu-gap-field); }
+.td-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: var(--tu-gap-field); }
 /* Help that belongs to the fields right above it. */
 .td > .tu-note { padding-inline: 10px; }
 .td-hint { margin-top: -5px; padding-inline: 10px; color: var(--tu-muted); font-size: 11px; line-height: 1.45; }

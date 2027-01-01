@@ -194,7 +194,7 @@ export function sameTimedDay(a: DayRow[], b: DayRow[]) {
 
 // HRS keeps some tasks with their hours only. It shows them without times or from midnight on, and any save of the day
 // can turn one into the other, so these times say nothing.
-const hoursOnly = (r: DayRow) => durationOnly(r) || (minutes(r.from) === 0 && end(r.to) === minutes(r.hours_HHMM, true))
+export const hoursOnly = (r: DayRow) => durationOnly(r) || (minutes(r.from) === 0 && end(r.to) === minutes(r.hours_HHMM, true))
 const told = (r: DayRow) => JSON.stringify([r.taskId, minutes(r.hours_HHMM, true), (r.comment || '').replace(/\s+/g, ' ').trim(), r.reporting_from || ''])
 /** The same reports, however HRS writes blanks and the times of a task that has only hours. */
 export function sameDay(a: DayRow[], b: DayRow[]) {
@@ -244,7 +244,9 @@ export function resizeReport<T extends DayRow>(row: T, hours: string, comment: s
   const duration = minutes(hours, true)
   if (!duration) throw Error('Enter a positive duration.')
   if (durationOnly(row)) return { ...row, hours_HHMM: hours, comment }
-  return { ...row, hours_HHMM: hours, comment, to: clock(minutes(row.from) + duration) }
+  const end = minutes(row.from) + duration
+  // Midnight is an end in HRS, anything after it is another day.
+  return { ...row, hours_HHMM: hours, comment, to: end === 1440 ? '00:00' : clock(end) }
 }
 export function sameSelection(shown: DayRow[], fresh: DayRow[]) {
   return shown.length === fresh.length && shown.every((row, i) => {

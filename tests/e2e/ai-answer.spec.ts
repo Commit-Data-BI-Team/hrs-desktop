@@ -153,6 +153,10 @@ test('without a sentence the sum stands first, and without rows only the reason'
   await mount({ ...answer, text: '' })
   await expect(box().locator('.tu-big')).toHaveText('107:15')
   await expect(box().getByText('Hours by customer, 1–23 Dec 2026')).toHaveCount(1)
+  // Of a cap it is what is left, and not how large the cap is.
+  const cap = await answerTo('how much of the Payments cap was used this month?'), { head, rows: [first] } = cap.table!, left = first[head.indexOf('Left')]
+  await mount({ ...cap, text: '', table: { ...cap.table!, rows: [first], total: [] } })
+  await expect(box().locator('.tu-big')).toHaveText(/over$/.test(left) ? left : `${left} left`)
   await mount({ ...(await answerTo('how does that compare with November?')), text: '' })
   await expect(box().locator('.tu-big')).toHaveCount(0)
   await expect(box().locator('.sa-text')).toHaveText('Hours for Orchid Bank, 1–23 Dec 2026 and 1–30 Nov 2026')

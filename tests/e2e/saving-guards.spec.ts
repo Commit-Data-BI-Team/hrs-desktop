@@ -1,7 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import dayjs from 'dayjs'
 import { niceDate } from '../../src/niceDates'
-import { dayName } from '../../src/settingsMatters'
 import { button, chooseTask, day, days, lastMonth, opener, pickDay, preview, row, run, smart, tab } from './saving-app'
 
 // Hours are never doubled, lost or tied to the wrong task when two things happen at once: a list that waited while its days
@@ -248,40 +246,133 @@ test('Delete beside a running list is refused with a sentence and works a moment
   expect(days.map(date => now[date].length)).toEqual([1, 1, 1, 1, 0])
 }))
 
-test('a worklog that Jira refused for a new report is sent once from Settings', async () => run({ shared: [{}], jiraFail: [days[0]] }, async ({ page, get, set }) => {
+test('an account that HRS does not name is asked about once, and Settings keeps the question until it is answered', async () => run({}, async ({ app, page, get }) => {
+  await app.evaluate(({ ipcMain }) => {
+    let same = false
+    ipcMain.removeHandler('supabase:prepareReportSync')
+    ipcMain.handle('supabase:prepareReportSync', (_event, asked) => {
+      if (!same && !asked.confirmAccount) throw Error('Confirm the current HRS account in Settings before syncing.')
+      same = true
+      return 'snapshot'
+    })
+  })
+  await page.reload()
+  await page.evaluate(() => {
+    const asked: string[] = []
+    Object.assign(window, { asked, confirm: (text: string) => { asked.push(text); return false } })
+    return window.hrs.setTrayPinned(true)
+  })
+  await lastMonth(page)
+  const sent = async () => [...new Set((await get()).sync.flatMap((s: any) => s.rows.map((r: any) => r.date)))].filter(date => days.includes(date as string)).sort()
+  for (const date of days.slice(0, 2)) {
+    await preview(page, `Acme 9-12 ${date}, prepared the plan`)
+    await smart(page).getByRole('button', { name: 'Log work', exact: true }).click()
+    await expect(smart(page)).toContainText('Saved in HRS. Supabase gets it once you confirm your account in Settings.', { timeout: 20_000 })
+  }
+  expect(await page.evaluate(() => (window as any).asked)).toEqual([expect.stringContaining('Is your HRS account the one of test@example.invalid, employee 44?')])
+  expect(await sent()).toEqual([])
+  await tab(page, 'Settings').click()
+  await expect(page.locator("[data-row='team']")).toContainText('Is this your account?')
+  await button(page, 'Yes, it is mine: Supabase').click()
+  await expect.poll(sent, { timeout: 20_000 }).toEqual(days.slice(0, 2))
+  await expect(page.locator("[data-row='team']")).not.toContainText('Is this your account?')
+  expect((await get()).posts).toHaveLength(2)
+}))
+
+/** The changes that wait for Jira on this computer. */
+const edits = (page: Page) => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('hrs.jira-edit.v1:')).length)
+
+test('a day that waits for Supabase and cannot be noted is named on Log until it is safe', async () => run({ sbFail: [days[0]] }, async ({ app, page, set }) => {
+  await app.evaluate(({ ipcMain }) => {
+    const name = 'app:setPendingReportSyncMonths', real = (ipcMain as any)._invokeHandlers.get(name)
+    ipcMain.removeHandler(name)
+    ipcMain.handle(name, (...a) => { if ((globalThis as any).fixture.fileBusy) throw Error('EBUSY: resource busy or locked'); return real(...a) })
+  })
+  await set({ fileBusy: true })
+  const keep = `Keep HRS Desktop open until Supabase has the hours of ${niceDate(days[0])}.`, told = page.locator('.log-messages')
+  await lastMonth(page)
+  await preview(page, `Acme Design sync 9-12 ${days[0]}, planned the week`)
+  await smart(page).getByRole('button', { name: 'Log work', exact: true }).click()
+  await expect(smart(page)).toContainText('Saved in HRS. Supabase gets it later.', { timeout: 20_000 })
+  // Smart Log is open, and another save does not take it away. Nobody has to press anything.
+  await expect(told).toHaveText(keep)
+  await preview(page, `Acme Design sync 9-12 ${days[1]}, planned the week`)
+  await smart(page).getByRole('button', { name: 'Log work', exact: true }).click()
+  await expect(smart(page)).toContainText('Report saved', { timeout: 20_000 })
+  await expect(told).toHaveText(keep)
+  await expect(told.getByRole('button')).toHaveCount(0)
+  await button(page, 'Close Smart Log').click()
+  await pickDay(page, days[0])
+  await button(page, 'Edit reports').click()
+  await expect(page.getByRole('dialog').getByRole('alert')).toHaveText(keep)
+  // The file is free again, and Supabase is still away.
+  await set({ fileBusy: false })
+  await expect(page.getByText(keep)).toHaveCount(0, { timeout: 70_000 })
+  expect(await page.evaluate(() => window.hrs.getPendingReportSyncMonths())).toEqual(['fixture-id|44|' + days[0]])
+}))
+
+test('a copy that was running already does not take away the note of a newer save', async () => run({ sbFail: [days[0]] }, async ({ app, page, get, set, hours }) => {
+  // started: how many copies of this day reached Supabase, let: how many of them get an answer.
+  await app.evaluate(({ ipcMain }, date) => {
+    const x = Object.assign((globalThis as any).fixture, { started: 0, let: 99 }), name = 'supabase:syncWorkReports', real = (ipcMain as any)._invokeHandlers.get(name)
+    ipcMain.removeHandler(name)
+    ipcMain.handle(name, async (event, sent) => {
+      const turn = sent.startDate === date ? ++x.started : 0
+      while (turn > x.let) await new Promise(done => setTimeout(done, 50))
+      return real(event, sent)
+    })
+  }, days[0])
+  const save = async (time: string) => {
+    await lastMonth(page)
+    await preview(page, `Acme Design sync ${time} ${days[0]}, planned the week`)
+    await smart(page).getByRole('button', { name: 'Log work', exact: true }).click()
+  }
+  const noted = () => page.evaluate(() => window.hrs.getPendingReportSyncMonths()), key = 'fixture-id|44|' + days[0]
+  await save('9-12')
+  await expect(smart(page)).toContainText('Saved in HRS. Supabase gets it later.', { timeout: 20_000 })
+  await expect.poll(noted).toEqual([key])
+  // The next start copies the day. Before it is done, one more report is saved.
+  await set({ sbFail: [], started: 0, let: 0 })
+  await page.reload()
+  await page.evaluate(() => window.hrs.setTrayPinned(true))
+  await expect.poll(async () => (await get()).started, { timeout: 20_000 }).toBe(1)
+  await save('13-15')
+  await expect.poll(async () => (await hours())[days[0]], { timeout: 20_000 }).toHaveLength(2)
+  await set({ let: 1 })
+  await expect.poll(async () => (await get()).started, { timeout: 20_000 }).toBe(2)
+  expect(await noted()).toEqual([key])
+  await set({ let: 99 })
+  await expect.poll(noted, { timeout: 20_000 }).toEqual([])
+  expect((await get()).sync.at(-1).rows.map((row: any) => row.from)).toEqual(['09:00', '13:00'])
+}))
+
+test('a worklog that did not reach Jira with a new report is sent once by the next start', async () => run({ shared: [{}], jiraFail: [days[0]] }, async ({ page, get, set }) => {
   await lastMonth(page)
   await preview(page, `Acme Launch page 9-12 ${days[0]}, prepared the page`)
   await smart(page).getByRole('button', { name: 'Log work', exact: true }).click()
-  await expect(smart(page)).toContainText('Report saved.Not in Jira DEMO-7 yet. Jira did not accept this. Send it again in Settings.', { timeout: 20_000 })
+  await expect(smart(page)).toContainText('Saved in HRS. Jira gets it later.', { timeout: 20_000 })
   await set({ jiraFail: [] })
-  await button(page, 'Close Smart Log').click()
-  await tab(page, 'Settings').click()
-  const retry = page.getByRole('button', { name: /^Send again: .* not changed in Jira yet$/ })
-  await retry.click()
-  await expect(page.getByText('Sent', { exact: true })).toBeVisible({ timeout: 20_000 })
-  await expect(retry).toHaveCount(0)
+  await page.reload()
+  await expect.poll(() => edits(page), { timeout: 20_000 }).toBe(0)
   const now = await get()
   expect(now.worklogs).toHaveLength(1)
   expect(now.posts).toHaveLength(1)
 }))
 
-test('the worklog of a meeting waits in Settings too, and one that did arrive is not added twice', async () => run({ shared: [{}], jiraFail: [days[0]],
+test('the worklog of a meeting waits as well, and one that did arrive is not added twice', async () => run({ shared: [{}], jiraFail: [days[0]],
   meetings: [meeting(days[0], '14:00', '15:00', 'Weekly status')] }, async ({ page, get, set }) => {
   await lastMonth(page)
   await button(page, 'Sync Meetings').click()
   await button(page, '1 to report').click()
   const dialog = await logMeeting(page, /^Log Weekly status/, /Website revamp/, /Launch page/)
   await dialog.getByRole('button', { name: 'Log meeting', exact: true }).click()
-  await expect(page.locator('.log-messages')).toHaveText(`Meeting saved to HRS. Not in Jira DEMO-7 yet: ${niceDate(days[0])} 14:00. Jira did not accept this. Send it again in Settings.`)
+  await expect(page.locator('.log-messages')).toHaveText('Meeting logged. Jira gets it later.')
   const [{ kind, ...sent }] = (await get()).jira
   expect([kind, sent.issueKey, sent.seconds, sent.comment, sent.started.slice(0, 16)]).toEqual(['add', 'DEMO-7', 3600, 'Weekly status', days[0] + 'T14:00'])
   // Only the answer of Jira was lost.
   await set({ jiraFail: [], worklogs: [{ id: '77', authorId: 'me', ...sent }] })
-  await tab(page, 'Settings').click()
-  const retry = page.getByRole('button', { name: /^Send again: .*, DEMO-7 not changed in Jira yet$/ })
-  await retry.click()
-  await expect(page.getByText('Sent', { exact: true })).toBeVisible({ timeout: 20_000 })
-  await expect(retry).toHaveCount(0)
+  await page.reload()
+  await expect.poll(() => edits(page), { timeout: 20_000 }).toBe(0)
   const now = await get()
   expect([now.jira.length, now.worklogs.length, now.posts.length]).toEqual([1, 1, 1])
   expect(await links(page)).toHaveLength(1)
@@ -336,7 +427,7 @@ test('the next morning a report without a date belongs to the new day', async ()
 }))
 
 test('whatever fails after HRS saved is no reason to log the hours again', async () => run({ slackOn: true, slackFail: true }, async ({ page, get, hours }) => {
-  const saved = 'Hours saved in HRS. Do not log them again.'
+  const saved = 'Saved in HRS. The steps after that did not finish.'
   // A step after the save stops in a way that nobody planned for.
   const stop = () => page.evaluate(() => { crypto.randomUUID = () => { throw Error('Fixture stopped') } })
   await lastMonth(page)
@@ -420,7 +511,7 @@ test('the sign-in ends inside a list: what is in HRS is said without codes, and 
   await lastMonth(page)
   await preview(page, `Acme 9-12 from ${days[0]} to ${days[2]}, prepared the plan`)
   await expect(rows(page)).toHaveCount(3)
-  // HRS saves the first day. The sign-in is over before that day is copied to the team data.
+  // HRS saves the first day. The sign-in is over before that day is copied to Supabase.
   await app.evaluate(({ ipcMain }) => {
     const x = (globalThis as any).fixture
     ipcMain.removeHandler('supabase:prepareReportSync')
@@ -429,8 +520,7 @@ test('the sign-in ends inside a list: what is in HRS is said without codes, and 
   await button(page, 'Log 3 reports').click()
   await expect.poll(async () => { const now = await get(); return now.over && now.signedIn }, { timeout: 30_000 }).toBe(true)
   if (await opener(page).count()) await opener(page).click()
-  await expect(note(page)).toContainText('Do not log them again.', { timeout: 20_000 })
-  await expect(note(page)).toContainText('Not in the team data yet. HRS ended the sign-in.')
+  await expect(note(page)).toContainText('Saved 1 of 3', { timeout: 20_000 })
   await expect(note(page)).not.toContainText(/[A-Z]+_[A-Z]+|Error/)
   await button(page, /^Continue with 2 left/).click()
   await button(page, /^Log 2 reports/).click()

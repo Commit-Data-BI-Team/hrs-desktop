@@ -1,4 +1,4 @@
-# Smart Log · HRS Desktop 1.0.36
+# Smart Log · HRS Desktop 1.0.37
 
 Smart Log turns a sentence into an editable preview in the tray and saves it
 from there. Check the date, project, task, time range, comment and Jira
@@ -128,9 +128,10 @@ does.
   **Continue with N left** lists only the rows that surely did not reach HRS.
 - A save goes on when you open another tab or hide the window. The result of
   every day is there when you come back. A day marked **check HRS** may be saved
-  already and is never sent again by itself. Press **Check** for it in Settings:
-  after that Smart Log says whether HRS has the report, and offers it again only
-  when HRS does not have it.
+  already and is never sent again by itself. The app looks the day up by itself,
+  and meanwhile **Log** says **waiting for HRS** for it. After that Smart Log
+  says whether HRS has the report, and offers it again only when HRS does not
+  have it.
 - What you typed stays, too: another tab, a hidden window, another day in the
   calendar or **Manual report** does not change it. Only the **×**, a finished
   save or another HRS account empties Smart Log. The **×** can be taken back:
@@ -313,6 +314,50 @@ every sentence, and **Connect AI** opens that row.
   Comments and exact times are sent only for today, the seven days before it and
   the selected day. A question also sends the tables that the app looks up for it.
   E-mail addresses and the numbers of HRS stay here.
+- The computer keeps the keys and the sign-in with ChatGPT, on the Mac in the
+  Keychain. macOS can ask for it after an update. **Deny** ends nothing:
+  the row says `Gemini is locked on this computer`, and the next sentence makes
+  macOS ask again.
+- **Disconnect** also ends a sign-in at its service. When the service is not
+  reached, or the computer does not give the sign-in to HRS, it is only deleted
+  here. The row then says `Disconnected here, but ChatGPT was not reached.`
+
+### Claude: the browser or a key
+
+Claude takes an API key, or a sign-in with the browser on the computer. Both are
+for a **Claude Console** account and are paid per use. Neither is part of a
+Claude plan such as Pro or Max: Anthropic does not let other apps use those.
+
+- **Sign in with the browser** runs `ant` 2.24.0, Anthropic's own program for
+  this (Apache-2.0, about 12 MB). The first press fetches it from Anthropic's
+  releases on GitHub. Its size and SHA-256 are fixed in `electron/ai/ant.ts`, and
+  the Mac also checks who signed it.
+- The browser opens, and there you choose the organization and the workspace.
+  When it does not come back by itself, **Enter a code** has a page that shows one.
+  A code from the page of an earlier attempt is refused at once, and HRS still
+  waits for the browser.
+- When the program cannot be unpacked, started or write its sign-in, the row says
+  that the sign-in did not work on this computer. An API key works there too.
+- The program and the sign-in are in `claude/` under Electron's user data
+  folder. The sign-in is a file of that program that only your user can read. It
+  is not in the keychain, unlike the keys. HRS asks the program for a token, holds
+  it for a minute at most, and never writes it down or gives it to the page.
+- **Disconnect** ends the sign-in at Anthropic and deletes it here. Connecting
+  with a key does the same, and a sign-in deletes the key.
+
+### Gemini: a key
+
+Gemini takes an API key. Google lets no other app use a Gemini plan
+([plans in other apps](https://aistudio.google.com/docs/google-ai-plan-in-other-apps)).
+
+- **Get a key** opens [Google AI Studio](https://aistudio.google.com/apikey). The key
+  belongs to a Google Cloud project, and the owner of that project pays. With a
+  work account that can be your company, so use your own Google account.
+- There is a free key. Google uses what is sent with it to improve its products.
+  With billing it does not ([terms](https://aistudio.google.com/docs/terms)).
+- `The Gemini API is turned off in the Google project` and `The Google project has
+  no billing` are about the project of the key. A new key of the same project does
+  not help.
 
 ## First launch and updates
 

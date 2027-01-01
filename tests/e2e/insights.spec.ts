@@ -505,6 +505,21 @@ test('six months are asked for once each, the visible one first and two at a tim
   expect(asked).toEqual([...recentMonths('2026-12'), '2026-06'])
 })
 
+test('a month whose customers did not all load is read again', async () => {
+  const { asked, load, answer } = desk()
+  let shown: MonthEntries = {}
+  const loader = createMonthLoader(load, entries => { shown = entries }, lane()), known = () => { const entry = shown['2026-12']; return entry?.state === 'ready' ? entry.data.namesKnown : 'none' }
+  loader.want(['2026-12'], null)
+  await answer('2026-12', { token: 'A', namesKnown: false })
+  expect(known()).toBe(false)
+  loader.retry()
+  expect(asked).toEqual(['2026-12', '2026-12'])
+  await answer('2026-12', { token: 'A' })
+  expect(known()).toBeUndefined()
+  loader.retry()
+  expect(asked).toHaveLength(2)
+})
+
 test('an edit reloads only the visible month, keeps the old numbers meanwhile and never goes round in circles', async () => {
   const { asked, load, answer, rest } = desk()
   let shown: MonthEntries = {}

@@ -10,11 +10,11 @@ const need = createRequire(path.resolve('package.json'))
 export const ORIGIN = 'https://hrs.comm-it.co.il'
 type Hrs = (path: string, body?: any) => Response | Promise<Response>
 
-/** electron/<entry>.ts as it is, with its own imports. */
-function bundle(entry: string): string {
+/** electron/<entry>.ts as it is, with its own imports. Several that share their memory come as one. */
+function bundle(entries: string[]): string {
   const { buildSync } = need('esbuild')
   const code: string = buildSync({
-    entryPoints: [path.resolve('electron', entry + '.ts')], bundle: true, write: false, platform: 'node', format: 'cjs', target: 'node20',
+    stdin: { contents: entries.map(entry => `export * from './${entry}'`).join('\n'), resolveDir: path.resolve('electron'), loader: 'ts' }, bundle: true, write: false, platform: 'node', format: 'cjs', target: 'node20',
     external: ['electron', 'electron-store', 'keytar'], logLevel: 'error', define: { 'import.meta.url': '"file:///app/main.js"' },
     // An import() that stays one is answered by Node and not by the stand-ins below: keytar would open the real keychain.
     supported: { 'dynamic-import': false }
@@ -35,9 +35,13 @@ export type World = {
   /** For a module that talks to other services than HRS. */
   fetch?: typeof fetch
   env?: Record<string, string>
+  /** The system that it runs on. */
+  platform?: NodeJS.Platform
+  /** Stand-ins for modules of Node, by their name. */
+  modules?: Record<string, unknown>
 }
 
-export function mainProcess(entry: string, world: Partial<World> = {}) {
+export function mainProcess(entry: string | string[], world: Partial<World> = {}) {
   const handlers = new Map<string, (...args: any[]) => unknown>()
   const it: World = { hrs: () => { throw Error('Unexpected request') }, key: 'invented-key-0123456789', user: 'one', stores: {}, electron: {}, keychain: {}, ...world }
   class Store {
@@ -69,12 +73,12 @@ export function mainProcess(entry: string, world: Partial<World> = {}) {
     ...it.keychain
   }
   const module = { exports: {} as any }
-  const load = (name: string) => name === 'electron' ? electron : name === 'electron-store' ? Store : name === 'keytar' ? keytar : need(name)
+  const load = (name: string) => name === 'electron' ? electron : name === 'electron-store' ? Store : name === 'keytar' ? keytar : it.modules?.[name] ?? need(name)
   const fetch = it.fetch ?? (async (url: string, init?: { body?: string }) => it.hrs(String(url).replace(ORIGIN, ''), init?.body && JSON.parse(init.body)))
   // Limits of half a minute pass in half a second.
   const soon = (fn: () => void, ms = 0, ...rest: unknown[]) => setTimeout(fn, ms / 60, ...rest)
-  new Function('module', 'exports', 'require', 'process', 'fetch', 'setTimeout', 'console', bundle(entry))(
-    module, module.exports, load, { env: it.env ?? {}, platform: process.platform, cwd: () => '/app' }, fetch, soon, { log() {}, warn() {}, error() {}, info() {} })
+  new Function('module', 'exports', 'require', 'process', 'fetch', 'setTimeout', 'console', bundle([entry].flat()))(
+    module, module.exports, load, { env: it.env ?? {}, platform: it.platform ?? process.platform, cwd: () => '/app' }, fetch, soon, { log() {}, warn() {}, error() {}, info() {} })
   const news: unknown[][] = [], sender = { id: 1, isDestroyed: () => false, send: (...message: unknown[]) => { news.push(structuredClone(message)) } }
   return {
     world: it, exports: module.exports, secrets,

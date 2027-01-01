@@ -25,12 +25,14 @@ function ensureExtension(filePath: string, extension: string) {
   return `${filePath}.${extension}`
 }
 
-function saveDialog(options: Electron.SaveDialogOptions) {
+/** What keeps the tray open while a window of the system is in front of it. */
+export type Hold = <T>(open: () => Promise<T>) => Promise<T>
+export function saveDialog(options: Electron.SaveDialogOptions, hold: Hold) {
   const parent = BrowserWindow.getFocusedWindow()
-  return parent ? dialog.showSaveDialog(parent, options) : dialog.showSaveDialog(options)
+  return hold(() => (parent ? dialog.showSaveDialog(parent, options) : dialog.showSaveDialog(options)))
 }
 
-export function registerExportIpc() {
+export function registerExportIpc(hold: Hold = open => open()) {
   ipcMain.handle('app:saveExport', async (_event, payload: ExportPayload) => {
     const safe = validateExactObject<{
       defaultPath?: unknown
@@ -49,7 +51,7 @@ export function registerExportIpc() {
     const { canceled, filePath } = await saveDialog({
       defaultPath,
       filters: [{ name: format.toUpperCase(), extensions: [format] }]
-    })
+    }, hold)
     if (canceled || !filePath) return null
     const finalPath = ensureExtension(filePath, format)
     const data =
@@ -69,7 +71,7 @@ export function registerExportIpc() {
     const { canceled, filePath } = await saveDialog({
       defaultPath,
       filters: [{ name: 'PDF', extensions: ['pdf'] }]
-    })
+    }, hold)
     if (canceled || !filePath) return null
     const finalPath = ensureExtension(filePath, 'pdf')
 

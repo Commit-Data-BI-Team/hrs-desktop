@@ -4,11 +4,11 @@ export type ReportProfile = {
 export type ReportStatus = {
   configured: boolean; url: string; hasPublishableKey: boolean; email: string | null; profile: ReportProfile | null; away?: unknown
 }
-export const SIGN_IN_FOR_SYNC = 'Sign in to Supabase in Settings, Team data.'
+export const SIGN_IN_FOR_SYNC = 'Sign in to Supabase in Settings.'
 /** The team server gave no usable answer. The sign-in is still there, and the app asks again by itself. */
-export const TEAM_DATA_AWAY = 'The team data does not answer.'
+export const TEAM_DATA_AWAY = 'Supabase does not answer.'
 export const MISSING_EMPLOYEE_MAPPING = 'No valid employee ID is assigned in your Supabase profile. Ask an administrator to set profiles.employee_id, then retry sync. Do not log the hours again.'
-export const DIFFERENT_ACCOUNT = 'The Supabase account or its employee mapping changed. Press Refresh in Settings, Team data, and retry.'
+export const DIFFERENT_ACCOUNT = 'The Supabase account or its employee mapping changed. Press Refresh in Settings, Supabase, and retry.'
 export const CONFIRM_REPORT_ACCOUNT = 'Confirm the current HRS account in Settings before syncing.'
 export const WRONG_REPORT_ACCOUNT = 'The HRS account does not match your Supabase account. Sign in to the correct account before syncing.'
 
@@ -49,7 +49,7 @@ export async function profileForReportSync(api: { getSupabaseStatus(): Promise<R
   return { ...status, profile: { ...profile, employee_id: profile.employee_id } }
 }
 
-// A report can be deleted in HRS alone. Without the team account, or while the team data cannot be reached, the day is
+// A report can be deleted in HRS alone. Without the team account, or while Supabase cannot be reached, the day is
 // copied later; `away` says why. Another account than the one of this window is still refused.
 export async function profileOrAway(api: { getSupabaseStatus(): Promise<ReportStatus> }, expectedProfileId?: string) {
   try {

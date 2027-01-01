@@ -3,6 +3,7 @@ import { _electron as electron, type ElectronApplication, type Page } from 'play
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { hiddenTest } from './hidden-screens'
 
 // The two boxes at the top of Log in the real app, with invented data only. For the window it is always
 // Tuesday 22 December 2026, 15:00, so every run sees the same month.
@@ -374,7 +375,7 @@ test('a month that loads or cannot be loaded never shows 0', () => start(async (
   await expect(missing).toContainText('Nothing missing')
 }, { meetings: [meeting('2026-10-07', '10:00', '11:00', 'Autumn review')] }))
 
-test('without the list of holidays nothing is offered to fill, and My month says why its numbers may be off', () => start(async (page, app) => {
+hiddenTest('without the list of holidays nothing is offered to fill, and My month says why its numbers may be off', () => start(async (page, app) => {
   await expect(button(page, 'Fill 21:30')).toBeVisible()
   const holidays = (fails: boolean) => app.evaluate(({ ipcMain }, fails) => {
     ipcMain.removeHandler('holidays:getIsraeli')

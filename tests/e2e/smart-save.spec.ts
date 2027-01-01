@@ -132,7 +132,7 @@ async function lastMonth(page: Page) {
   await expect(page.locator('.tray-month-label')).toHaveText(sunday.format('MMMM YYYY'))
 }
 const tab = (page: Page, name: string) =>
-  page.getByRole(['Log', 'Team', 'My month', 'Sprint', 'Settings'].includes(name) ? 'tab' : 'button', { name, exact: true })
+  page.getByRole(['Log', 'Botti', 'Team', 'Settings'].includes(name) ? 'tab' : 'button', { name, exact: true })
 const panel = (page: Page) => page.getByRole('region', { name: 'Smart Log', exact: true })
 const text = (page: Page) => page.getByLabel('Describe work')
 const opener = (page: Page) => page.getByRole('button', { name: 'Open Smart Log' })
@@ -154,18 +154,18 @@ async function reopen(page: Page) {
 async function refresh(page: Page, set: (patch: Partial<Fake>) => Promise<void>, offline: boolean) {
   await set({ offline })
   await tab(page, 'Settings').click()
-  await page.getByRole('button', { name: /^Team data/ }).click()
-  await tab(page, 'Refresh: team data').click()
+  await page.getByRole('button', { name: /^Supabase/ }).click()
+  await tab(page, 'Refresh: Supabase').click()
   if (offline) await expect(page.getByLabel('Supabase e-mail', { exact: true })).toBeVisible()
-  await expect(tab(page, 'Refresh: team data')).toHaveCount(offline ? 0 : 1)
+  await expect(tab(page, 'Refresh: Supabase')).toHaveCount(offline ? 0 : 1)
   await tab(page, 'Log').click()
 }
 async function signIn(page: Page) {
   await tab(page, 'Settings').click()
-  await page.getByRole('button', { name: /^Team data/ }).click()
-  await page.getByRole('group', { name: 'Team data', exact: true }).getByLabel('Password', { exact: true }).fill('invented')
+  await page.getByRole('button', { name: /^Supabase/ }).click()
+  await page.getByRole('group', { name: 'Supabase', exact: true }).getByLabel('Password', { exact: true }).fill('invented')
   await tab(page, 'Sign in').click()
-  await expect(tab(page, 'Refresh: team data')).toBeVisible()
+  await expect(tab(page, 'Refresh: Supabase')).toBeVisible()
   await tab(page, 'Log').click()
 }
 async function preview(page: Page, sentence: string) {
@@ -192,7 +192,7 @@ for (const place of ['on the Log screen', 'on another tab', 'in a hidden window'
     await tab(page, 'Log 5 reports').click()
     await expect.poll(async () => (await fake()).sent.length).toBeGreaterThan(0)
 
-    if (place === 'on another tab') await tab(page, 'My month').click()
+    if (place === 'on another tab') await tab(page, 'Settings').click()
     if (place === 'in a hidden window') await hide(app, page)
     // It really was in the middle, and nothing of it is on screen any more.
     expect((await fake()).sent.length).toBeLessThan(5)
@@ -277,7 +277,7 @@ test('text and draft survive another tab, a hidden window, a calendar day and th
   expect((await panel(page).boundingBox())!.height).toBeLessThanOrEqual(420)
   expect(await panel(page).evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
 
-  await tab(page, 'My month').click()
+  await tab(page, 'Settings').click()
   await expect(panel(page)).toBeHidden()
   await tab(page, 'Log').click()
   await kept()
@@ -317,7 +317,7 @@ test('a sentence without a date means the day selected when it is previewed, and
   // The calendar is moved before the preview: the text stays and the hint names the new day.
   await pickDay(page, days[2])
   await expect(text(page)).toHaveValue('Acme 9-11, prepared slides')
-  await expect(panel(page)).toContainText(`Without a date: ${dayjs(days[2]).format('ddd D MMM')}`)
+  await expect(panel(page)).toContainText(`Without a date: ${niceDate(dayjs(days[2]).format('YYYY-MM-DD'))}`)
   await panel(page).getByRole('button', { name: 'Preview', exact: true }).click()
   await expect(date).toHaveValue(days[2])
   // Moved after the preview: the draft is not touched.
@@ -360,7 +360,7 @@ test('a second click never sends a second report', async () => run(async ({ page
   await expect(both).toBeEnabled()
   await both.evaluate((button: HTMLButtonElement) => { button.click(); button.click() })
   // Leaving and coming back in the middle does not start it again either.
-  await tab(page, 'My month').click()
+  await tab(page, 'Settings').click()
   await tab(page, 'Log').click()
   await expect(page.getByText('All 2 reports saved.')).toBeVisible()
   expect((await fake()).sent).toEqual(days.slice(0, 3))
@@ -370,7 +370,7 @@ test('a lost answer stops the save on another tab until HRS says what it has, an
   await set({ pause: 300, unclear: days[2] })
   await preview(page, FIVE)
   await tab(page, 'Log 5 reports').click()
-  await tab(page, 'My month').click()
+  await tab(page, 'Settings').click()
   await expect.poll(async () => (await fake()).sent, { timeout: 15_000 }).toEqual(days.slice(0, 3))
   await tab(page, 'Log').click()
   const tags = page.locator('.sbp-tag'), note = page.locator('.sbp-note')
@@ -501,7 +501,7 @@ test('the same person signed in again by the app keeps the draft and can log it'
   await panel(page).getByLabel('End', { exact: true }).fill('11:30')
   // HRS signed the app out and the app signed in again: a new session key for the same saved user.
   await set({ session: 'second-sign-in' })
-  await tab(page, 'My month').click()
+  await tab(page, 'Settings').click()
   await tab(page, 'Log').click()
   await expect(text(page)).toHaveValue(sentence)
   await expect(panel(page).getByLabel('End', { exact: true })).toHaveValue('11:30')

@@ -3,6 +3,7 @@ import { collectJiraPages, verifyWorklog, updateVerifiedWorklog } from '../../el
 import { uniqueMentions } from '../../electron/ipc/mentionIdentity'
 import { deliverOnce, mergeIntegrationMentions } from '../../src/integrationEditor'
 import { mainModule } from './hrs-server'
+import { answer, EMAIL, jiraMain, SITE } from './jira-main'
 import { findJiraLoggedEntry, jiraSlotKey, withJiraLoggedEntryAliases, queueJiraEdit, pendingJiraEdits, retryJiraEdit } from '../../src/jiraLinks'
 
 const target = { issueKey: 'TEST-1', worklogId: '4', authorId: 'u', retryUncertain: true }
@@ -42,6 +43,25 @@ test('a 404 needs prior uncertainty, same author, issue visibility, permissions 
     { 'TEST-1': { key: 'TEST-2' } }, { worklog: { total: 1, startAt: 0, worklogs: [] } },
     { worklog: { total: 1, startAt: 0, worklogs: [{ id: '4' }] } }, { worklog: Error('JIRA_AUTH_REQUIRED') }])
     await expect(verifyWorklog(mock(change).request, target, 'DELETE')).rejects.toThrow()
+})
+
+test('whether a worklog can be deleted is asked without deleting it, and nothing is answered for another account', async () => {
+  const api = { may: true, there: true }
+  const jira = await jiraMain(url => {
+    const part = url.pathname.split('/').at(-1)
+    return part === 'myself' ? { accountId: 'u' } : part === 'mypermissions' ? { permissions: { DELETE_OWN_WORKLOGS: { havePermission: api.may } } }
+      : part === '4' ? api.there ? { id: '4', author: { accountId: 'u' } } : answer({ errorMessages: ['Cannot find worklog'] }, 404) : part === 'TEST-1' ? { key: 'TEST-1' } : { startAt: 0, total: 0, worklogs: [] }
+  })
+  const ask = (change: object = {}) => jira.call('jira:canDeleteWorklog', { ...target, retryUncertain: false, expectedAccount: JSON.stringify([SITE, EMAIL]), ...change })
+  expect(await ask()).toBe(true)
+  api.there = false
+  await expect(ask()).rejects.toThrow('JIRA 404')
+  // Its deletion was sent before, and it is really gone.
+  expect(await ask({ retryUncertain: true })).toBe(false)
+  Object.assign(api, { may: false, there: true })
+  await expect(ask()).rejects.toThrow('JIRA_WORKLOG_DELETE_PERMISSION_REQUIRED: TEST-1')
+  await expect(ask({ expectedAccount: JSON.stringify([SITE, 'omer@example.invalid']) })).rejects.toThrow('Reconnect the original Jira account.')
+  expect(jira.asked.filter(request => !request.startsWith('GET '))).toEqual([])
 })
 
 test('Jira edit only PUTs an existing owned ID and validates the receipt', async () => {

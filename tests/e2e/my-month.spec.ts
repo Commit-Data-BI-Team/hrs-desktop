@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
 import { _electron as electron } from 'playwright'
 import type { ElectronApplication, Page } from 'playwright'
 import fs from 'node:fs/promises'
@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { workDays } from '../../src/commitments'
 import { emptyBesideCutNames, expectRows } from './row-look'
+import { hiddenTest as test } from './hidden-screens'
 
 // My month in the running app, with the numbers of the approved drawing: Wednesday December 23, 2026, 117:00 so
 // far against 138:00 in the first 17 workdays of November, and two workdays without a report.
@@ -547,8 +548,8 @@ test('a late reply for one account never reaches the screen of the next one', as
     await expect(row(page, 'Shared projects')).toHaveText('Shared projects1')
     await set(app, { employee: 3, sharingHeld: true })
     await tab(page, 'Settings')
-    await page.getByRole('button', { name: /^Team data/ }).click()
-    await tab(page, 'Refresh: team data')
+    await page.getByRole('button', { name: /^Supabase/ }).click()
+    await tab(page, 'Refresh: Supabase')
     await expect(page.getByText(/employee number 3$/i)).toBeVisible()
     await tab(page, 'My month')
     await expect(total(page)).toHaveText('14:00')

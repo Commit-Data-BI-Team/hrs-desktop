@@ -1,51 +1,12 @@
-import { expect, test, type Page } from '@playwright/test'
-import type { ElectronApplication } from 'playwright'
+import { expect, test } from '@playwright/test'
 import { button, run } from './saving-app'
-import { answer, connectJira, jiraMain } from './jira-main'
+import { answer } from './jira-main'
+import { add, choose, dialog, field, jiraForTasks, openAddTask, start, type Refusal } from './task-app'
 
 // A new task makes an issue in Jira, a task on this computer and one for the team. When one of these steps fails, the next
-// try goes on from there. The window and electron/ipc/jira.ts are the real ones, only Jira and the team data are invented.
+// try goes on from there. The window and electron/ipc/jira.ts are the real ones, only Jira and Supabase are invented.
 
 test.setTimeout(60_000)
-type Refusal = { status: number; body?: unknown } | 'lost' | null
-type Issue = { key: string; id: string; summary: string; estimate: number }
-
-/** A Jira with one epic. `post`, `parent` and `estimate` say what goes wrong; a lost answer comes after the issue was made. */
-async function jiraForTasks() {
-  const x = { refused: false, issues: [] as Issue[], post: null as Refusal, parent: null as Refusal, estimate: null as Refusal, found: true, late: 0 }
-  const refuse = (how: Refusal) => {
-    if (how === 'lost') throw new TypeError('fetch failed')
-    return answer(how!.body ?? '<html><body>Bad Gateway</body></html>', how!.status)
-  }
-  const main = await jiraMain((url, options) => {
-    if (x.refused) return answer('', 401)
-    const body = options.body ? JSON.parse(String(options.body)) : null
-    if (url.pathname === '/rest/api/3/myself') return { accountId: 'u-dana' }
-    if (url.pathname === '/rest/api/3/search/jql') {
-      const jql = url.searchParams.get('jql')!
-      if (jql.includes('issuetype = Epic')) return { isLast: true, issues: [{ id: '1', key: 'DEMO-1', fields: { summary: 'Website' } }] }
-      return { isLast: true, issues: jql.includes('currentUser()') && x.found && x.late-- <= 0 ? x.issues.map(({ id, key, summary }) => ({ id, key, fields: { summary } })) : [] }
-    }
-    if (url.pathname === '/rest/api/3/issue/DEMO-1') return x.parent ? refuse(x.parent) : { fields: { project: { key: 'DEMO' } } }
-    if (url.pathname === '/rest/api/3/issue') {
-      if (x.post && x.post !== 'lost' && x.post.status < 500) return refuse(x.post)
-      const issue = { id: String(9000 + x.issues.length), key: `DEMO-${90 + x.issues.length}`, summary: body.fields.summary, estimate: 0 }
-      x.issues.push(issue)
-      return x.post ? refuse(x.post) : answer({ id: issue.id, key: issue.key }, 201)
-    }
-    const issue = x.issues.find(issue => url.pathname === `/rest/api/3/issue/${issue.key}`)
-    if (!issue) return {}
-    if (options.method === 'PUT') {
-      if (x.estimate) return refuse(x.estimate)
-      const [, hours = 0, minutes = 0] = /^(?:(\d+)h)? ?(?:(\d+)m)?$/.exec(body.fields.timetracking.originalEstimate)!
-      issue.estimate = Number(hours) * 3600 + Number(minutes) * 60
-      return new Response(null, { status: 204 })
-    }
-    return { fields: { timeoriginalestimate: issue.estimate } }
-  })
-  return Object.assign(x, main)
-}
-
 test('an issue that Jira made is told, also when its hours could not be written, and hours of any length are taken', async () => {
   const jira = await jiraForTasks()
   const make = (hours: number, more: object = {}) => jira.call('jira:createIssue', { parentIssueKey: 'DEMO-1', summary: 'Launch page', estimateSeconds: Math.round(hours * 3600), ...more })
@@ -93,55 +54,26 @@ test('an issue whose answer was lost is looked for before another one is made', 
   expect(jira.issues).toHaveLength(3)
 })
 
-const dialog = (page: Page) => page.getByRole('dialog', { name: 'Add task', exact: true })
-const field = (page: Page, name: string) => dialog(page).getByRole('textbox', { name, exact: true })
-/** Opens the dialog for the task of Acme Labs in HRS. */
-async function openAddTask(page: Page) {
-  if (!await page.locator('#manual-task').isVisible()) await button(page, 'Manual report').click()
-  await page.locator('.quicklog-recent-shortcut').filter({ hasText: 'Acme Labs' }).click()
-  await expect(page.locator('#manual-task')).toHaveValue(/\S/)
-  await page.locator('#manual-task').fill('')
-  await page.getByRole('option', { name: /Add (a )?task/i }).click()
-  await expect(dialog(page)).toBeVisible()
-}
-const choose = async (page: Page, name: string, option: RegExp) => {
-  await field(page, name).click()
-  await page.getByRole('option', { name: option }).click()
-}
-const add = (page: Page) => dialog(page).getByRole('button', { name: 'Add task', exact: true })
-/** Real Jira module, and a team that takes every task. `broken` lets one call of the window fail. */
-async function start(app: ElectronApplication, page: Page, refused = false) {
-  const jira = Object.assign(await jiraForTasks(), { refused })
-  await connectJira(app, jira)
-  await app.evaluate(({ ipcMain }) => {
-    const state = Object.assign(globalThis as any, { broken: '', missions: [] })
-    const handlers = (ipcMain as any)._invokeHandlers as Map<string, (...a: any[]) => any>
-    for (const name of ['pm:upsertMission', 'pm:addSyncAuditEntry']) {
-      const real = handlers.get(name)!
-      ipcMain.removeHandler(name)
-      ipcMain.handle(name, async (...args) => {
-        if (state.broken === name) throw Error('ENOSPC: no space left on device, write')
-        const made = await real(...args)
-        if (name === 'pm:upsertMission') state.missions.push(made.id)
-        return made
-      })
-    }
-    ipcMain.removeHandler('supabase:upsertSharedFictiveTask')
-    ipcMain.handle('supabase:upsertSharedFictiveTask', (_event, task) => {
-      const stored = { ...task, shared: true, virtual: true, hrsTaskIds: [task.originalHrsTaskId], assignedEmployees: [], dependencies: [], createdAt: '2025-01-01T00:00:00Z' }
-      state.fixture.shared = [...state.fixture.shared.filter((other: any) => other.id !== task.id), stored]
-      return stored
-    })
-  })
-  await page.reload()
-  await page.evaluate(() => window.hrs.setTrayPinned(true))
-  const world = (patch: object = {}) => app.evaluate((_e, patch) => {
-    const state = Object.assign(globalThis as any, patch)
-    // What the team has, one line per task, and the numbers of the tasks on this computer.
-    return { shared: state.fixture.shared.map((task: any) => [task.jiraIssueKey, task.name, task.cappedHours].join(' ')) as string[], missions: [...new Set(state.missions)] as string[] }
-  }, patch)
-  return { jira, world }
-}
+test('the issue of another task with the same name is never the one of an earlier try', async () => {
+  const jira = await jiraForTasks()
+  const make = (more: object = {}) => jira.call('jira:createIssue', { parentIssueKey: 'DEMO-1', summary: 'Design', ...more }).then(issue => issue.key, error => error.message)
+  // Two projects of a customer share one epic, and both have this task. The first try for the second one leaves nothing in Jira.
+  expect(await make()).toBe('DEMO-90')
+  jira.parent = 'lost'
+  expect(await make()).toBe('fetch failed')
+  jira.parent = null
+  // What was made here last is known without a search, everything before it only by the search. An old task can have a key of another form.
+  expect(await make({ again: true, taken: ['DEMO-90', 'BY HAND'] })).toBe('DEMO-91')
+  expect(await make({ summary: 'Testing' })).toBe('DEMO-92')
+  expect(await make({ again: true, taken: ['DEMO-90', 'DEMO-91'] })).toBe('DEMO-93')
+  // An answer that was lost is still looked for, also while the search shows only the issues of the others.
+  jira.post = 'lost'
+  expect(await make()).toMatch(/^Jira did not say whether it made the task\. /)
+  jira.post = null
+  jira.late = 1
+  expect(await make({ again: true, taken: ['DEMO-90', 'DEMO-91', 'DEMO-93'] })).toBe('DEMO-94')
+  expect(jira.issues).toHaveLength(5)
+})
 
 test('a task that failed after its issue was made goes on with this issue', async () => run({ shared: [] }, async ({ app, page }) => {
   const { jira, world } = await start(app, page)
@@ -201,6 +133,34 @@ test('another name is a new task, and an answer that was lost does not make a se
   await expect(dialog(page)).toBeHidden()
   expect(jira.issues.map(issue => [issue.key, issue.summary])).toEqual([['DEMO-90', 'Launch page'], ['DEMO-91', 'Landing page']])
   expect((await world()).shared).toEqual(['DEMO-91 Landing page '])
+}))
+
+test('the same name goes on with its issue until the team has the task', async () => run({ shared: [] }, async ({ app, page }) => {
+  const { jira, world } = await start(app, page)
+  const again = async () => {
+    await openAddTask(page)
+    await field(page, 'Task name').fill('Launch page')
+    await choose(page, 'Task in HRS', /Design sync/)
+    await add(page).click()
+    await expect(dialog(page)).toBeHidden()
+  }
+  await openAddTask(page)
+  await choose(page, 'Task in HRS', /Design sync/)
+  await choose(page, 'Jira epic', /DEMO-1/)
+  await field(page, 'Task name').fill('Launch page')
+  await world({ away: ['Launch page'] })
+  await add(page).click()
+  await expect(dialog(page)).toBeHidden()
+  await expect(page.locator('.manual-report')).toContainText('The team does not see this task yet. There is no connection.')
+  // Somebody who does not trust that adds it once more. It is still the same task.
+  await again()
+  expect(jira.issues.map(issue => issue.key)).toEqual(['DEMO-90'])
+  expect((await world({ away: [] })).missions).toHaveLength(1)
+  await button(page, 'Try again').click()
+  await expect(page.locator('#manual-task')).toHaveValue('Launch page · Shared')
+  // The team has it. The next one of this name was wanted, as in the month after this one.
+  await again()
+  expect(jira.issues.map(issue => issue.key)).toEqual(['DEMO-90', 'DEMO-91'])
 }))
 
 test('a task is added although Jira does not take its hours, and that is said', async () => run({ shared: [] }, async ({ app, page }) => {

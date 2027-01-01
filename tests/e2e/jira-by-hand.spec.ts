@@ -1,7 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
-import dayjs from 'dayjs'
-import { dayName } from '../../src/settingsMatters'
-import { JIRA_WAITS, jiraSideOf, withJiraLoggedEntryAliases, worklogNow, type Said, type Worklog } from '../../src/jiraLinks'
+import { jiraSideOf, jiraWaits, withJiraLoggedEntryAliases, worklogNow, type Said, type Worklog } from '../../src/jiraLinks'
+import { niceDate } from '../../src/niceDates'
 import { button, days, lastMonth, pickDay, preview, row, run, smart, tab, type Ctx } from './saving-app'
 
 // Somebody corrected or deleted a worklog in Jira, or changed the report on the HRS website. The report can still be changed and deleted
@@ -58,7 +57,7 @@ test('a worklog that is gone needs nothing in Jira; what cannot be known is aske
   expect((await side(nine, { links, fails: 'JIRA 404: Issue does not exist' })).ask).toBe('Jira does not show DEMO-7 any more.')
   for (const fails of ['JIRA_REQUEST_TIMEOUT', 'fetch failed', 'JIRA 503: later', 'JIRA_AUTH_REQUIRED']) await expect(side(nine, { links, fails })).rejects.toThrow(fails)
   // The app itself still has to change it.
-  await expect(side(nine, { links, changing: ['1'], logs: [log('1', nine)] })).rejects.toThrow(JIRA_WAITS)
+  await expect(side(nine, { links, changing: ['1'], logs: [log('1', nine)] })).rejects.toThrow(jiraWaits())
 })
 
 test('a worklog of another report of the day is never the one of this report', async () => {
@@ -120,6 +119,8 @@ test.describe('in the window', () => {
   }, yes)
   const asked = (page: Page) => page.evaluate(() => (window as any).asked as string[])
   const links = (page: Page) => page.evaluate(async () => Object.values(await window.hrs.getJiraLoggedEntries()).map(link => link.worklogId))
+  /** How many changes this computer still keeps for Jira. */
+  const waiting = (page: Page) => page.evaluate(() => Object.keys(localStorage).filter(key => /^hrs\.(?:jira-edit|personal-delete)\.v1:/.test(key)).length)
   async function logged({ page, get }: Ctx) {
     await lastMonth(page)
     await pickDay(page, day)
@@ -174,7 +175,7 @@ test.describe('in the window', () => {
     expect(await links(page)).toEqual([])
     await correct(ctx, null)
     await press(page, 'Delete')
-    await expect(says(page)).toHaveText('Deleted from HRS and the team data, and from Jira where it was linked.')
+    await expect(says(page)).toHaveText('Deleted from HRS and Supabase, and from Jira where it was linked.')
     expect((await hours())[day]).toEqual([])
     expect((await get()).jira.filter((call: any) => call.kind !== 'add').map((call: any) => [call.kind, call.seconds])).toEqual([['update', 7200]])
   }))
@@ -194,7 +195,7 @@ test.describe('in the window', () => {
       }
       await answer(page)
       await press(page, 'Delete')
-      await expect(says(page)).toContainText('Deleted from HRS and the team data')
+      await expect(says(page)).toContainText('Deleted from HRS and Supabase')
       expect(await asked(page)).toHaveLength(gone ? 1 : 2)
       expect((await hours())[day]).toEqual([])
       expect(await links(page)).toEqual([])
@@ -202,36 +203,25 @@ test.describe('in the window', () => {
     })
   })
 
-  test('a worklog that Jira does not let go is left there after a yes, and the day is free again', async () => run({ shared: [{}], held: { [day]: [row(102, '14:00', '17:00', 'Triage')] } }, async ctx => {
+  test('a worklog that Jira does not let go stays there by itself, and the day is free', async () => run({ shared: [{}], held: { [day]: [row(102, '14:00', '17:00', 'Triage')] } }, async ctx => {
     const { page, get, set, hours } = ctx
     await logged(ctx)
     await set({ jiraRefuse: { delete: 'JIRA 403: You do not have the permission to delete this worklog' } })
     await answer(page)
     await press(page, 'Delete', (await hours())[day].findIndex(r => r.startsWith('101')))
-    await expect(says(page)).toContainText('Deleted in HRS')
-    await press(page, 'Delete')
-    await expect(says(page)).toContainText('Nothing more was deleted')
+    await expect(says(page)).toHaveText('Deleted from HRS and Supabase, and from Jira where it was linked. A worklog on DEMO-7 may still be in Jira. Look there yourself.')
     expect((await hours())[day]).toEqual(['102 14:00 17:00 Triage'])
-    await dialog(page).press('Escape')
-    await tab(page, 'Settings').click()
-    const waits = dayName(day, dayjs().format('YYYY-MM-DD')) + ', Deletion not confirmed', matters = page.getByRole('region', { name: 'What needs you', exact: true })
-    await button(page, 'Check: ' + waits).click()
-    await expect(matters.getByRole('alert')).toHaveText('Deleted in HRS, but not in Jira yet. This Jira account may not change it. Leave Jira as it is')
-    await button(page, 'Leave Jira as it is: ' + waits).click()
-    await expect(matters.getByRole('alert')).toHaveText('A worklog on DEMO-7 may still be in Jira. Look there yourself.')
-    await expect(matters).toContainText('Deleted in HRS')
     expect((await get()).worklogs).toHaveLength(1)
     expect(await links(page)).toEqual([])
-    await tab(page, 'Log').click()
-    await button(page, 'Edit reports').click()
+    expect(await waiting(page)).toBe(0)
     await press(page, 'Delete')
-    await expect(says(page)).toHaveText('Deleted from HRS and the team data, and from Jira where it was linked.')
+    await expect(says(page)).toHaveText('Deleted from HRS and Supabase, and from Jira where it was linked.')
     expect((await hours())[day]).toEqual([])
   }))
 
   test('what waits for Jira waits for the one who noted it, through every sign-in and restart, and for nobody else', async () => {
     await run({ user: 'dana.example', ...inJira }, async ({ app, page, get, set, hours }) => {
-      // Without the team data what waits belongs to the sign-in at HRS, and every sign-in has a key of its own.
+      // Without Supabase what waits belongs to the sign-in at HRS, and every sign-in has a key of its own.
       await app.evaluate(({ ipcMain }) => {
         const mock = (name: string, f: () => unknown) => { ipcMain.removeHandler(name); ipcMain.handle(name, f) }
         mock('supabase:getStatus', () => ({ configured: true, hasPublishableKey: true, url: 'https://example.invalid', email: null, profile: null }))
@@ -252,40 +242,38 @@ test.describe('in the window', () => {
       await press(page, 'Edit')
       await dialog(page).getByLabel('End', { exact: true }).fill('13:00')
       await press(page, 'Save')
-      await expect(says(page)).toContainText('Not in Jira DEMO-7 yet.')
+      await expect(says(page)).toHaveText('Saved in HRS. Jira gets it later. Supabase gets it once it is connected in Settings.')
       await press(page, 'Delete', 1)
-      await expect(says(page)).toContainText('Deleted in HRS, but not in Jira yet.')
+      await expect(says(page)).toHaveText('Deleted in HRS. Jira gets it later.')
       expect((await hours())[day]).toEqual(['101 09:00 13:00 שוטף'])
 
-      const name = dayName(day, dayjs().format('YYYY-MM-DD'))
-      const edit = button(page, `Send again: ${name}, DEMO-7 not changed in Jira yet`), deletion = button(page, `Check: ${name}, Deletion not confirmed`)
-      const waits = async (there: number) => {
-        await tab(page, 'Settings').click()
-        await expect(page.getByRole('button', { name: /^Jira / })).toContainText(there ? 'me@example.invalid' : 'Sprint board')
-        for (const row of [edit, deletion]) await expect(row).toHaveCount(there)
+      // Every start tries once what belongs to whoever is signed in. Nobody is asked to do anything.
+      const tries = async () => (await get()).jira.length
+      const starts = async (session: string, mark: string, mine: boolean) => {
+        const before = await tries()
+        await signIn(session, mark)
+        if (mine) await expect.poll(tries, { timeout: 20_000 }).toBeGreaterThan(before)
+        else {
+          await page.waitForTimeout(2500)
+          expect(await tries()).toBe(before)
+        }
+        expect(await waiting(page)).toBe(2)
       }
-      await dialog(page).press('Escape')
-      await waits(1)
       // The next morning HRS does not say who it is, but the app signed in the same saved user.
-      await signIn('second', '')
-      await waits(1)
-      await signIn('third', 'noam')
-      await waits(0)
-      await signIn('fourth', 'dana')
-      await waits(1)
+      await starts('second', '', true)
+      await starts('third', 'noam', false)
       await set({ jiraRefuse: {} })
-      await edit.click()
-      await expect(page.getByText('Sent', { exact: true })).toBeVisible()
-      await deletion.click()
-      await expect(page.getByText('Checked', { exact: true })).toBeVisible()
+      await starts('fourth', 'noam', false)
+      await signIn('fifth', 'dana')
+      await expect.poll(() => waiting(page), { timeout: 20_000 }).toBe(0)
       const { jira, worklogs } = await get()
-      expect(jira.map((call: any) => call.kind)).toEqual(['update', 'delete', 'update', 'delete'])
+      expect(jira.slice(-2).map((call: any) => call.kind).sort()).toEqual(['delete', 'update'])
       expect(worklogs.map((w: any) => [w.id, w.seconds])).toEqual([['7', 14400]])
       expect((await hours())[day]).toEqual(['101 09:00 13:00 שוטף'])
     })
   })
 
-  test('what waits says whether Jira is not connected, ended the sign-in, or has another account now', async () => run({ shared: [{}], ...inJira }, async ({ app, page, get, set, hours }) => {
+  test('what waits goes only to the Jira account it was noted with, and is never lost', async () => run({ shared: [{}], ...inJira }, async ({ app, page, get, set, hours }) => {
     await app.evaluate(({ ipcMain }) => {
       ipcMain.removeHandler('jira:getStatus')
       ipcMain.handle('jira:getStatus', () => ({ baseUrl: 'https://jira.example.invalid', ...(globalThis as any).fixture.jiraNow }))
@@ -300,36 +288,155 @@ test.describe('in the window', () => {
     await pickDay(page, day)
     await button(page, 'Edit reports').click()
     await press(page, 'Delete', 1)
-    await expect(says(page)).toContainText('Deleted in HRS, but not in Jira yet.')
+    await expect(says(page)).toHaveText('Deleted in HRS. Jira gets it later.')
     await dialog(page).press('Escape')
     await preview(page, 'Acme Launch page 16-17, שוטף')
     await smart(page).getByRole('button', { name: 'Log work', exact: true }).click()
-    await expect(smart(page)).toContainText('Not in Jira DEMO-7 yet.')
+    await expect(smart(page)).toContainText('Saved in HRS. Jira gets it later.')
     await button(page, 'Close Smart Log').click()
     const before = (await get()).jira.length
-    await tab(page, 'Settings').click()
-    const rows = page.getByRole('region', { name: 'What needs you', exact: true }).locator('.tu-inside', { has: page.getByRole('alert') })
-    for (const [jiraNow, why] of [
-      [{ configured: false, hasCredentials: false, email: null }, 'Connect Jira first.'],
-      [{ configured: false, hasCredentials: true, email: 'me@example.invalid' }, 'Jira ended the sign-in. Create a new token and connect again.'],
-      [{ configured: false, hasCredentials: true, email: 'other@example.invalid' }, 'This change belongs to another Jira account. Connect that one first.'],
-      [{ configured: true, hasCredentials: true, email: 'other@example.invalid' }, 'This change belongs to another Jira account. Connect that one first.']
-    ] as const) {
-      await set({ jiraNow })
-      await page.getByRole('button', { name: /^Send again: .*DEMO-7 not changed in Jira yet$/ }).click()
-      await expect(rows.filter({ hasText: /^(?!Deleted)/ })).toContainText(why)
-      await page.getByRole('button', { name: /^Check: .*Deletion not confirmed$/ }).click()
-      await expect(rows.filter({ hasText: /^Deleted/ })).toContainText('Deleted in HRS, but not in Jira yet. ' + why)
+    for (const jiraNow of [
+      { configured: false, hasCredentials: false, email: null },
+      { configured: false, hasCredentials: true, email: 'me@example.invalid' },
+      { configured: false, hasCredentials: true, email: 'other@example.invalid' },
+      { configured: true, hasCredentials: true, email: 'other@example.invalid' }
+    ]) {
+      await set({ jiraNow, jiraRefuse: {} })
+      await page.reload()
+      await expect(tab(page, 'Log')).toBeVisible()
+      await page.waitForTimeout(2000)
+      expect([(await get()).jira.length, await waiting(page)]).toEqual([before, 2])
     }
-    expect((await get()).jira).toHaveLength(before)
-    // Nothing is lost: with the right account both are sent.
-    await set({ jiraNow: connected, jiraRefuse: {} })
-    await page.getByRole('button', { name: /^Send again: .*DEMO-7 not changed in Jira yet$/ }).click()
-    await expect(page.getByText('Sent', { exact: true })).toBeVisible()
-    await page.getByRole('button', { name: /^Check: .*Deletion not confirmed$/ }).click()
-    await expect(page.getByText('Checked', { exact: true })).toBeVisible()
+    // With the right account both are sent, without a press.
+    await set({ jiraNow: connected })
+    await page.reload()
+    await expect.poll(() => waiting(page), { timeout: 20_000 }).toBe(0)
     expect((await get()).worklogs.map((w: any) => [w.issueKey, w.started.slice(11, 16)])).toEqual([['DEMO-7', '09:00'], ['DEMO-7', '16:00']])
     expect((await hours())[day]).toEqual(['101 09:00 12:00 שוטף', '101 16:00 17:00 שוטף'])
+  }))
+
+  /** An edit and a deletion of one day that Jira did not take, because it was away. */
+  async function twoWait(page: Page, set: Ctx['set']) {
+    await linkAll(page)
+    await page.reload()
+    await page.evaluate(() => window.hrs.setTrayPinned(true))
+    await answer(page)
+    await set({ jiraRefuse: { update: 'JIRA 503: away', delete: 'JIRA 503: away' } })
+    await lastMonth(page)
+    await pickDay(page, day)
+    await button(page, 'Edit reports').click()
+    await press(page, 'Delete', 1)
+    await expect(says(page)).toHaveText('Deleted in HRS. Jira gets it later.')
+    await press(page, 'Edit')
+    await dialog(page).getByLabel('End', { exact: true }).fill('13:00')
+    await press(page, 'Save')
+    await expect(says(page)).toHaveText('Saved in HRS. Jira gets it later.')
+    expect(await waiting(page)).toBe(2)
+  }
+
+  test('what Jira refuses only later is said on Log, and nothing waits for it any more', async () => run({ ...inJira }, async ({ page, get, set }) => {
+    await twoWait(page, set)
+    await set({ jiraRefuse: { update: 'JIRA 403: no', delete: 'JIRA 403: no' } })
+    await page.reload()
+    await expect.poll(() => waiting(page), { timeout: 20_000 }).toBe(0)
+    const told = page.locator('.log-messages')
+    await expect(told).toContainText(`Jira DEMO-7 stays as it is for ${niceDate(day)}. This Jira account may not change it.`)
+    await expect(told).toContainText(`${niceDate(day)}: Deleted. A worklog on DEMO-8 may still be in Jira. Look there yourself.`)
+    expect((await get()).worklogs.map((w: any) => [w.id, w.seconds])).toEqual([['7', 10800], ['8', 3600]])
+  }))
+
+  test('what Jira refused stays on Log while Smart Log is open and work is logged, and goes when it was seen', async () => run({ ...inJira }, async ({ page, set, hours }) => {
+    const told = page.locator('.log-messages'), stays = `Jira DEMO-7 stays as it is for ${niceDate(day)}. This Jira account may not change it.`
+    await twoWait(page, set)
+    await set({ jiraRefuse: { update: 'JIRA 403: no', delete: 'JIRA 403: no' } })
+    await page.reload()
+    await page.evaluate(() => window.hrs.setTrayPinned(true))
+    await expect.poll(() => waiting(page), { timeout: 20_000 }).toBe(0)
+    await lastMonth(page)
+    await preview(page, `Acme Design sync 16-17 ${day}, planned the week`)
+    await expect(told).toContainText(stays)
+    await smart(page).getByRole('button', { name: 'Log work', exact: true }).click()
+    await expect.poll(async () => (await hours())[day]).toContain('101 16:00 17:00 planned the week')
+    await expect(smart(page)).toContainText('Report saved')
+    // One note for all of it, and not one on top of the other.
+    await expect(told.locator('.tu-note')).toHaveCount(1)
+    await expect(told).toContainText(stays)
+    await told.getByRole('button', { name: 'OK', exact: true }).click()
+    await expect(told).toHaveCount(0)
+    await button(page, 'Close Smart Log').click()
+    await expect(told).toHaveCount(0)
+    expect(await waiting(page)).toBe(0)
+  }))
+
+  test('what Jira refused of a day stands in the dialog of that day, and closing it is enough', async () => run({ ...inJira }, async ({ page, set }) => {
+    await twoWait(page, set)
+    await set({ jiraRefuse: { update: 'JIRA 403: no', delete: 'JIRA 403: no' } })
+    await page.reload()
+    await page.evaluate(() => window.hrs.setTrayPinned(true))
+    const told = page.locator('.log-messages'), stays = `Jira DEMO-7 stays as it is for ${niceDate(day)}. This Jira account may not change it.`
+    await expect(told).toContainText(stays, { timeout: 20_000 })
+    await expect.poll(() => waiting(page), { timeout: 20_000 }).toBe(0)
+    await lastMonth(page)
+    await pickDay(page, day)
+    await button(page, 'Edit reports').click()
+    await expect(dialog(page).getByRole('alert')).toContainText(stays)
+    await expect(dialog(page).getByRole('alert')).toHaveCount(1)
+    await dialog(page).press('Escape')
+    await expect(told).toHaveCount(0)
+  }))
+
+  test('while Jira lets the account in nowhere, its refusals give nothing up', async () => run({ ...inJira }, async ({ app, page, get, set }) => {
+    await twoWait(page, set)
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('jira:getStatus')
+      ipcMain.handle('jira:getStatus', () => ({ configured: true, hasCredentials: true, baseUrl: 'https://jira.example.invalid', email: 'me@example.invalid', problem: (globalThis as any).fixture.problem }))
+    })
+    for (const problem of ['JIRA 404: <title>Page unavailable</title>', 'JIRA 403: {"errorMessages":["No access"]}']) {
+      await set({ problem, jiraRefuse: { update: problem, delete: problem } })
+      await page.reload()
+      await expect(tab(page, 'Log')).toBeVisible()
+      await page.waitForTimeout(3000)
+      expect(await waiting(page), problem).toBe(2)
+    }
+    await set({ problem: null, jiraRefuse: {} })
+    await page.reload()
+    await expect.poll(() => waiting(page), { timeout: 20_000 }).toBe(0)
+    expect((await get()).worklogs.map((w: any) => [w.id, w.seconds])).toEqual([['7', 14400]])
+  }))
+
+  test('what waits for a Jira account that is not connected any more locks no report and no day', async () => run({ ...inJira }, async ({ app, page, get, set, hours }) => {
+    await twoWait(page, set)
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('jira:getStatus')
+      ipcMain.handle('jira:getStatus', () => ({ configured: true, hasCredentials: true, baseUrl: 'https://jira.example.invalid', email: 'other@example.invalid' }))
+    })
+    await set({ jiraRefuse: {} })
+    await page.reload()
+    await page.evaluate(() => window.hrs.setTrayPinned(true))
+    const before = (await get()).jira.length
+    await lastMonth(page)
+    await pickDay(page, day)
+    await button(page, 'Edit reports').click()
+    const edit = async () => {
+      await press(page, 'Edit')
+      await dialog(page).getByLabel('End', { exact: true }).fill('14:00')
+      await press(page, 'Save')
+    }
+    await answer(page, false)
+    await edit()
+    await expect(dialog(page).getByRole('alert')).toHaveText('Nothing was saved.')
+    expect(await waiting(page)).toBe(2)
+    await press(page, 'Cancel')
+    await answer(page)
+    await edit()
+    await expect(says(page)).toHaveText('Report saved.')
+    expect(await asked(page)).toEqual(['The last change of this report still waits for a Jira account that is not connected.\nChange HRS only, and leave Jira as it is?'])
+    await answer(page)
+    await press(page, 'Delete')
+    await expect(says(page)).toContainText('A worklog on DEMO-8 may still be in Jira. Look there yourself.')
+    expect((await asked(page))[1]).toBe('The last deletion of this day still waits for a Jira account that is not connected.\nLeave Jira as it is?')
+    expect((await hours())[day]).toEqual([])
+    expect([await waiting(page), (await get()).jira.length]).toEqual([0, before])
   }))
 
   test('an ordinary report is deleted although another report of the day with the same length and comment is in Jira', async () =>
@@ -341,7 +448,7 @@ test.describe('in the window', () => {
       await answer(page)
       const index = (await hours())[day].findIndex(r => r.startsWith('102'))
       await press(page, 'Delete', index)
-      await expect(says(page)).toHaveText('Deleted from HRS and the team data, and from Jira where it was linked. A worklog on DEMO-9 may still be in Jira. Look there yourself.')
+      await expect(says(page)).toHaveText('Deleted from HRS and Supabase, and from Jira where it was linked. A worklog on DEMO-9 may still be in Jira. Look there yourself.')
       expect((await hours())[day]).toEqual(['101 09:00 12:00 שוטף'])
       expect((await get()).worklogs).toHaveLength(2)
       expect(await links(page)).toHaveLength(2)

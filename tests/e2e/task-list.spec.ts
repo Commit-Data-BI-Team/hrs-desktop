@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import * as XLSX from 'xlsx'
 import { addTasks, tasksOf } from '../../src/pastTasks'
 import { button, day, opener, preview, run, smart, tab, type Ctx } from './saving-app'
+import { hiddenTest } from './hidden-screens'
 
 // The tasks that HRS lists: read again while the app runs, and remembered for the hours of tasks that are closed by now.
 type Task = [id: number, name: string, customer: string, project: string]
@@ -103,9 +104,9 @@ test('a task that HRS gives while the app runs is there at the next opening, and
   const { page } = x
   await desk(x, { tasks: [ACME], names: [ACME, KICKOFF], history: { '2026-12-27': [[101, 9]] } })
   await open(x, '2026-12-28T10:00:00')
-  await tab(page, 'My month').click()
-  await expect(month(page)).toContainText('1 day reported')
-  await tab(page, 'Log').click()
+  await button(page, 'Manual report').click()
+  await expect.poll(() => projects(page)).toEqual(['Website revamp'])
+  await button(page, 'Manual report').click()
   await desk(x, { tasks: [ACME, KICKOFF], history: { '2026-12-27': [[101, 9]], '2026-12-28': [[104, 3]] } })
   await openAgain(x, '2026-12-28T10:05:00')
   await button(page, 'Manual report').click()
@@ -124,7 +125,7 @@ test('a task that HRS gives while the app runs is there at the next opening, and
   await expect(page.locator('.tray-no-tasks')).toHaveCount(0)
 }))
 
-test('My month names the customer of a task that HRS gave since the start', async () => run({}, async x => {
+hiddenTest('My month names the customer of a task that HRS gave since the start', async () => run({}, async x => {
   const { page } = x
   await desk(x, { tasks: [ACME], names: [ACME, KICKOFF], history: { '2026-12-27': [[101, 9]] } })
   await open(x, '2026-12-28T10:00:00')
@@ -139,7 +140,7 @@ test('the task list is read at an opening with another month on the screen', asy
   const { page } = x
   await desk(x, { tasks: [ACME], names: [ACME, KICKOFF] })
   await open(x, '2026-12-28T18:00:00')
-  await tab(page, 'My month').click()
+  await tab(page, 'Settings').click()
   await tab(page, 'Log').click()
   await button(page, 'Previous month').click()
   await expect(page.locator('.tray-month-label')).toHaveText('November 2026')
@@ -163,7 +164,7 @@ test('the task list is read at midnight while the window is open', async () => r
   await expect.poll(() => projects(page)).toEqual(['Portal', 'Website revamp'])
 }))
 
-test('"Try again" in My month also reads the task list that is missing', async () => run({}, async x => {
+hiddenTest('"Try again" in My month also reads the task list that is missing', async () => run({}, async x => {
   const { page } = x
   await desk(x, { tasks: [ACME], names: [ACME], history: { '2026-12-27': [[101, 9]] }, away: true })
   await open(x, '2026-12-28T10:00:00')
@@ -174,7 +175,7 @@ test('"Try again" in My month also reads the task list that is missing', async (
   await expect(month(page)).toContainText('1 day reported')
 }))
 
-test('hours on tasks that HRS no longer lists keep their customer: My projects, My month, goals, shared projects and the file', async () => run({}, async x => {
+hiddenTest('hours on tasks that HRS no longer lists keep their customer: My projects, My month, goals, shared projects and the file', async () => run({}, async x => {
   const { page } = x
   await desk(x, { ...closed,
     goals: [{ id: 'g1', profileId: 'fixture-id', customer: 'Acme Labs', project: 'Website revamp', percent: 80, start: '2026-01-01', end: null }],
@@ -196,7 +197,7 @@ test('hours on tasks that HRS no longer lists keep their customer: My projects, 
   expect(await exported(x)).toEqual(['Acme Labs / Website revamp', 'Commit / Learning'])
 }))
 
-test('the file waits for the names of closed tasks, and says so when HRS does not give them', async () => run({}, async x => {
+hiddenTest('the file waits for the names of closed tasks, and says so when HRS does not give them', async () => run({}, async x => {
   const { page } = x
   await desk(x, { ...closed, pastWait: 2500 })
   await open(x, '2026-12-28T10:00:00')
@@ -224,7 +225,7 @@ test('the file waits for the names of closed tasks, and says so when HRS does no
   expect(await exported(x)).toEqual(['Acme Labs / Website revamp', 'Commit / Learning'])
 }))
 
-test('no earlier list is read while every task is known, and one that HRS names nowhere is asked for once', async () => run({}, async x => {
+hiddenTest('no earlier list is read while every task is known, and one that HRS names nowhere is asked for once', async () => run({}, async x => {
   const { page } = x, october = async () => (await lists(x)).filter(date => date.startsWith('2026-10')).length
   await desk(x, { tasks: [ACME], names: [ACME], past: { '2026-10': [[101, 'Design sync', 'Old name', 'Website revamp']] }, history: { '2026-10-13': [[101, 9]], '2026-12-27': [[101, 9]] } })
   await open(x, '2026-12-28T10:00:00')

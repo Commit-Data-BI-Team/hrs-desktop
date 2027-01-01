@@ -1,10 +1,11 @@
-import { test, expect } from '@playwright/test'
+import { expect } from '@playwright/test'
 import { _electron as electron } from 'playwright'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { hiddenTest } from './hidden-screens'
 
-test('renders the projects of the month without relying on an existing app profile', async () => {
+hiddenTest('renders the projects of the month without relying on an existing app profile', async () => {
   const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hrs-project-report-'))
   const app = await electron.launch({
     args: ['.', `--user-data-dir=${userDataDir}`],

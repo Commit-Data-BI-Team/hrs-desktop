@@ -3,7 +3,7 @@ import { signedOutText } from '../../src/hrsErrors'
 import { planPersonalWrites } from '../../src/personalReportInventory'
 import { detectReportIntent, readEdit, selectorMatches } from '../../src/reportEditDraft'
 import {
-  checkEdit, editedDay, editOptions, editSummary, formOf, issueAfter, plainProblem, savedComment, searchOptions, shortLength, shownComment,
+  checkEdit, editedDay, editOptions, editSummary, exactForm, formOf, issueAfter, lengthOf, retimed, plainProblem, savedComment, searchOptions, shortLength, shownComment,
   type EditMission, type EditTask, type ReportRow
 } from '../../src/reportEditRow'
 
@@ -52,6 +52,24 @@ test('a report without a start and end keeps its own task', () => {
   expect(checkEdit(DAY, [hourly], 0, { ...form, hours: '4.5' }, null)).toMatchObject({ problem: '', change: { hours: '04:30', comment: 'day off' } })
   expect(checkEdit(DAY, [hourly], 0, { ...form, hours: '0' }, null)).toMatchObject({ change: null, field: 'hours' })
   expect(checkEdit(DAY, [hourly], 0, { ...form, hours: '9' }, null).problem).toBe('Nothing changed yet.')
+})
+
+test('a report until midnight, which HRS writes as 00:00, is changed like any other', () => {
+  const late = { ...row(103, '22:00', '23:00', 'release night'), to: '00:00', hours_HHMM: '02:00' }, day = [row(103, '09:00', '12:00', 'first'), late], form = formOf(late, 'hrs:103')
+  const check = (change: Partial<typeof form>) => checkEdit(DAY, day, 1, { ...form, ...change }, null)
+  expect([lengthOf('22:00', '00:00'), lengthOf('00:00', '00:00'), lengthOf('22:00', '21:00')]).toEqual(['02:00', null, null])
+  expect(editedDay(day, new Map([[1, { comment: 'release and rollback' }]]))[1]).toEqual({ ...late, comment: 'release and rollback' })
+  expect(check({ comment: 'release and rollback' })).toMatchObject({ problem: '', change: { from: '22:00', hours: '02:00', comment: 'release and rollback' } })
+  expect(check({ from: '21:00' })).toMatchObject({ problem: '', change: { from: '21:00', hours: '03:00' } })
+  expect(check({ from: '11:00' }).problem).toBe('This time overlaps another report of the same HRS task (09:00–12:00).')
+  expect(checkEdit(DAY, day, 0, { ...formOf(day[0], 'hrs:103'), to: '23:00' }, null).problem).toBe('This time overlaps another report of the same HRS task (22:00–00:00).')
+  // A length that ends at midnight, and one that would go on after it.
+  const exact = (minutes: number) => exactForm(late, { from: '', to: '', minutes, comment: '' } as Parameters<typeof exactForm>[1])
+  expect(exact(120)).toMatchObject({ from: '22:00', to: '00:00' })
+  expect(exact(60)).toMatchObject({ from: '22:00', to: '23:00' })
+  expect(exact(180).to).toBe('')
+  expect(() => editedDay(day, new Map([[1, { hours: '03:00', comment: 'too long' }]]))).toThrow(/same day/)
+  expect(retimed({ from: '09:00', to: '12:00' }, { from: '21:00', to: '00:00' }, false)).toEqual({ from: '15:00', to: '18:00', chosen: true })
 })
 
 test('a marker in an old comment is hidden, survives an edit and leaves with the task', () => {
@@ -203,6 +221,23 @@ test('a report that has only hours takes a new length and comment from the text,
   expect(hours('comment: half a day')).toMatchObject({ hours: '09:00', comment: 'half a day' })
   expect(() => hours('10:00-12:00')).toThrow(/only the hours/)
   expect(() => hours('move to Orchid Bank Architecture')).toThrow(/only the hours/)
+})
+
+test('typed words change a report until midnight as they change every other one', () => {
+  const late = (text: string, to = '00:00', from = '22:00') => { const got = readEdit(text, { date: DAY, today: '2026-12-02', base: { from, to, comment: 'release' }, choices: list.options, current: 'hrs:103' }); return `${got.from}-${got.to} ${got.comment}${got.option ? ' ' + got.option : ''}` }
+  // HRS writes this midnight as 00:00, and so it goes back.
+  for (const [text, result] of [['comment: rollback done', '22:00-00:00 rollback done'], ['rollback done', '22:00-00:00 rollback done'], ['start at 21:00', '21:00-00:00 release'], ['תתחיל ב-21:00', '21:00-00:00 release'],
+    ['an hour less', '22:00-23:00 release'], ['שעה פחות', '22:00-23:00 release'], ['shorten by 30 minutes', '22:00-23:30 release'], ['an hour earlier', '21:00-23:00 release'], ['1 hour', '22:00-23:00 release'], ['until 23:00', '22:00-23:00 release'],
+    ['21:00-00:00', '21:00-00:00 release'], ['21:00-24:00', '21:00-00:00 release'], ['21:00-23:59', '21:00-23:59 release'], ['start at 21:00, comment: 20:00-00:00 window', '21:00-00:00 20:00-00:00 window'],
+    ['move to Orchid Bank Architecture', '22:00-00:00 release hrs:104']] as const) expect(late(text), text).toBe(result)
+  // The app ends a report at 23:59, so that is where one ends that was not until midnight in HRS.
+  for (const [text, result] of [['21:00-00:00', '21:00-23:59 release'], ['21:00-24:00', '21:00-23:59 release'], ['until 24:00', '20:00-23:59 release'], ['עד 00:00', '20:00-23:59 release'], ['add an hour', '20:00-23:59 release'], ['make it 4 hours', '20:00-23:59 release'], ['an hour later', '21:00-23:59 release']] as const)
+    expect(late(text, '23:00', '20:00'), text).toBe(result)
+  // Another day is still another day, and what is there already is no change.
+  for (const text of ['add an hour', '3 hours', 'an hour later']) expect(() => late(text), text).toThrow('same day')
+  for (const text of ['22:00-00:00', 'until 24:00', '2 hours']) expect(() => late(text), text).toThrow('No changes')
+  expect(() => late('until 24:00', '23:59')).toThrow('No changes')
+  expect(() => late('00:00-09:00', '23:00', '20:00')).not.toThrow()
 })
 
 test('Smart Log asks about a longer or shorter report: no new report, no wrong total', () => {

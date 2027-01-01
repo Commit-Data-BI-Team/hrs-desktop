@@ -75,6 +75,7 @@ test.beforeAll(async () => {
     mock('jira:findWorklogsForDate', () => ({ worklogs: x.worklogs, partial: false }))
     mock('jira:addWorklog', (p: any) => { jira('add', p); const w = { id: String(9100 + x.jira.length), authorId: 'me', ...p }; x.worklogs.push(w); return w })
     mock('jira:updateWorklog', (p: any) => { jira('update', p); return true })
+    mock('jira:canDeleteWorklog', (p: any) => { if (x.locked) throw Error('JIRA_WORKLOG_DELETE_PERMISSION_REQUIRED: ' + p.issueKey); return x.worklogs.some((w: any) => w.id === p.worklogId) })
     mock('jira:deleteWorklog', (p: any) => { jira('delete', p); x.worklogs = x.worklogs.filter((w: any) => w.id !== p.worklogId); return true })
   })
 })
@@ -103,7 +104,7 @@ async function start(setup: { rows?: Row[]; linked?: boolean; hoursOnly?: number
   const { rows = DAY, linked, hoursOnly, ...values } = setup
   const link = { issueKey: 'DEMO-1', worklogId: '9001', loggedAt: '2026-01-01T00:00:00.000Z' }
   const first = { ...rows[0], hours_HHMM: '01:00', projectInstance: 'מכרז BI' }
-  await set({ writes: [], deletes: 0, jira: [], fail: [], sync: [], reserved: [], released: [], shared: [], usage: {}, usedShared: 0, lost: false, refuse: '', offline: null, between: null, noDetails: false, model: null, asked: [],
+  await set({ writes: [], deletes: 0, jira: [], fail: [], sync: [], reserved: [], released: [], shared: [], usage: {}, usedShared: 0, lost: false, refuse: '', offline: null, between: null, noDetails: false, model: null, asked: [], locked: false,
     worklogs: linked ? [{ id: '9001', issueKey: 'DEMO-1', started: dayjs(date + 'T09:00').format('YYYY-MM-DDTHH:mm:ss.000ZZ'), seconds: 3600, comment: 'alpha', authorId: 'me' }] : [], ...values })
   await others(rows)
   // HRS kept only the hours of this row.
@@ -259,44 +260,80 @@ test('a linked Jira worklog follows the report to the issue of the new customer'
   const x = await fixture()
   expect(x.writes).toHaveLength(1)
   expect(x.jira.map(({ kind, issueKey, worklogId, seconds, comment, started }) => [kind, issueKey, worklogId ?? '', seconds ?? 0, comment ?? '', (started ?? '').slice(0, 16)])).toEqual([
-    ['delete', 'DEMO-1', '9001', 0, '', ''], ['add', 'DEMO-2', '', 1800, 'alpha', date + 'T09:00']])
+    ['add', 'DEMO-2', '', 1800, 'alpha', date + 'T09:00'], ['delete', 'DEMO-1', '9001', 0, '', '']])
   expect(x.worklogs.map(w => w.issueKey)).toEqual(['DEMO-2'])
   const links = await page.evaluate(() => window.hrs.getJiraLoggedEntries())
   expect(Object.values(links).map(l => [l.issueKey, l.worklogId])).toEqual([['DEMO-2', x.worklogs[0].id], ['DEMO-2', x.worklogs[0].id]])
 })
 
-test('what Jira answered to an edit is told in plain words, with the way on behind it', async () => {
+test('a Jira that is away is no error of an edit, and what it refuses for good is told with its reason', async () => {
   await start({ linked: true, fail: ['JIRA 502: <html><head><title>502 Bad Gateway</title></head></html>'] })
   await button('Edit').first().click()
   await choose('discovery', /Discovery/)
   await save()
-  await expect(notice()).toHaveText('Edit saved in HRS. Not in Jira DEMO-2 yet. Jira is not available at the moment. Send it again in Settings.')
-})
-
-test('when Jira fails after the save, the warning stays and Settings finishes Jira only', async () => {
-  // The answer to the deletion is lost, then the first new worklog is refused.
-  await start({ linked: true, fail: ['JIRA_DELETE_UNCERTAIN: Verify the result before retrying.', null, 'JIRA 500: try later'] })
+  await expect(notice()).toHaveText('Saved in HRS. Jira gets it later.')
+  await start({ linked: true, fail: ['JIRA 403: no'] })
   await button('Edit').first().click()
   await choose('discovery', /Discovery/)
   await save()
-  await expect(notice()).toHaveText('Edit saved in HRS. Not in Jira DEMO-2 yet. Jira did not say whether it worked. Send it again in Settings.')
+  await expect(notice()).toHaveText('Saved in HRS. Jira DEMO-1 stays as it is, because Jira DEMO-2 did not take the hours. This Jira account may not change it.')
+  const waits = () => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('hrs.jira-edit.v1:')))
+  expect(await waits()).toEqual([])
+  expect((await fixture()).worklogs.map(w => w.issueKey)).toEqual(['DEMO-1'])
+  // A worklog that may not be deleted: nothing is added beside it.
+  await start({ linked: true, locked: true })
+  await button('Edit').first().click()
+  await choose('discovery', /Discovery/)
+  await save()
+  await expect(notice()).toHaveText('Saved in HRS. Jira DEMO-1 stays as it is. This Jira account may not change it.')
+  const x = await fixture()
+  expect([x.jira, x.worklogs.map(w => w.issueKey), await waits()]).toEqual([[], ['DEMO-1'], []])
+})
+
+test('a report whose move Jira refused keeps its worklog: moved back it is the only one, and deleted it is gone', async () => {
+  const refused = async () => {
+    await start({ linked: true, fail: ['JIRA 403: no'] })
+    await button('Edit').first().click()
+    await choose('discovery', /Discovery/)
+    await save()
+    await expect(notice()).toContainText('Jira DEMO-1 stays as it is, because Jira DEMO-2 did not take the hours.')
+  }
+  const links = () => page.evaluate(async () => [...new Set(Object.values(await window.hrs.getJiraLoggedEntries()).map(link => link.issueKey + '/' + link.worklogId))])
+  await refused()
+  expect(await links()).toEqual(['DEMO-1/9001'])
+  await button('Edit').first().click()
+  await choose('מומחה', /שעות מומחה/)
+  await save()
+  await expect(notice()).toHaveText('Report saved.')
+  let x = await fixture()
+  expect(x.jira.map(j => [j.kind, j.issueKey])).toEqual([['add', 'DEMO-2'], ['update', 'DEMO-1']])
+  expect(x.worklogs.map(w => w.id)).toEqual(['9001'])
+  expect(await links()).toEqual(['DEMO-1/9001'])
+  await refused()
+  await button('Delete').first().click()
+  await expect(notice()).toHaveText('Deleted from HRS and Supabase, and from Jira where it was linked.')
+  x = await fixture()
+  expect([x.jira.map(j => [j.kind, j.issueKey]), x.worklogs, await links()]).toEqual([[['add', 'DEMO-2'], ['delete', 'DEMO-1']], [], []])
+})
+
+test('when Jira fails after the save, the next change of the report finishes Jira first', async () => {
+  // The new worklog is there. The answer to the deletion of the old one is lost, and then Jira is away.
+  await start({ linked: true, fail: [null, 'JIRA_DELETE_UNCERTAIN: Verify the result before retrying.', 'JIRA 500: try later'] })
+  await button('Edit').first().click()
+  await choose('discovery', /Discovery/)
+  await save()
+  await expect(notice()).toHaveText('Saved in HRS. Jira gets it later.')
   // Until Jira has followed, this report cannot be edited again: a second move would leave a worklog behind.
   await button('Edit').first().click()
-  await field('Comment').fill('alpha again')
+  await field('Comment').fill('alpha, reviewed')
   await button('Save').click()
-  await expect(form().getByRole('alert')).toContainText('Jira still waits for the last change of this report')
-  await page.keyboard.press('Escape')
-  await page.getByRole('tab', { name: 'Settings', exact: true }).click()
-  const retry = page.getByRole('button', { name: `Send again: ${dayjs(date).format('ddd D MMM')}, DEMO-2 not changed in Jira yet` })
-  await retry.click()
-  await expect(page.getByRole('alert')).toHaveText('Jira is not available at the moment. Try again later.')
-  await retry.click()
-  await expect(page.getByText('Sent', { exact: true })).toBeVisible()
-  await expect(retry).toHaveCount(0)
-  const x = await fixture()
-  expect(x.writes).toHaveLength(1)
+  await expect(form().getByRole('alert')).toContainText('Jira does not have the last change of this report yet. Jira is not available at the moment. Try again later.')
+  await save()
+  let x = await fixture()
+  // The move, and then the new comment.
+  expect(x.writes).toHaveLength(2)
   expect(x.jira.map(j => [j.kind, j.issueKey, j.retryUncertain ?? null])).toEqual([
-    ['delete', 'DEMO-1', false], ['delete', 'DEMO-1', true], ['add', 'DEMO-2', null], ['add', 'DEMO-2', null]])
+    ['add', 'DEMO-2', null], ['delete', 'DEMO-1', false], ['delete', 'DEMO-1', true], ['delete', 'DEMO-1', true], ['update', 'DEMO-2', null]])
   expect(x.worklogs.map(w => w.issueKey)).toEqual(['DEMO-2'])
 })
 
@@ -398,7 +435,7 @@ test('when only the month copy fails, the save counts as saved, HRS is not writt
   await button('Edit').first().click()
   await choose('payments phase', /Payments phase 2/)
   await save()
-  await expect(notice()).toContainText('Edit saved in HRS. Not in the team data yet.')
+  await expect(notice()).toHaveText('Saved in HRS. Supabase gets it later.')
   // The next start repeats the copy by itself, with the new task and the new shared task.
   await open(3)
   await expect.poll(async () => (await synced())?.map(r => [r.task_id, r.shared_fictive_task_id]), { timeout: 15000 })

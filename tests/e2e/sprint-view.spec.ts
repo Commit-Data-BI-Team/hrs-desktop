@@ -56,8 +56,8 @@ test('what a service answers becomes plain words, and raw text is never shown', 
   expect(sprintProblem(remote('JIRA 400: {"errorMessages":[],"errors":{"resolution":"Resolution is required."}}'))).toEqual({ text: 'Jira refused it: Resolution is required.' })
   expect(sprintProblem(remote('JIRA 400: <html>'))).toEqual({ text: 'Jira did not accept it.' })
   expect(sprintProblem(remote('JIRA 403: {"errorMessages":["No access"]}'))).toEqual({ text: 'Your Jira user has no permission for it.' })
-  expect(sprintProblem(remote('TypeError: fetch failed'), 'The team data')).toEqual({ text: 'The team data cannot be reached.' })
-  expect(sprintProblem(remote('JWT expired'), 'The team data')).toEqual({ text: 'The team data needs a new sign-in.', settings: 'team' })
+  expect(sprintProblem(remote('TypeError: fetch failed'), 'Supabase')).toEqual({ text: 'Supabase cannot be reached.' })
+  expect(sprintProblem(remote('JWT expired'), 'Supabase')).toEqual({ text: 'Supabase needs a new sign-in.', settings: 'team' })
   // A sentence made for people stays as it is; everything else is said in general.
   expect(sprintProblem(remote('The sprint was closed by somebody else'))).toEqual({ text: 'The sprint was closed by somebody else.' })
   for (const raw of ['{"code":"PGRST116"}', 'duplicate key value violates unique constraint "task_completion_pkey"', '<!DOCTYPE html>', '', 'x'.repeat(400),

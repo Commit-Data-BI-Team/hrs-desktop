@@ -36,7 +36,7 @@ export async function talk(said: string, before: Talk, { facts, turn, look, wron
       if (!current()) return { talk: before, problem: 'stopped' }
       const first = tables.length + 1
       tables = [...tables, ...found]
-      turns = [...turns, { from: 'app', text: line(JSON.stringify(found.map((table, i) => ({ table: first + i, ...table })))) + (looks === LOOKS ? '\nThis was the last look. Answer now.' : '') }]
+      turns = [...turns, { from: 'app', text: line(JSON.stringify(found.map(({ data: _data, ...table }, i) => ({ table: first + i, ...table })))) + (looks === LOOKS ? '\nThis was the last look. Answer now.' : '') }]
       continue
     }
     const mistake = wrong(step, now())

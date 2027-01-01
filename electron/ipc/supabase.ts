@@ -686,7 +686,7 @@ async function personalContext(record: Record<string, unknown>) {
   const epoch = accountEpoch
   const auth = await createSupabaseClient()
   const user = await getAuthenticatedSupabaseUser(auth)
-  if (!user) throw Error('Sign in to Supabase in Settings, Team data, before syncing.')
+  if (!user) throw Error('Sign in to Supabase in Settings before syncing.')
   const db = await reportDbForAccount(auth, user.id)
   const profile = await readProfile(db, user.id)
   if (!profile || !validEmployeeId(profile.employee_id) || record.expectedProfileId !== user.id ||
@@ -1266,7 +1266,7 @@ export function registerSupabaseIpc() {
     const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
     const client = await createSupabaseClient()
     const user = await getAuthenticatedSupabaseUser(client)
-    if (!user) throw new Error('The team data is not connected. Connect it in Settings.')
+    if (!user) throw new Error('Supabase is not connected. Connect it in Settings.')
     const profile = await getProfile(client)
     const requestedId = cleanUuid(record.id)
     const originalTaskId = cleanNumber(record.originalHrsTaskId ?? record.hrsTaskId)
@@ -1303,19 +1303,13 @@ export function registerSupabaseIpc() {
       throw new Error(existingBudgetError.message)
     }
     let projectBudget = (existingBudgetData as SharedProjectHourBudgetRow | null) ?? null
-    // A copy that a computer kept is sent again. What the team has, or had, is never written a second time.
     const repeat = record.repeat === true
-    if (existingRow && repeat) return normalizeSharedFictiveTask(existingRow, projectBudget)
-    if (existingBudgetError && projectCappedHours !== null) {
-      throw new Error(
-        'Global project hours are not installed. Apply Supabase migration 003_global_project_hours.sql.'
-      )
-    }
-
-    if (projectCappedHours !== null && !existingBudgetError) {
+    // The answer for a task that the team has. The hours of its project are set only now: they never stay behind for tasks that could not be saved.
+    const withProjectHours = async (task: SharedFictiveTaskRow) => {
+      if (projectCappedHours === null || existingBudgetError || task.archived_at) return normalizeSharedFictiveTask(task, projectBudget)
       const projectCappedSeconds = Math.round(projectCappedHours * 3600)
-      // The hours of a colleague stay as they are, and a repeat changes none. The answer says which hours hold.
-      const mayChange = !repeat && (projectBudget?.created_by === user.id || profile?.role === 'manager')
+      // The hours of a colleague stay as they are, and neither a repeat nor hours that nobody typed change any. The answer says which hours hold.
+      const mayChange = !repeat && record.projectCapIfNone !== true && (projectBudget?.created_by === user.id || profile?.role === 'manager')
       if (projectBudget ? mayChange && projectBudget.capped_seconds !== projectCappedSeconds : projectCappedSeconds > 0) {
         const budgets = client.from('shared_project_hour_budgets')
         const { data: savedBudget, error: saveBudgetError } = await (projectBudget
@@ -1337,6 +1331,14 @@ export function registerSupabaseIpc() {
         } else if (saveBudgetError) throw new Error(saveBudgetError.message)
         else if (savedBudget) projectBudget = savedBudget as SharedProjectHourBudgetRow
       }
+      return normalizeSharedFictiveTask(task, projectBudget)
+    }
+    // A copy that a computer kept is sent again. What the team has, or had, is never written a second time. Only hours that were lost on their way come after it.
+    if (existingRow && repeat) return withProjectHours(existingRow)
+    if (existingBudgetError && projectCappedHours !== null) {
+      throw new Error(
+        'Global project hours are not installed. Apply Supabase migration 003_global_project_hours.sql.'
+      )
     }
 
     if (
@@ -1344,7 +1346,7 @@ export function registerSupabaseIpc() {
       existingRow.created_by !== user.id &&
       profile?.role !== 'manager'
     ) {
-      return normalizeSharedFictiveTask(existingRow, projectBudget)
+      return withProjectHours(existingRow)
     }
 
     const row = {
@@ -1370,13 +1372,13 @@ export function registerSupabaseIpc() {
     if (error?.code === '23505') {
       // Somebody was faster, or the answer to an earlier try was lost.
       const concurrent = await findSharedTask(client, requestedId, jiraIssueKey)
-      if (concurrent) return normalizeSharedFictiveTask(concurrent, projectBudget)
+      if (concurrent) return withProjectHours(concurrent)
     }
     if (error) throw sharedTaskFailure(error)
     if (!data) throw new Error('This shared task can no longer be changed.')
     const savedTask = data as SharedFictiveTaskRow
     if (existingRow && existingRow.name !== name) await renameSharedReports(client, savedTask.id, name)
-    return normalizeSharedFictiveTask(savedTask, projectBudget)
+    return withProjectHours(savedTask)
   })
 
   // Only the name is written: the caps, the status and the project hours that a window knows can be older than the team's.
@@ -1387,7 +1389,7 @@ export function registerSupabaseIpc() {
     if (!name) throw new Error('Enter a name.')
     const client = await createSupabaseClient()
     const user = await getAuthenticatedSupabaseUser(client)
-    if (!user) throw new Error('The team data is not connected. Connect it in Settings.')
+    if (!user) throw new Error('Supabase is not connected. Connect it in Settings.')
     const { data, error } = await client
       .from('shared_fictive_tasks')
       .update({ name })
@@ -1416,7 +1418,7 @@ export function registerSupabaseIpc() {
     if (Number.isNaN(first.getTime())) throw new Error('Invalid date')
     const client = await createSupabaseClient()
     const user = await getAuthenticatedSupabaseUser(client)
-    if (!user) throw new Error('The team data is not connected. Connect it in Settings.')
+    if (!user) throw new Error('Supabase is not connected. Connect it in Settings.')
     const { data, error } = await client
       .from('shared_fictive_tasks')
       .update({ created_at: first.toISOString() })
@@ -1442,7 +1444,7 @@ export function registerSupabaseIpc() {
     if (!seconds) throw new Error('Enter the hours of the cap.')
     const client = await createSupabaseClient()
     const user = await getAuthenticatedSupabaseUser(client)
-    if (!user) throw new Error('The team data is not connected. Connect it in Settings.')
+    if (!user) throw new Error('Supabase is not connected. Connect it in Settings.')
     const { data, error } = await (id
       ? client.from('shared_fictive_tasks').update({ capped_seconds: seconds }).eq('id', id).is('archived_at', null)
       : client.from('shared_project_hour_budgets').update({ capped_seconds: seconds, updated_by: user.id })
@@ -1462,7 +1464,7 @@ export function registerSupabaseIpc() {
     const id = cleanUuid(taskId, true) as string
     const client = await createSupabaseClient()
     const user = await getAuthenticatedSupabaseUser(client)
-    if (!user) throw new Error('The team data is not connected. Connect it in Settings.')
+    if (!user) throw new Error('Supabase is not connected. Connect it in Settings.')
     const { data, error } = await client
       .from('shared_fictive_tasks')
       .update({ archived_at: new Date().toISOString(), status: 'archived' })

@@ -49,17 +49,17 @@ export function plainMessage(message: string, instead: string) {
 /** A name in the middle of a sentence keeps its own direction, and the full stop after it stays at the end. */
 export const named = (name: string) => `\u2068${name}\u2069`
 
-/** The team's database lacks what this part needs, so the part stays away instead of asking everybody to try again. */
+/** Supabase lacks what this part needs, so the part stays away instead of asking everybody to try again. */
 export const NOT_SET_UP = /not (?:installed|set up)/i
 /** Answers that everybody gets sooner or later, with what helps. */
 const KNOWN: [RegExp, string][] = [
   [/JIRA_AUTH_REQUIRED/, 'Jira ended the sign-in. Connect it again in Settings.'],
-  [/The team data does not answer\./, TEAM_DATA_AWAY],
+  [/Supabase does not answer\./, TEAM_DATA_AWAY],
   [/\bENOSPC\b/, 'The disk is full.'],
   [/\b(?:EACCES|EPERM|EROFS)\b/, 'This folder is protected. Choose another one.'],
   [/\bEBUSY\b/, 'The file is open in another program. Close it there first.'],
   [/row-level security|permission denied for/i, 'Your account is not allowed to do that.'],
-  [/auth session missing|invalid refresh token|\bJWT expired\b|sign in to supabase/i, 'The team data is not connected. Connect it in Settings.'],
+  [/auth session missing|invalid refresh token|\bJWT expired\b|sign in to supabase/i, 'Supabase is not connected. Connect it in Settings.'],
   [/^(?:no healthy upstream|upstream connect error|bad gateway|service unavailable|could not query the database|database error querying)/i, 'The server does not answer at the moment.'],
   [/migration \d|is not installed/i, 'It is not set up for the team yet.'],
   [/fetch failed|failed to fetch|\bnetwork\b|\b(?:ENOTFOUND|ECONN\w+|ETIMEDOUT|EAI_AGAIN)\b|ERR_INTERNET|socket hang up/i, 'There is no connection.'],

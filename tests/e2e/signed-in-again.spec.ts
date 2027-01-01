@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { createPeople, samePerson } from '../../src/people'
 import { ownerAfter } from '../../src/smartStore'
-import { button, days, lastMonth, opener, pickDay, preview, run, smart, tab, type Ctx } from './saving-app'
+import { button, days, lastMonth, month, opener, pickDay, preview, run, smart, tab, type Ctx } from './saving-app'
 
 // HRS ended the sign-in while something was being written, and somebody signs in by hand. The work belongs to who wrote it.
 const REMOVED = 'so what was not logged was removed.'
@@ -30,7 +30,9 @@ async function ended({ page, set }: Ctx) {
   // A request that is still on its way would find out first, and then there is no screen left to press.
   await page.waitForTimeout(600)
   await set({ signedIn: false })
-  await tab(page, 'My month').click()
+  // Log reads the month again each time it is opened.
+  await tab(page, 'Settings').click()
+  await tab(page, 'Log').click()
   await expect(signIn(page)).toBeVisible()
 }
 async function byHand({ page }: Ctx) {
@@ -244,6 +246,21 @@ test('after "Send to Slack again" Smart Log no longer says that Slack failed', a
   expect((await get()).posts).toHaveLength(1)
 }))
 
+test('a Slack message that is sent again takes no other notice away', async () => run({ shared: [{}], jiraFail: [days[1]], slackOn: true, slackFail: true }, async ({ page, set }) => {
+  await page.evaluate(() => {
+    window.confirm = () => true
+    // This computer cannot keep the change for Jira, so nobody brings it later.
+    const keep = Storage.prototype.setItem
+    Storage.prototype.setItem = function (key, value) { if (key.startsWith('hrs.jira-edit.v1:')) throw Error('full'); keep.call(this, key, value) }
+  })
+  await preview(page, `Acme Launch page 9-12 ${days[1]}, prepared the page`)
+  await smart(page).getByRole('button', { name: 'Log work', exact: true }).click()
+  await expect(smart(page)).toContainText('Slack notification failed', { timeout: 20_000 })
+  await set({ slackFail: false })
+  await page.getByRole('button', { name: /Send to Slack again/ }).click()
+  await expect(smart(page)).toContainText('Report saved.Slack sent. Not in Jira DEMO-7. Add it there yourself.')
+}))
+
 const list = `Acme 9-12 from ${days[0]} to ${days[4]}, regular work`
 async function stopped(x: Ctx) {
   const { page, get, set } = x
@@ -291,25 +308,30 @@ test('a day without an answer waits for the one who saved it, through every sign
   await preview(page, 'Acme 9-10 design call')
   await button(page, 'Log work').click()
   await expect(smart(page).getByRole('alert')).toContainText('not clear yet whether this report')
-  const check = page.getByRole('button', { name: /^Check: .*Not sure HRS saved it$/ })
-  const waits = async (there: number) => { await tab(page, 'Settings').click(); await page.waitForTimeout(700); await expect(check).toHaveCount(there) }
-  await waits(1)
+  // The day says it where it is reported, and nothing else asks for anything.
+  const waits = async (there: boolean) => {
+    if (await page.locator('.tray-month-label').textContent() !== month.format('MMMM YYYY')) await lastMonth(page)
+    await pickDay(page, days[0])
+    await page.waitForTimeout(700)
+    await (there ? expect(page.locator('.quick-report-day')) : expect(page.locator('.quick-report-day')).not).toContainText('waiting for HRS')
+  }
+  await waits(true)
   await ended(x)
   await byHand(x)
-  await waits(1)
+  await waits(true)
   // The day of one person is not told to another one.
   await ended(x)
   await byHand(x)
-  await waits(0)
+  await waits(false)
   // HRS ends the sign-in while the computer is off.
   await set({ signedIn: false })
   await page.reload()
   await expect(signIn(page)).toBeVisible()
   await byHand(x)
-  await waits(1)
+  await waits(true)
   // HRS answers again: nobody has to press anything.
   await set({ dayAway: false })
-  await expect(check).toHaveCount(0, { timeout: 40_000 })
+  await expect(page.locator('.quick-report-day')).not.toContainText('waiting for HRS', { timeout: 40_000 })
   expect((await hours())[days[0]]).toEqual([])
 }))
 
@@ -329,6 +351,56 @@ test('a manual report without an answer is told again to the one who wrote it, a
   // Only that somebody else is signed in now is left to say.
   await expect(note(page)).toHaveCount(1)
   await expect(note(page)).toContainText(REMOVED)
+}))
+
+/** A change that waits for Jira since before. Its report is not in HRS any more, so it is given up and told on Log. */
+const waitsForJira = (page: Page, by: { mark: string; user: string }) => page.evaluate(([date, by]) => {
+  const expectedAccount = JSON.stringify(['https://jira.example.invalid', 'me@example.invalid'])
+  localStorage.setItem('hrs.jira-edit.v1:session-before:' + JSON.stringify([expectedAccount, 'DEMO-7', 'new:gone']), JSON.stringify({
+    owner: 'session-before', by, date, issueKey: 'DEMO-7', worklogId: 'new:gone', seconds: 3600, comment: 'Not in HRS any more', expectedAccount,
+    move: { issue: 'DEMO-7', started: date + 'T09:00:00.000+0200', step: 'adding', row: { taskId: 101, hours_HHMM: '01:00', comment: 'Not in HRS any more', reporting_from: 'OFFICE', projectInstance: '', from: '09:00', to: '10:00' } }
+  }))
+}, [days[0], by] as const)
+const refusedByJira = (page: Page) => note(page).filter({ hasText: 'Jira DEMO-7 may not have the right hours' })
+const waitingForJira = (page: Page) => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('hrs.jira-edit.v1:')).length)
+
+test('what Jira did not take is told to whoever noted it, after every sign-in and a restart, and to nobody else', async () => run({ shared: [{}] }, async x => {
+  const { page, set } = x, told = refusedByJira(page)
+  await people(x, { e2e: 'dana', 'byhand-1': 'noam', 'byhand-2': 'dana' })
+  await waitsForJira(page, { mark: 'dana', user: '' })
+  // HRS says only later who it is.
+  await set({ nameAfter: 2500 })
+  await page.reload()
+  await expect(told).toBeVisible({ timeout: 20_000 })
+  expect(await waitingForJira(page)).toBe(0)
+  await page.waitForTimeout(2800)
+  await ended(x)
+  await byHand(x)
+  // Also not as long as nobody knows who it is.
+  await expect(told).toHaveCount(0)
+  await page.waitForTimeout(3000)
+  await expect(told).toHaveCount(0)
+  await ended(x)
+  await byHand(x)
+  await expect(told).toBeVisible({ timeout: 10_000 })
+  await page.reload()
+  await expect(told).toBeVisible({ timeout: 10_000 })
+  await page.getByRole('button', { name: 'OK', exact: true }).click()
+  await page.reload()
+  await expect(tab(page, 'Log')).toBeVisible()
+  await page.waitForTimeout(3200)
+  await expect(told).toHaveCount(0)
+}))
+
+test('what Jira did not take is told after a restart as well when HRS never names the person', async () => run({ shared: [{}], user: 'dana@example.invalid' }, async x => {
+  const { page } = x, told = refusedByJira(page)
+  await people(x, {})
+  await waitsForJira(page, { mark: '', user: 'dana@example.invalid' })
+  await page.reload()
+  await expect(told).toBeVisible({ timeout: 20_000 })
+  expect(await waitingForJira(page)).toBe(0)
+  await page.reload()
+  await expect(told).toBeVisible({ timeout: 10_000 })
 }))
 
 const calendar = (page: Page) => page.evaluate(() => window.hrs.setPreferences({ meetingsUsername: 'dana@example.invalid', meetingsPassword: 'invented' }))
@@ -368,7 +440,7 @@ test('Jira and the calendar of one person do not serve the next one, and are the
   const { page, get, set, hours } = x
   await calendar(page)
   await people(x, { e2e: 'dana', 'byhand-1': 'noam', 'byhand-2': 'dana' })
-  const meetings = button(page, '1 to report'), sprint = page.locator('.sprint-board-root')
+  const meetings = button(page, '1 to report')
   await button(page, 'Sync Meetings').click()
   await expect(meetings).toBeVisible()
   await pickDay(page, days[0])
@@ -390,8 +462,6 @@ test('Jira and the calendar of one person do not serve the next one, and are the
   await page.waitForTimeout(300)
   await expect(meetings).toHaveCount(0)
   expect(await accounts(page)).toEqual(NOT_CONNECTED)
-  await tab(page, 'Sprint').click()
-  await expect(sprint).toHaveText('Sprint needs Jira. Open Settings')
   // An equal report of this person: its worklog is not the one that the app knows.
   await tab(page, 'Log').click()
   await pickDay(page, days[0])
@@ -409,8 +479,6 @@ test('Jira and the calendar of one person do not serve the next one, and are the
   await byHand(x)
   await expect(meetings).toBeVisible()
   expect(await accounts(page)).toEqual(CONNECTED)
-  await tab(page, 'Sprint').click()
-  await expect(sprint).not.toContainText('Sprint needs Jira')
 }))
 
 /** Jira with an account that can be disconnected and connected. */

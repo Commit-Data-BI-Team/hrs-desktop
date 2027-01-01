@@ -3,7 +3,7 @@ import { isCancelled } from '../meetingsToReport'
 import { aliasKey, type AliasBook } from '../smartCustomerAliases'
 import { len } from '../smartBatch'
 import type { Route } from '../smartLog'
-import { plainText } from '../smartNote'
+import { line } from '../smartNote'
 import { dow, shift } from '../smartPlan'
 import type { ListRow } from '../smartRequest'
 import type { VContext, VMeeting, VMonthDay, VReport } from '../smartV2Types'
@@ -52,7 +52,7 @@ export async function readMonths({ today, selected, month }: Pick<VContext, 'tod
 const MOST = { tasks: 300, customers: 200, meetings: 60 }
 const WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const named = (day: string) => `${day} ${WEEK[dow(day)]}`
-export const line = (text: string) => plainText(text).replace(/\[HRS-PM:[^\]]*\]?/gi, ' ').replace(/[^\s<>()"',;]+@[^\s<>()"',;]+/g, ' ').replace(/\s+/g, ' ').trim()
+export { line }
 const cut = (text: string, most: number) => text.length > most ? text.slice(0, most - 1).trimEnd() + '…' : text
 const label = (name: string) => cut(line(name).replace(/\s*\|\s*/g, '/'), 80)
 

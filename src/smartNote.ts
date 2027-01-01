@@ -5,6 +5,8 @@ export const DEFAULT_WORK_NOTE = 'שוטף'
 // Keep bidi controls out of stored text, including those pasted from RTL apps.
 export const plainText = (value: string) =>
   value.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, '')
+/** A comment in one line, without e-mail addresses and the marks of shared tasks. */
+export const line = (text: string) => plainText(text).replace(/\[HRS-PM:[^\]]*\]?/gi, ' ').replace(/[^\s<>()"',;]+@[^\s<>()"',;]+/g, ' ').replace(/\s+/g, ' ').trim()
 
 export function entryDirection(value: string): 'ltr' | 'rtl' {
   // dir=auto would turn "DEV-42 בדיקות API" into an LTR paragraph.

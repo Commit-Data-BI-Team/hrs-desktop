@@ -28,8 +28,8 @@ test('a failure says what happened first, and gives a reason only when a person 
 
 test('what the team server says about itself becomes words of the app', () => {
   const said = (raw: string) => failed('The name could not be saved.', Error(`Error invoking remote method 'supabase:renameSharedFictiveTask': Error: ${raw}`))
-  for (const raw of ['Auth session missing!', 'Invalid Refresh Token: Refresh Token Not Found', 'JWT expired', 'Sign in to Supabase to load reports.', 'The team data is not connected. Connect it in Settings.'])
-    expect(said(raw)).toBe('The name could not be saved. The team data is not connected. Connect it in Settings.')
+  for (const raw of ['Auth session missing!', 'Invalid Refresh Token: Refresh Token Not Found', 'JWT expired', 'Sign in to Supabase to load reports.', 'Supabase is not connected. Connect it in Settings.'])
+    expect(said(raw)).toBe('The name could not be saved. Supabase is not connected. Connect it in Settings.')
   for (const raw of ['upstream connect error or disconnect/reset before headers. reset reason: connection termination', 'no healthy upstream', 'Bad Gateway', 'Service Unavailable',
     'Could not query the database for the schema cache. Retrying.', 'Database error querying schema']) expect(said(raw)).toBe('The name could not be saved. The server does not answer at the moment.')
 })
@@ -39,7 +39,7 @@ test('a list of the team that could not be read has one plain reason, whatever t
   const said = (error: string) => failed(list, new Error(`Error invoking remote method 'supabase:getWorkReports': Error: ${error}`))
   for (const raw of ['{}', PAGE]) expect(said(raw)).toBe(list)
   for (const before of ['', `${partial} `]) {
-    expect(said(`${before}The team data does not answer.`)).toBe(`${list} The team data does not answer.`)
+    expect(said(`${before}Supabase does not answer.`)).toBe(`${list} Supabase does not answer.`)
     expect(said(`${before}TypeError: fetch failed`)).toBe(`${list} There is no connection.`)
     expect(said(`${before}canceling statement due to statement timeout`)).toBe(`${list} It took too long to answer.`)
   }

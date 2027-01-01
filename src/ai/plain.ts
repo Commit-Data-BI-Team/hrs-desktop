@@ -95,6 +95,8 @@ const quiet = (w: string) => QUIET.has(w) || [1, 2].some(n => w.length - n > 2 &
 const ASKS = /^(?:אז\s+|ו?תגידי?\s+(?:לי\s+)?|אפשר\s+לדעת\s+|please\s+|so\s+|and\s+)?(?:ו?(?:כמה|מתי|האם|אילו|איזה|איזו|אלו|[בעל]{0,2}(?:אילו|איזה|איזו)|על\s+(?:מה|מי|אילו|איזה)|מה\s+(?:דיווחתי|עשיתי|עבדתי|רשמתי|היה|היו|חסר|יש|לא|ה?סך))|ל?מי|מה\s+הפגישות|how\s+(?:many|much|long|do\s+i)|whats?|which|when|whom?|on\s+which|did\s+i|have\s+i|am\s+i|do\s+i)(?![\p{L}\p{N}])/iu
 /** Hours of the clock, or how long it took. */
 const WORKED = /(?<![\d/.:])\d{1,2}(?::\d\d)?\s*(?:[-–]|to|until|עד)\s*\d{1,2}(?::\d\d)?(?![\d/.:])|(?<![\d/.:])\d+(?:\.\d+)?\s*(?:h|hrs?|hours?|שעות)(?!\p{L})|half\s+a\s+day|חצי\s+יום|שעתיים/iu
+/** It names hours, as a report does. */
+export const tellsHours = (text: string) => WORKED.test(text)
 /** Meetings one has and hours one needs are still to come. */
 const AHEAD = /(?<!\p{L})(?:do\s+i\s+have|do\s+i\s+(?:still\s+)?need|should\s+i)(?!\p{L}).*(?:meetings?|work|report)|meetings?\s+do\s+i\s+have|פגיש(?:ה|ות)\s+יש\s+לי|יש\s+לי\s+פגיש(?:ה|ות)|(?<!\p{L})(?:אני\s+)?(?:צריך|צריכה|חייב|חייבת|אמור|אמורה|תקן)(?!\p{L})/iu
 /** "Summary of a meeting with Acme, an hour" is a report. */

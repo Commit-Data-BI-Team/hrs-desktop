@@ -42,6 +42,41 @@ native utility: calm ground, few boxes, one accent, numbers in line, plain words
 - One focus ring: 2px accent. Never two rings around one field.
 - Icons only where they carry meaning (the tabs, close, pin). No icon in front of a title, no sparkles, no avatars.
 
+## Charts
+- A chart has one job: the parts of a whole, who leads, what changed, a rhythm in the days, when things ran, where something
+  goes. It is there only when it says that better than a sentence, and its title or the number above it says what it is about.
+- A pie or a ring is for two to six parts of one total, small ones together are "Other". Hours over time are columns, hours
+  beside each other are bars to the right, days are squares. No second axis, no gradient, no legend for one thing alone.
+- `--bo-1` to `--bo-5` are the colours of customers wherever customers are shown. The five biggest have one, everybody else
+  and the own company is grey (`--bo-rest`). A customer keeps its colour whatever is shown: it follows the customer, never the
+  rank. Anything else that needs colours, such as kinds of work, takes the same five in the order of size. The five were computed
+  so that any two can be told apart, also without red or green. A sixth would undo that.
+- Text beside a mark is in the ink of the text, the mark carries the colour. One amount in several steps is one colour in
+  several strengths (the squares), more and less are to the right and to the left of one line.
+- Columns are at most 24px wide, with a gap of 2px between their parts. At most three lines behind them, at whole hours.
+- Every mark answers to the mouse, to a finger and to the keyboard with the same words, and every number is also there as text
+  without pointing at anything. A month that did not load is a gap with a word, never a zero.
+
+## Botti
+- It is one conversation: one field, and below it what came of the question. No tabs, no filters, no spans to choose, no prepared
+  questions. Whoever wants something says it, and the engine decides whether a picture helps and which one.
+- Before a question there is the field and a sentence or two about the month, and nothing below them. No card, list or chart comes
+  by itself, and nothing is offered. The app makes the sentence, and nothing is sent to an engine for it.
+- Botti does by itself what it needs: it looks, reads the comments and what is new in the mail, and says in one line what it does.
+- Something to choose from appears only inside the conversation, and only when it is needed: the engine cannot tell what is meant,
+  another direction fits this answer, or the app has to know something first, such as whether it may read the mail.
+
+## A page of Botti
+- Nobody drew these pages: an AI engine puts each one together for one question (`src/botti/page.ts` is its language). So every
+  part has to look good beside every other one and with any data.
+- It is a screen for reading, with more room than the others: 16px inside a card, 14px between cards. The answer is 15px, a title
+  13px/600, one number alone 26px/600 and several beside each other 20px/600. Everything else stays 12px and 11px.
+- The engine never writes a number of its own. Every number stands in a table that the app computed, and a press on it shows the
+  reports that it is made of. An unknown number in a sentence of the engine is never shown.
+- A page follows the direction of its answer as a whole. In Hebrew its titles, lists, tables, bars and the tasks of the mail
+  begin at the right, an English name in them too. Time always runs from left to right, and so do numbers, ranges and matters.
+- A cap that is nearly used up is red. A goal that is nearly reached is not.
+
 ## Words
 - Say what happens, in words a colleague knows. No names from the code or the database when a normal word exists.
 - Say it once. No sentence that repeats what is already visible.
@@ -60,4 +95,4 @@ native utility: calm ground, few boxes, one accent, numbers in line, plain words
 
 ## Themes
 - Dark, OLED, Black&White and H4C37 differ only in the colours of the tokens. Whatever is built from `.tu-*` works in
-  all of them; do not write a rule for one theme.
+  all of them; do not write a rule for one theme. (Black&White has its own five greys for the charts, as tokens too.)

@@ -1,0 +1,15 @@
+/* What has to happen before the mail is there. */
+.mr { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--tu-gap-field); }
+.mr p { overflow-wrap: anywhere; text-wrap: pretty; }
+/* On a phone the link in it is higher than its line. It reaches into the room around the line and takes none of its own. */
+.mr-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: var(--tap, 24px); margin-block: calc(10px - var(--tap, 24px) / 2); }
+.mr-head > .tu-link { flex: none; }
+.mr-more { margin-top: 5px; }
+.mr-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mr-acts > .tu-go { flex: 1 0 auto; width: auto; }
+.mr-acts > .tu-go + .tu-btn { align-self: stretch; border-radius: 9px; }
+.mr-acts > .tu-field { width: 150px; margin-inline-end: 4px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .mr > :is(.tu-note, .mr-acts) { animation: tu-fade 240ms var(--tu-ease); }
+}

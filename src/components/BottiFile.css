@@ -1,0 +1,12 @@
+/* The file of an answer: what it is, and what can be done with it. Where there is no room for both, the buttons stand below. */
+.bf { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
+.bf-icon { flex: none; color: var(--tu-ok); }
+.bf-words { display: grid; flex: 1 1 150px; min-width: 0; line-height: 1.45; }
+.bf-words > * { justify-self: start; max-width: 100%; }
+.bf-words > .tu-muted { font-size: 11px; }
+.bf-name { overflow-wrap: anywhere; font-weight: 600; }
+/* As high as a button from the beginning, so nothing moves when the file is there. */
+.bf-do { display: flex; flex: none; align-items: center; gap: 12px; min-height: 30px; margin-inline-start: auto; }
+.bf-do > .tu-link { margin-block: 0; }
+/* What is not in the file, below all of it. */
+.bf-notes { flex: 1 0 100%; }

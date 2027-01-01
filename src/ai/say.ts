@@ -58,7 +58,7 @@ export function heardIn(turns: Turn[]) {
 
 type Ask = (call: AiCall) => Promise<AiAnswer>
 /** A phone that slept lost its connection, not the question. It only reads, so it is asked again. */
-export const patient = (turn: Ask, current: () => boolean): Ask => async call => {
+export const patient = <C, T>(turn: (call: C) => Promise<T>, current: () => boolean) => async (call: C): Promise<T | { problem: AiProblem }> => {
   for (let tries = 0; ; tries++) {
     let slept = document.hidden
     const watch = () => { slept ||= document.hidden }

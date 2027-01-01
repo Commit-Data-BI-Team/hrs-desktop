@@ -1,0 +1,6 @@
+/* The sentence of an answer: it is what the person came for. */
+.sa-text { font-size: 15px; line-height: 1.5; text-align: start; text-wrap: pretty; white-space: pre-line; overflow-wrap: anywhere; }
+/* A number behind a name of the other direction stays where it was said. */
+.sa-number { unicode-bidi: isolate; }
+/* A line breaks before or after a length, a date or a range, and not in it. */
+.sa-whole { white-space: nowrap; }

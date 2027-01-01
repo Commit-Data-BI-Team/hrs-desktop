@@ -3,16 +3,16 @@ import { clock } from '../clock'
 import type { DayReport } from './ReportEditor'
 import './DayCard.css'
 
-/** What was reported on one day, by customer, the longest first. */
-export type DayGroup = { customer: string; minutes: number; reports: number; tasks: string[] }
+/** What was reported on one day, by customer, the longest first. name: what is shown, which two customers can share. */
+export type DayGroup = { customer: string; name: string; minutes: number; reports: number; tasks: string[] }
 /** late: it goes past midnight, which a report cannot do. allDay: an entry for the whole day, so there is nothing to report. */
 export type DayMeeting = { key: string; subject: string; time: string; logged: boolean; late?: boolean; allDay?: boolean }
 
-export function groupDay<T extends { taskName?: string }>(reports: T[], customerOf: (report: T) => string, minutesOf: (report: T) => number): DayGroup[] {
+export function groupDay<T extends { taskName?: string }>(reports: T[], customerOf: (report: T) => Pick<DayGroup, 'customer' | 'name'>, minutesOf: (report: T) => number): DayGroup[] {
   const groups = new Map<string, DayGroup>()
   for (const report of reports) {
-    const customer = customerOf(report)
-    const group = groups.get(customer) ?? { customer, minutes: 0, reports: 0, tasks: [] }
+    const { customer, name } = customerOf(report)
+    const group = groups.get(customer) ?? { customer, name, minutes: 0, reports: 0, tasks: [] }
     group.minutes += minutesOf(report)
     group.reports += 1
     if (report.taskName && !group.tasks.includes(report.taskName)) group.tasks.push(report.taskName)
@@ -60,7 +60,7 @@ export function DayCard({ day, today, holidays, groups, minutes, target, meeting
           {groups.map(group => (
             <li key={group.customer} className="tu-item">
               <div className="tu-row">
-                <bdi className="tu-name">{group.customer}</bdi>
+                <bdi className="tu-name">{group.name}</bdi>
                 <span className="tu-num tu-end">{clock(group.minutes)}</span>
               </div>
               <div className="tu-row tu-small tu-muted day-card-tasks">

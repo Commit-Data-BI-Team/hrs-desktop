@@ -8,11 +8,11 @@ import path from 'node:path'
 // from starting, at every start.
 const CUT = '{\n\t"preferences": {\n\t\t"reminderEnabled": tr', ZEROS = '\0'.repeat(64)
 const SETTINGS: Record<string, [damage: string, inWords: string]> = {
-  'hrs-preferences': [CUT, 'automatic sign-in, reminder, calendar, favourite projects, links to Jira worklogs, days not in team data yet'],
+  'hrs-preferences': [CUT, 'automatic sign-in, reminder, calendar, favourite projects, links to Jira worklogs, days not in Supabase yet'],
   'hrs-credentials': ['', 'HRS sign-in'],
   'os-protected-credentials': [ZEROS, 'saved passwords'],
   'credential-revocations': ['', 'saved passwords'],
-  'supabase-config': [CUT, 'connection to the team data'],
+  'supabase-config': [CUT, 'connection to Supabase'],
   'jira-config': [ZEROS, 'connection to Jira'],
   'slack-config': ['', 'connection to Slack'],
   'project-management': [CUT, 'tasks added on this computer'],
@@ -29,7 +29,7 @@ async function startWith(files: Record<string, string>, verify: (page: Page, fol
   const app = await electron.launch({ args: ['.', '--user-data-dir=' + dir], env: { ...process.env, HRS_E2E: '1', E2E_USE_FILE: '1' } })
   try {
     const page = await app.firstWindow({ timeout: 15_000 })
-    await expect(page.getByRole('tab', { name: 'My month', exact: true })).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByRole('tab', { name: 'Log', exact: true })).toBeVisible({ timeout: 30_000 })
     await verify(page, { names: () => fs.readdir(dir), read: name => fs.readFile(path.join(dir, name), 'utf8') })
   } finally {
     await app.close()
@@ -58,7 +58,7 @@ test('damaged files do not stop the app: settings are kept beside the new ones a
     await note.getByRole('button', { name: 'OK', exact: true }).click()
     await expect(note).toHaveCount(0)
     await page.reload()
-    await expect(page.getByRole('tab', { name: 'My month', exact: true })).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByRole('tab', { name: 'Log', exact: true })).toBeVisible({ timeout: 30_000 })
     await expect.poll(() => page.evaluate(() => window.hrs.damagedSettings())).toEqual([])
     await expect(note).toHaveCount(0)
   })

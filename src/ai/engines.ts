@@ -1,4 +1,4 @@
-import type { EngineId } from './contract'
+import type { AiProblem, EngineId } from './contract'
 
 // What the page and the app behind it both know about the engines. No key and no request here.
 
@@ -19,8 +19,10 @@ export const SERVICES: Record<Service, { name: string; to: string; key: string }
 }
 /** Where ChatGPT shows what is left of the plan, and where the sign-in with it begins. */
 export const USAGE = 'https://chatgpt.com/settings/usage', AUTHORIZE = 'https://auth.openai.com/api/accounts/authorize'
+/** Where the Claude Console shows what was paid and what is left, and where the sign-in with it begins. */
+export const BILLING = 'https://platform.claude.com/spending/billing', CLAUDE_PAGE = 'https://platform.claude.com/oauth/authorize'
 /** The pages that a link of the row "AI" opens in the browser, and no others. */
-export const opens = (address: string) => address === USAGE || address.startsWith(AUTHORIZE + '?') || Object.values(SERVICES).some(({ key }) => key && key === address)
+export const opens = (address: string) => [USAGE, BILLING].includes(address) || [AUTHORIZE, CLAUDE_PAGE].some(page => address.startsWith(page + '?')) || Object.values(SERVICES).some(({ key }) => key && key === address)
 
 /** The resource and the deployment in an address of Azure, as the portal shows it: "https://acme.openai.azure.com/openai/deployments/reader/…". Only these two kinds of hosts. */
 export function azureOf(address: string) {
@@ -28,5 +30,19 @@ export function azureOf(address: string) {
   return { host, deployment: host && (/\/deployments\/([\w.-]{1,64})/.exec(address)?.[1] ?? '') }
 }
 
-/** The longest call: characters of the facts and of one turn, and the number of turns. */
-export const LONGEST = { facts: 200_000, text: 100_000, turns: 60 }
+/** Trouble that stays until a person does something about it. Settings says what. */
+export const stays = (problem?: AiProblem | null) => !!problem && ['key', 'credit', 'withheld', 'off', 'billing'].includes(problem)
+
+/** The documents that can be chosen, by their endings. PDFs and pictures go to an engine as they are, the others as text. */
+export type Kind = 'word' | 'slides' | 'sheets' | 'text' | 'mail' | 'pdf' | 'picture'
+export const KINDS: Record<Kind, string[]> = {
+  word: ['docx', 'docm', 'dotx'], slides: ['pptx', 'pptm', 'ppsx'], sheets: ['xlsx', 'xlsm', 'xls'], text: ['csv', 'tsv', 'txt', 'md'], mail: ['eml'],
+  pdf: ['pdf'], picture: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'heic', 'heif', 'tif', 'tiff', 'bmp']
+}
+/** So many rows of a sheet are read. */
+export const ROWS = 5000
+/** The engines that take a PDF and a picture. */
+export const SEES: EngineId[] = ['claude', 'chatgpt', 'openai', 'gemini', 'azure']
+
+/** The longest call: characters of the facts, of one turn, and of one with the tables for a page of Botti, and the number of turns. */
+export const LONGEST = { facts: 200_000, text: 100_000, tables: 400_000, turns: 60 }

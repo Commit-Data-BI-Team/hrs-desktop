@@ -22,7 +22,7 @@ const KEYTAR_SERVICE = 'hrs-desktop-supabase'
 const KEYTAR_ACCOUNT = 'session'
 const IS_E2E = !app.isPackaged && process.env.HRS_E2E === '1'
 
-const store = settingsStore<Schema>('supabase-config', 'connection to the team data')
+const store = settingsStore<Schema>('supabase-config', 'connection to Supabase')
 
 type LastAnswer = {
   url: string
@@ -31,7 +31,7 @@ type LastAnswer = {
   tasks?: unknown[]
   past?: unknown[]
 }
-// What the team data said last, for the time in which it does not answer. A broken file is no loss.
+// What Supabase said last, for the time in which it does not answer. A broken file is no loss.
 const last = new Store<{ answer?: LastAnswer }>({ name: 'supabase-last-answer', clearInvalidConfig: true })
 /** Whose sign-in is stored, as this run read it. The Keychain is not asked again for it. */
 let owner: { sub?: string; email?: string } = {}
@@ -93,7 +93,7 @@ export function forgetTeamAnswer() {
   last.delete('answer')
 }
 
-/** Who is signed in here, and what the team data told that person last. The role is never known from here. */
+/** Who is signed in here, and what Supabase told that person last. The role is never known from here. */
 export function lastTeamAnswer() {
   const answer = last.get('answer')
   const known = answer && answer.id === owner.sub && answer.url === getSupabaseConfig().url ? answer : null

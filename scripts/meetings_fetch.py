@@ -5,12 +5,15 @@ import argparse
 import base64
 import json
 import os
+import re
+import secrets
 import signal
 import sys
 import queue
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from typing import NamedTuple
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import csv
@@ -20,6 +23,7 @@ import requests
 from urllib3.exceptions import ProtocolError
 from selenium import webdriver
 from selenium.common.exceptions import (
+    ElementClickInterceptedException,
     NoSuchElementException,
     NoSuchWindowException,
     StaleElementReferenceException,
@@ -45,6 +49,13 @@ DUO_ACTION_REQUIRED_SIGNAL = "__HRS_DUO_ACTION_REQUIRED__"
 # Finding the phone and unlocking it takes a while. DUO itself gives up after about a minute.
 DUO_MICROSOFT_REDIRECT_TIMEOUT_SECONDS = 75
 DUO_CHOICE_TIMEOUT_SECONDS = 120
+# How long the person can think about Microsoft's question for a permission.
+PERMISSION_TIMEOUT_SECONDS = 180
+# How long the calendar waits in all while Microsoft has too many requests. It allows four at a time for one mailbox, and the
+# mail that the app reads beside it can use all of them: https://learn.microsoft.com/en-us/graph/throttling-limits
+BUSY_TIMEOUT_SECONDS = 60
+# What this program can ask the person for. It only reads.
+PERMISSIONS = ("Mail.Read", "Calendars.Read")
 OAUTH_CAPTURE_PREFIX = "__HRS_GRAPH_OAUTH_FRAGMENT__"
 WINDOWS_TZ_MAP = {
     "Israel Standard Time": "Asia/Jerusalem",
@@ -71,6 +82,10 @@ def log(message: str) -> None:
 
 stopping = threading.Event()
 app_replies: queue.Queue[str] | None = None
+# --quiet: nobody pressed for this run and nobody waits for it. It ends where the person would have to do something.
+unattended = False
+# The token that the browser still had, so nobody signed in for it now. Microsoft can have ended it meanwhile.
+from_before = ""
 
 
 def stop(*_signal) -> None:
@@ -230,6 +245,7 @@ def submit_duo_passcode(driver, passcode: str) -> None:
     passcode_button = find_duo_action_button(driver, "passcode")
     if not passcode_button:
         raise RuntimeError("The DUO passcode option is not available on the sign-in page.")
+    raise_for_permission_page(driver)
     passcode_button.click()
 
     passcode_input = WebDriverWait(driver, 5).until(
@@ -308,7 +324,39 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Include attendance lookup (requires extra permissions).",
     )
+    parser.add_argument(
+        "--token",
+        action="store_true",
+        help="Print a Microsoft Graph token for the app instead of the meetings.",
+    )
+    parser.add_argument(
+        "--need",
+        choices=PERMISSIONS,
+        default="Mail.Read",
+        help="The permission that the token must have.",
+    )
+    parser.add_argument(
+        "--ask",
+        action="store_true",
+        help="Show Microsoft's page that asks for this permission. Only the person answers it.",
+    )
+    parser.add_argument(
+        "--quiet",
+        action="store_true",
+        help="Nobody waits for this token: end where the person would have to type or to approve something.",
+    )
+    parser.add_argument(
+        "--renew",
+        action="store_true",
+        help="Microsoft refused the last token: get a new one, not the one that the browser still has.",
+    )
     args = parser.parse_args()
+    if args.ask and (not args.token or args.headless):
+        parser.error("--ask needs --token and a window that can be seen.")
+    if args.quiet and not (args.token and args.headless):
+        parser.error("--quiet needs --token and --headless.")
+    if args.renew and not args.token:
+        parser.error("--renew needs --token.")
     if args.browser == "safari" and sys.platform != "darwin":
         args.browser = "chrome"
     return args
@@ -590,6 +638,10 @@ def build_driver(browser: str, headless: bool):
             if os.name == "nt":
                 options.add_argument("--disable-features=MediaRouter,OptimizationHints,Translate")
                 options.add_argument("--remote-debugging-pipe")
+        if unattended:
+            # DUO can send its request to the phone as soon as its page opens. So this browser does not find DUO, unless a
+            # proxy looks the name up for it.
+            options.add_argument("--host-resolver-rules=MAP *.duosecurity.com ^NOTFOUND")
         if chromedriver:
             service_kwargs = {}
             if os.name == "nt":
@@ -618,10 +670,11 @@ def build_driver(browser: str, headless: bool):
     return webdriver.Safari()
 
 
-def fetch_events(url: str, headers: dict, *, get=None, sleep=time.sleep) -> list[dict]:
-    get = get or requests.get
+def fetch_events(url: str, headers: dict, *, get=None, sleep=None) -> list[dict]:
+    get, sleep = get or requests.get, sleep or time.sleep
     events = []
     seen = set()
+    waited = 0
     while url:
         parsed = urlparse(url)
         if parsed.scheme != "https" or parsed.netloc.lower() not in ("graph.microsoft.com", "graph.microsoft.com:443") or parsed.fragment:
@@ -629,15 +682,19 @@ def fetch_events(url: str, headers: dict, *, get=None, sleep=time.sleep) -> list
         if url in seen or len(seen) >= 200:
             raise RuntimeError("Microsoft Graph calendar pagination did not finish.")
         seen.add(url)
-        for attempt in range(3):
-            response = get(url, headers=headers, timeout=60, allow_redirects=False)
-            if response.status_code == 200:
-                break
-            retry = response.headers.get("Retry-After", str(1 << attempt))
-            if response.status_code in (429, 503) and attempt < 2 and retry.isdigit() and len(retry) < 3 and int(retry) <= 10:
-                sleep(int(retry))
-                continue
-            raise RuntimeError(f"Graph calendar request failed ({response.status_code}); no partial month was imported.")
+        tries = 0
+        while (response := get(url, headers=headers, timeout=60, allow_redirects=False)).status_code != 200:
+            # As long as Microsoft says, or 1, 2, 4 and then 8 seconds: https://learn.microsoft.com/en-us/graph/throttling
+            said = response.headers.get("Retry-After", "")
+            wait = max(int(said), 1) if said.isdecimal() else min(2 ** tries, 8)
+            if response.status_code not in (429, 503) or waited + wait > BUSY_TIMEOUT_SECONDS:
+                raise RuntimeError(f"Graph calendar request failed ({response.status_code}); no partial month was imported.")
+            log(f"Microsoft is busy. Trying again in {wait}s.")
+            for _ in range(wait):
+                # Windows can end this program only between two of them.
+                sleep(1)
+            waited += wait
+            tries += 1
         page = response.json()
         if not isinstance(page, dict) or not isinstance(page.get("value"), list):
             raise RuntimeError("Microsoft Graph returned an invalid calendar page; no partial month was imported.")
@@ -958,12 +1015,97 @@ def wait_for_access_token_in_current_url(driver, timeout_seconds: int = 12) -> s
     return None
 
 
+class PermissionNeeded(RuntimeError):
+    """Microsoft does not give what was asked for. `problem`: 'permission' (the person has to allow it), 'admin' (only an
+    administrator can), 'declined', or 'person' (a quiet run came to what only the person can answer)."""
+
+    def __init__(self, problem: str):
+        super().__init__(problem)
+        self.problem = problem
+
+
+PERMISSION_TITLE = re.compile(r"permissions? requested|ה?הרשאות ה?מבוקשות")
+ADMIN_TITLE = re.compile(r"need admin approval|approval required|(?:נדרש|דרוש|צריך)\b.{0,12}\bאישור\b.{0,8}\bמנהל.{0,12}")
+ADMIN_CODE = re.compile(r"aadsts(?:90094|90095|900941)\b")
+
+
+def page_lines(driver) -> list[str]:
+    body = driver.find_element(By.TAG_NAME, "body")
+    return [" ".join(line.split()).lower() for line in (getattr(body, "text", "") or "").splitlines()]
+
+
+def permission_page(driver) -> str:
+    """The page on which only the person may answer: 'permission' where one can accept or decline, 'admin' where only an
+    administrator can allow it, '' on every other page. Its button "Accept" has the id of "Next" and "Yes" on the others.
+    In a quiet run also 'person': Microsoft wants a name or a password, or DUO an approval.
+
+    Microsoft can change each of these signs, so one of them is enough. Graph Explorer's own page writes about permissions as
+    well and is no question."""
+    if unattended and (is_at_duo(driver) or shown_field(driver, "loginfmt") or shown_field(driver, "passwd")):
+        return "person"
+    address = urlparse(driver.current_url or "")
+    host = (address.hostname or "").lower()
+    if not host or host == "developer.microsoft.com" or host.endswith("duosecurity.com"):
+        return ""
+    lines = page_lines(driver)
+    text = " ".join(lines)
+    if (
+        ADMIN_CODE.search(text)
+        or "that only an admin can grant" in text
+        or any(ADMIN_TITLE.fullmatch(line) for line in lines)
+        # The form that asks an administrator has a field for the reason. No page of a sign-in has one.
+        or any(field.is_displayed() for field in driver.find_elements(By.TAG_NAME, "textarea"))
+    ):
+        return "admin"
+    names = [tag.get_attribute("content") for tag in driver.find_elements(By.CSS_SELECTOR, "meta[name='PageID']")]
+    paths = [address.path, *(urlparse(form.get_attribute("action") or "").path for form in driver.find_elements(By.TAG_NAME, "form"))]
+    if (
+        any("consent" in (name or "").lower() for name in names)
+        or any("/consent" in path.lower() for path in paths)
+        or driver.find_elements(By.ID, "appDomainLinkToAppInfo")
+        or any(PERMISSION_TITLE.match(line) for line in lines)
+        or "aadsts65001" in text
+    ):
+        return "permission"
+    return ""
+
+
+def raise_for_permission_page(driver) -> None:
+    """Nothing is pressed on that page, in no mode. Asked after a button was found: a page that came later makes the button stale."""
+    try:
+        found = permission_page(driver)
+        if found == "permission":
+            # The page fills itself. A moment later it can say that only an administrator may allow this.
+            time.sleep(1)
+            found = permission_page(driver) or found
+    except (WebDriverException, ProtocolError, OSError):
+        # The page is changing, or its window has closed.
+        return
+    if found:
+        raise PermissionNeeded(found)
+
+
+def shown_field(driver, name: str):
+    """Microsoft's pages also carry fields out of sight, for the password manager of the browser."""
+    return next((field for field in driver.find_elements(By.NAME, name) if field.is_displayed()), None)
+
+
+def has_stay_signed_in_marks(driver) -> bool:
+    return bool(driver.find_elements(By.CSS_SELECTOR, "#KmsiDescription, #kmsiTitle"))
+
+
+def asks_to_stay_signed_in(driver) -> bool:
+    # Older pages have a box "Keep me signed in" beside the password. That is not this question.
+    return not shown_field(driver, "passwd") and ("stay signed in?" in page_lines(driver) or has_stay_signed_in_marks(driver))
+
+
 def click_stay_signed_in_confirmation(driver) -> bool:
     try:
         body_text = (driver.find_element(By.TAG_NAME, "body").text or "").lower()
+        marked = has_stay_signed_in_marks(driver)
     except Exception:
-        body_text = ""
-    if "stay signed in" not in body_text and "keep me signed in" not in body_text:
+        return False
+    if "stay signed in" not in body_text and "keep me signed in" not in body_text and not marked:
         return False
     selectors = [
         (By.ID, "idSIButton9"),
@@ -973,13 +1115,15 @@ def click_stay_signed_in_confirmation(driver) -> bool:
     for selector in selectors:
         try:
             button = WebDriverWait(driver, 2).until(EC.element_to_be_clickable(selector))
+            raise_for_permission_page(driver)
             button.click()
             log("Clicked stay-signed-in confirmation.")
             return True
         except TimeoutException:
             continue
-        except StaleElementReferenceException:
-            continue
+        except (StaleElementReferenceException, ElementClickInterceptedException):
+            # Another page is here now, or this one still moves. It is looked at again before anything is pressed.
+            return False
     return False
 
 
@@ -1183,6 +1327,7 @@ def wait_for_microsoft_oauth_redirect(
         if token:
             log("Microsoft Graph token captured after DUO approval.")
             return token
+        raise_for_permission_page(driver)
         now = time.time()
         if now - last_graph_query >= 2:
             try:
@@ -1215,6 +1360,16 @@ def wait_for_microsoft_oauth_redirect(
     return None
 
 
+def is_at_duo(driver) -> bool:
+    """Whether this window shows the page of DUO, by itself or in a frame."""
+    frames = driver.find_elements(By.CSS_SELECTOR, "iframe, frame")
+    for address in [driver.current_url, *(frame.get_attribute("src") for frame in frames)]:
+        host = (urlparse(address or "").hostname or "").lower()
+        if host == "duosecurity.com" or host.endswith(".duosecurity.com"):
+            return True
+    return False
+
+
 def duo_still_asks(driver) -> bool:
     """Whether a window still shows the page of DUO, so that nobody has approved the sign-in yet."""
     try:
@@ -1224,11 +1379,8 @@ def duo_still_asks(driver) -> bool:
     for handle in handles:
         try:
             driver.switch_to.window(handle)
-            frames = driver.find_elements(By.CSS_SELECTOR, "iframe, frame")
-            for address in [driver.current_url, *(frame.get_attribute("src") for frame in frames)]:
-                host = (urlparse(address or "").hostname or "").lower()
-                if host == "duosecurity.com" or host.endswith(".duosecurity.com"):
-                    return True
+            if is_at_duo(driver):
+                return True
         except (NoSuchWindowException, WebDriverException, ProtocolError, OSError):
             continue
     return False
@@ -1341,12 +1493,25 @@ def extract_access_token_from_performance_entries(entries: object) -> str | None
     return None
 
 
-def extract_access_token_from_performance_log(driver) -> str | None:
+def performance_entries(driver) -> list:
+    """What Chrome wrote down since the last call. Every entry comes only once."""
     try:
         entries = driver.get_log("performance")
     except Exception:
-        return None
-    token = extract_access_token_from_performance_entries(entries)
+        return []
+    return entries if isinstance(entries, list) else []
+
+
+ASKS_FOR_TOKEN = re.compile(r'"url":\s*"https://login\.microsoftonline\.com/[^"?]*/oauth2/')
+
+
+def asks_for_token(entries: list) -> bool:
+    """Whether Graph Explorer asked Microsoft for a token by itself. It does so for a sign-in that it still has."""
+    return any(ASKS_FOR_TOKEN.search(str(entry.get("message"))) for entry in entries if isinstance(entry, dict))
+
+
+def extract_access_token_from_performance_log(driver) -> str | None:
+    token = extract_access_token_from_performance_entries(performance_entries(driver))
     if token:
         log("Microsoft Graph token acquired from authenticated Graph request.")
     return token
@@ -1687,23 +1852,65 @@ def try_select_account_tile(driver, username: str | None, only_this: bool = Fals
     return False
 
 
-def click_graph_sign_in(driver) -> bool:
-    selectors = [
-        (
-            By.CSS_SELECTOR,
-            "#root > div > div > div.___1cj2dat.f22iagw.f122n59.f1869bpl.f4ey0zi.ff2sm71.f1db7c0c.febqm8h > div.___cnp5r70.f22iagw.f122n59.f1l02sjl.f1immsc2.f1q8lukm > button:nth-child(10)",
-        ),
-        (By.XPATH, "//button[contains(., 'Sign in') or contains(., 'Sign In')]"),
-        (By.CSS_SELECTOR, "button[aria-label*='Sign in' i]"),
-    ]
-    for selector in selectors:
+GRAPH_SIGN_IN_BUTTONS = [
+    (
+        By.CSS_SELECTOR,
+        "#root > div > div > div.___1cj2dat.f22iagw.f122n59.f1869bpl.f4ey0zi.ff2sm71.f1db7c0c.febqm8h > div.___cnp5r70.f22iagw.f122n59.f1l02sjl.f1immsc2.f1q8lukm > button:nth-child(10)",
+    ),
+    (By.XPATH, "//button[contains(., 'Sign in') or contains(., 'Sign In')]"),
+    (By.CSS_SELECTOR, "button[aria-label*='Sign in' i]"),
+]
+
+
+def graph_sign_in_button(driver):
+    for selector in GRAPH_SIGN_IN_BUTTONS:
+        for button in driver.find_elements(*selector)[:1]:
+            if button.is_displayed() and button.is_enabled():
+                return button
+    return None
+
+
+def click_graph_sign_in(driver, timeout_seconds: int = 18) -> bool:
+    # All of them in every round: which one the page has changes with its version.
+    deadline = time.time() + timeout_seconds
+    while True:
         try:
-            button = WebDriverWait(driver, 6).until(EC.element_to_be_clickable(selector))
-            button.click()
-            return True
-        except TimeoutException:
-            continue
-    return False
+            button = graph_sign_in_button(driver)
+            if button:
+                button.click()
+                return True
+        except (StaleElementReferenceException, ElementClickInterceptedException):
+            pass
+        if time.time() >= deadline:
+            return False
+        time.sleep(0.25)
+
+
+def token_of_open_session(driver, timeout_seconds: int = 10) -> str | None:
+    """The token of a sign-in that Graph Explorer still has. When it has none its page shows that soon: for a whole second it
+    offers "Sign in" and asks Microsoft for nothing."""
+    deadline = time.time() + timeout_seconds
+    offered = 0
+    asking = False
+    while time.time() < deadline:
+        entries = performance_entries(driver)
+        token = (
+            extract_access_token_from_oauth_capture(driver)
+            or extract_access_token_from_performance_entries(entries)
+            or extract_access_token(driver)
+            or extract_access_token_from_indexeddb(driver)
+        )
+        if token:
+            return token
+        asking = asking or asks_for_token(entries)
+        try:
+            offered = offered + 1 if graph_sign_in_button(driver) else 0
+        except WebDriverException:
+            offered = 0
+        if offered > 2 and not asking:
+            return None
+        time.sleep(0.5)
+    return None
 
 
 def find_graph_explorer_window(driver) -> bool:
@@ -1736,6 +1943,9 @@ def wait_for_login_window(driver, timeout_seconds: int = 20) -> bool:
     while time.time() < deadline:
         if find_login_window(driver):
             return True
+        if unattended:
+            # The window can be at DUO already.
+            raise_for_permission_page(driver)
         now = time.time()
         if now - last_log > 8:
             log("Waiting for Microsoft sign-in window.")
@@ -1761,6 +1971,16 @@ def is_browser_transport_error(exc: Exception) -> bool:
             "disconnected",
             "failed to decode response",
         ]
+    )
+
+
+def is_window_gone(exc: Exception) -> bool:
+    """Whether the window was closed, or the whole browser. Selenium tells the second only in the text of its exception."""
+    text = str(exc).lower()
+    return (
+        isinstance(exc, NoSuchWindowException)
+        or is_browser_transport_error(exc)
+        or any(words in text for words in ("invalid session", "not reachable", "disconnected"))
     )
 
 
@@ -1813,24 +2033,433 @@ def wait_for_graph_explorer_after_duo(driver, timeout_seconds: int = 60) -> bool
         return False
 
 
-def sign_in_with_browser(browser: str, headless: bool, anybody: bool) -> tuple[str | None, bool]:
-    """The token, and whether the saved user name was used to get it. Without `anybody` no other account is chosen."""
+def shows_accounts(driver) -> bool:
+    """Whether the list of accounts is there: with the saved user in it, or complete. "Use another account" is its last entry."""
+    username = os.getenv("MS_USERNAME", "").strip().lower()
+    tiles = driver.find_elements(
+        By.CSS_SELECTOR,
+        "#tilesHolder [role='button'], div[data-test-id='accountTile'], div[data-test-id='tile'], div[role='option']",
+    )
+    for tile in tiles:
+        lines = [line.strip() for line in (tile.text or "").lower().splitlines()]
+        if (username and username in lines) or "use another account" in lines or tile.get_attribute("id") == "otherTile":
+            return True
+    return False
+
+
+# The pages of a sign-in that a step can meet instead of its own.
+SIGN_IN_PAGES = {
+    "accounts": shows_accounts,
+    "password": lambda driver: shown_field(driver, "passwd"),
+    "duo": is_at_duo,
+    "stay": asks_to_stay_signed_in,
+}
+
+
+class Waits:
+    """The waits of one sign-in. Each ends as soon as the page of a later step is there. The time it did not need is added to
+    the later steps, so nothing is given up sooner than when every step waited for its own page alone."""
+
+    def __init__(self, driver):
+        self.driver = driver
+        self.rest = 0.0
+        self.seen = ""
+        # What stood on a page before it was answered is no error of this sign-in: an organization can write "to change your
+        # password, call ..." on each of its pages.
+        self.known: set[str | None] = set()
+        self.answered = False
+
+    def until(self, seconds: float, find=None, later: tuple[str, ...] = (), with_rest: bool = False):
+        """What `find` finds or None, and which page is there instead: one of `later`, 'back' (the window is at Graph
+        Explorer again), 'closed', or '' when the time is over. A page for a permission and a new error of Microsoft end the
+        sign-in. `find` can also press: on a page that changes or is still covered that is tried again in the next round."""
+        # Half a second more, like Selenium's own waits: they look once again after their time.
+        limit = (seconds + 0.5 if seconds else 0) + (self.rest if with_rest else 0)
+        begun = time.time()
+        self.known.add(microsoft_sign_in_error_message(self.driver))
+        while True:
+            found, page = self.look(find, later)
+            used = time.time() - begun
+            # A page counts when it is there twice in a row, so nothing is pressed while it still moves.
+            settled = page == "closed" or (page and page == self.seen)
+            self.seen = page
+            if found or settled or used >= limit:
+                break
+            time.sleep(0.25)
+        self.rest = max(limit - used, 0) + (0 if with_rest else self.rest)
+        self.answered = True
+        return found, page
+
+    def look(self, find, later):
+        driver = self.driver
+        try:
+            driver.switch_to.default_content()
+            host = (urlparse(driver.current_url or "").hostname or "").lower()
+            if host == "developer.microsoft.com":
+                return None, "back"
+            raise_for_permission_page(driver)
+            found = find() if find else None
+            if found:
+                return (None if found is COMING else found), ""
+            page = next((page for page in later if SIGN_IN_PAGES[page](driver)), "")
+            error = microsoft_sign_in_error_message(driver)
+            if error and self.answered and error not in self.known:
+                raise RuntimeError(error)
+            self.known.add(error)
+            return None, page
+        except (WebDriverException, ProtocolError, OSError) as exc:
+            if is_window_gone(exc):
+                return None, "closed"
+            # The page is changing. The next look sees the new one.
+            return None, ""
+
+
+# The page of this step has just come. It can miss what is typed or pressed, so it counts from the next look on.
+COMING = object()
+
+
+def standing(find):
+    """`find`, with COMING in the place of what it finds for the first time."""
+    found = None
+
+    def find_again():
+        nonlocal found
+        before, found = found, find()
+        return found if before or not found else COMING
+
+    return find_again
+
+
+def hidden_field(driver, name: str):
+    """A field that is there, whether it can be seen or not. The last resort of a step that has waited to its end."""
+    try:
+        return next(iter(driver.find_elements(By.NAME, name)), None)
+    except WebDriverException:
+        return None
+
+
+def type_in(field, text: str) -> None:
+    if unattended:
+        # The field came after the last look at the page.
+        raise PermissionNeeded("person")
+    field.send_keys(text)
+    field.send_keys(Keys.RETURN)
+
+
+class Walk(NamedTuple):
+    """How far the pages of Microsoft were answered. `end`: 'other' (only the account of somebody else is offered), 'closed'
+    (the window is gone), 'duo' (the person approves the sign-in now), 'token' or 'open'. `named`: with the saved user name.
+    `rest`: the seconds that were not needed."""
+
+    end: str
+    named: bool
+    rest: float = 0.0
+    token: str | None = None
+
+
+def sign_in_at_microsoft(driver, anybody: bool, seen: bool = False) -> Walk:
+    """Answers the pages of Microsoft in this window, one after the other: the account, the password, "Stay signed in?", DUO.
+
+    `seen`: the person has this window before them, and its address already names the saved user. They answer DUO there."""
     username = os.getenv("MS_USERNAME", "").strip()
     password = os.getenv("MS_PASSWORD", "")
-    named = False
+    waits = Waits(driver)
+    named = seen
+    account_picked = False
+
+    def pick_account():
+        return try_select_account_tile(driver, username if username else None, not anybody)
+
+    def find_password():
+        return shown_field(driver, "passwd")
+
+    @standing
+    def find_continue():
+        button = next(iter(driver.find_elements(By.ID, "idSIButton9")), None)
+        return button if button and button.is_displayed() and button.is_enabled() else None
+
+    def press_continue():
+        button = find_continue()
+        if not button or button is COMING:
+            return None
+        answered = "stay" if asks_to_stay_signed_in(driver) else "other"
+        raise_for_permission_page(driver)
+        button.click()
+        return answered
+
+    username_field, page = waits.until(
+        8, standing(lambda: shown_field(driver, "loginfmt")), ("password", "accounts", "duo", "stay")
+    )
+    if not username_field and not page:
+        username_field = hidden_field(driver, "loginfmt")
+    if username_field:
+        if not username:
+            log("Username required but MS_USERNAME is empty.")
+        else:
+            type_in(username_field, username)
+            named = True
+    elif not seen or page in ("", "accounts"):
+        account_picked = bool(waits.until(0, pick_account, ("password", "duo", "stay"), with_rest=True)[0])
+        if account_picked:
+            log("Selected existing account tile.")
+            named = not anybody
+        elif not anybody:
+            return Walk("other", named)
+        else:
+            log("Username field not found. Reusing current browser session.")
+            if not seen and page not in ("back", "closed") and find_graph_explorer_window(driver):
+                access_token = wait_for_access_token(driver, 20)
+                if access_token:
+                    log("Recovered Graph access token from existing session.")
+                    return Walk("token", named, token=access_token)
+
+    password_field, page = waits.until(3 if account_picked else 8, standing(find_password), ("duo", "stay"))
+    if account_picked and not password_field and not page:
+        # The list is gone by now. If it is not, the press came before the page was ready.
+        again = waits.until(0, lambda: shows_accounts(driver) and pick_account())[0]
+        password_field, page = waits.until(8 if again else 5, standing(find_password), ("duo", "stay"))
+    if not password_field and not page:
+        password_field = hidden_field(driver, "passwd")
+    if page == "closed":
+        log("Password step unavailable after account selection. Continuing.")
+
+    password_used = False
+    if password_field:
+        if not password:
+            log("Password required but MS_PASSWORD is empty.")
+        else:
+            type_in(password_field, password)
+            password_used = True
+
+    waits.until(2, None, ("duo", "stay"))
+    raise_for_microsoft_sign_in_error(driver)
+    continued, page = waits.until(6, press_continue, ("duo",))
+    if continued:
+        log("Clicked sign-in button after password." if password_used else "Clicked continue button after account selection.")
+
+    raise_for_microsoft_sign_in_error(driver)
+    if page == "closed":
+        log("Microsoft auth window closed before DUO inspection. Continuing token recovery from Graph Explorer.")
+        return Walk("closed", named)
+    if seen:
+        return Walk("open", named)
+    if continued == "stay" and not waits.until(3, None, ("duo",))[1]:
+        # Like the list of accounts: still there after three seconds, it is answered again.
+        waits.until(0, lambda: asks_to_stay_signed_in(driver) and press_continue())
+
     duo_clicked = False
-    auth_window_closed = False
+    try:
+        duo_button, page = waits.until(
+            10,
+            lambda: find_duo_action_button(driver, "push")
+            or find_duo_action_button(driver, "call")
+            or find_duo_action_button(driver, "passcode"),
+            # The page "Stay signed in?" stays for a moment after its answer.
+            () if continued == "stay" else ("stay",),
+            with_rest=True,
+        )
+        if duo_button:
+            answer_duo(driver)
+            duo_clicked = True
+            driver.switch_to.default_content()
+        elif page != "closed":
+            raise_for_microsoft_sign_in_error(driver)
+            log("DUO verification buttons not found. Continuing.")
+    except (NoSuchWindowException, WebDriverException, ProtocolError, OSError) as exc:
+        if not isinstance(exc, NoSuchWindowException) and not is_browser_transport_error(exc):
+            raise
+        page = "closed"
+    if page == "closed":
+        log("Microsoft auth window closed while checking DUO. Continuing token recovery from Graph Explorer.")
+    if duo_clicked:
+        return Walk("duo", named)
+    return Walk("closed" if page == "closed" else "open", named, waits.rest)
+
+
+def answer_duo(driver) -> None:
+    """Asks the person how to approve the sign-in, and does that on the page of DUO."""
+    if unattended:
+        raise PermissionNeeded("person")
+    begun = time.time()
+    duo_action, duo_passcode = request_duo_action()
+    # A page that has just come can miss a press. The person mostly needs longer than this to choose.
+    time.sleep(max(begun + 2 - time.time(), 0))
+    try:
+        if duo_action == "passcode":
+            if not duo_passcode:
+                raise RuntimeError("Enter a valid numeric DUO passcode.")
+            log("Submitting DUO passcode.")
+            submit_duo_passcode(driver, duo_passcode)
+            delivery_state = wait_for_duo_request_confirmation(driver, duo_action)
+        else:
+            duo_action_button = WebDriverWait(driver, 10).until(
+                lambda current_driver: find_duo_action_button(current_driver, duo_action)
+            )
+            state_before_click, duo_error = duo_request_state(driver, duo_action)
+            if state_before_click == "error" and duo_error:
+                raise RuntimeError(duo_error)
+            # The person had two minutes to choose. Another page can be here by now.
+            raise_for_permission_page(driver)
+            action_label = "phone call" if duo_action == "call" else "push"
+            log(f"Requesting DUO {action_label}.")
+            duo_action_button.click()
+            delivery_state = wait_for_duo_request_confirmation(driver, duo_action)
+    except TimeoutException as exc:
+        action_label = {"call": "phone call", "push": "push", "passcode": "passcode"}[duo_action]
+        raise RuntimeError(f"The DUO {action_label} button is not available on the sign-in page.") from exc
+    if duo_action == "passcode":
+        log("DUO passcode accepted.")
+        log("Waiting for Microsoft sign-in to finish.")
+    elif duo_action == "call":
+        log("DUO phone call request confirmed by DUO.")
+        log("Waiting for DUO phone call approval.")
+    else:
+        log("DUO push request confirmed by DUO.")
+        if delivery_state == "manual":
+            log("Open Duo Mobile manually if no notification appears.")
+        log("Waiting for DUO approval in Duo Mobile.")
+
+
+def build_permission_url(need: str, username: str) -> str:
+    """The address at which Microsoft shows its page "Permissions requested", unless the person has accepted it before."""
+    params = {
+        "client_id": GRAPH_EXPLORER_CLIENT_ID,
+        "response_type": "code",
+        "redirect_uri": GRAPH_EXPLORER_URL,
+        "response_mode": "fragment",
+        "scope": f"https://graph.microsoft.com/{need} https://graph.microsoft.com/User.Read openid profile",
+        "login_hint": username,
+        # Only the answer counts. Nobody can use the code that comes with it: this is a random value without a secret behind it.
+        "code_challenge": secrets.token_urlsafe(32),
+        "code_challenge_method": "S256",
+    }
+    return f"https://login.microsoftonline.com/common/oauth2/v2.0/authorize?{urlencode(params)}"
+
+
+def answer_in_address(address: str | None) -> str:
+    """What Microsoft sent back to Graph Explorer: 'accepted', 'declined' or 'admin', and '' while the window is at Microsoft."""
+    parsed = urlparse(address or "")
+    if (parsed.hostname or "").lower() != "developer.microsoft.com":
+        return ""
+    said = {**parse_qs(parsed.query), **parse_qs(parsed.fragment)}
+    error = said.get("error", [""])[0]
+    text = said.get("error_description", [""])[0]
+    if not error:
+        return "accepted"
+    if ADMIN_CODE.search(text.lower()):
+        return "admin"
+    if error == "access_denied" or "AADSTS65004" in text:
+        return "declined"
+    code = re.search(r"AADSTS\d+", text)
+    raise RuntimeError(f"Microsoft could not ask for your permission ({code[0] if code else 'it gave no reason'}).")
+
+
+def wait_for_answer(driver) -> None:
+    """Until the person has accepted, in the window that they see. Nothing is pressed here but the answer to "Stay signed
+    in?", which can come before the page for the permission."""
+    said = set()
+
+    def ask(line: str) -> None:
+        if line in said:
+            return
+        said.add(line)
+        log(line)
+        try:
+            # HRS Desktop can stand before it.
+            driver.execute_cdp_cmd("Page.bringToFront", {})
+        except Exception:
+            pass
+
+    asked = False
+    deadline = time.time() + PERMISSION_TIMEOUT_SECONDS
+    while time.time() < deadline:
+        try:
+            answer = answer_in_address(driver.current_url)
+            if answer == "accepted":
+                return
+            page = answer or permission_page(driver)
+            if page in ("declined", "admin"):
+                raise PermissionNeeded(page)
+            if page:
+                ask("Microsoft asks for your permission. Answer in its window.")
+                if not asked:
+                    asked = True
+                    deadline = time.time() + PERMISSION_TIMEOUT_SECONDS
+            elif is_at_duo(driver):
+                ask("DUO asks for your approval. Answer in its window.")
+            elif not click_stay_signed_in_confirmation(driver):
+                raise_for_microsoft_sign_in_error(driver)
+        except PermissionNeeded as exc:
+            if exc.problem != "permission":
+                raise
+        except (WebDriverException, ProtocolError, OSError) as exc:
+            if is_window_gone(exc):
+                raise RuntimeError("The window of Microsoft was closed before an answer.") from None
+        time.sleep(0.5)
+    if asked:
+        raise RuntimeError("Microsoft's question for your permission was not answered in time.")
+    if duo_still_asks(driver):
+        raise RuntimeError("DUO verification timed out. Start a new sync.")
+    raise RuntimeError("Microsoft did not show its page for your permission.")
+
+
+def ask_for_permission(driver, need: str, anybody: bool) -> bool:
+    """Shows Microsoft's page "Permissions requested" and waits for the person's answer. False: only the account of somebody
+    else is offered. It ends without an error only when the person accepted, now or earlier."""
+    log("Opening the page of Microsoft that asks for your permission.")
+    driver.get(build_permission_url(need, os.getenv("MS_USERNAME", "").strip()))
+    WebDriverWait(driver, 30).until(EC.presence_of_element_located((By.TAG_NAME, "body")))
+    try:
+        if sign_in_at_microsoft(driver, anybody, seen=True).end == "other":
+            return False
+    except PermissionNeeded as page:
+        if page.problem != "permission":
+            raise
+    wait_for_answer(driver)
+    log("Microsoft has your permission.")
+    return True
+
+
+def forget_kept_token(driver) -> None:
+    """Graph Explorer keeps its token in the browser until its end, and that can be a day. After this, and before its page is
+    opened, it needs a new one. The person stays signed in: that is in the cookies of Microsoft, and they stay."""
+    # https://chromedevtools.github.io/devtools-protocol/tot/Storage/#method-clearDataForOrigin
+    driver.execute_cdp_cmd(
+        "Storage.clearDataForOrigin",
+        {"origin": "https://developer.microsoft.com", "storageTypes": "local_storage,indexeddb"},
+    )
+
+
+def sign_in_with_browser(browser: str, headless: bool, anybody: bool, ask: str = "", renew: bool = False) -> tuple[str | None, bool]:
+    """The token, and whether the saved user name was used to get it. Without `anybody` no other account is chosen.
+    `ask`: a permission that the person is asked for first, in a window that they see. `renew`: Microsoft refused the token
+    that the browser can still have."""
+    global from_before
+    from_before = ""
+    named = False
+    closed = False
 
     log(f"Opening {browser.title()} for Microsoft Graph authentication.")
     driver = build_driver(browser, headless)
     try:
+        if ask:
+            if not ask_for_permission(driver, ask, anybody):
+                return None, named
+            # The window closes when the person has answered. The rest is the sign-in as always, out of sight.
+            driver.quit()
+            headless = True
+            driver = build_driver(browser, headless)
+        # A token from before the answer does not have the permission. Safari begins with an empty storage each time.
+        if (ask or renew) and browser == "chrome":
+            forget_kept_token(driver)
         driver.get(GRAPH_EXPLORER_URL)
         WebDriverWait(driver, 30).until(EC.presence_of_element_located((By.TAG_NAME, "body")))
         log("Graph Explorer loaded.")
 
-        access_token = wait_for_access_token(driver, 10)
+        access_token = token_of_open_session(driver, 10)
         if access_token:
             log("Using existing Microsoft session.")
+            from_before = access_token
             return access_token, named
 
         # Start from Graph Explorer's own MSAL flow. It owns the PKCE verifier and can
@@ -1840,7 +2469,12 @@ def sign_in_with_browser(browser: str, headless: bool, anybody: bool) -> tuple[s
         sign_in_clicked = click_graph_sign_in(driver)
         if sign_in_clicked:
             log("Clicked Graph Explorer sign-in.")
-            login_window_found = wait_for_login_window(driver, 20)
+            login_window_found = wait_for_login_window(driver, 5)
+            if not login_window_found:
+                # The window opens with the press, before it has a page. Without one the press came too early.
+                if len(driver.window_handles) == 1 and click_graph_sign_in(driver, 0):
+                    log("Clicked Graph Explorer sign-in again.")
+                login_window_found = wait_for_login_window(driver, 15)
         else:
             login_window_found = False
             log("Graph Explorer sign-in button not found. Checking existing session.")
@@ -1859,156 +2493,13 @@ def sign_in_with_browser(browser: str, headless: bool, anybody: bool) -> tuple[s
                 if browser == "safari":
                     dismiss_safari_cookie_prompt()
 
-                account_picked = False
-                username_field = None
-                try:
-                    username_field = WebDriverWait(driver, 8).until(
-                        EC.presence_of_element_located((By.NAME, "loginfmt"))
-                    )
-                except TimeoutException:
-                    account_picked = try_select_account_tile(driver, username if username else None, not anybody)
-                    if account_picked:
-                        log("Selected existing account tile.")
-                        named = not anybody
-                    elif not anybody:
-                        return None, named
-
-                if username_field:
-                    if not username:
-                        log("Username required but MS_USERNAME is empty.")
-                    else:
-                        username_field.send_keys(username)
-                        username_field.send_keys(Keys.RETURN)
-                        named = True
-                elif not account_picked:
-                    log("Username field not found. Reusing current browser session.")
-                    if find_graph_explorer_window(driver):
-                        access_token = wait_for_access_token(driver, 20)
-                        if access_token:
-                            log("Recovered Graph access token from existing session.")
-                            return access_token, named
-                password_field = None
-                try:
-                    password_field = WebDriverWait(driver, 8).until(
-                        EC.presence_of_element_located((By.NAME, "passwd"))
-                    )
-                except TimeoutException:
-                    password_field = None
-                except (NoSuchWindowException, WebDriverException) as exc:
-                    if isinstance(exc, NoSuchWindowException) or is_browser_transport_error(exc):
-                        auth_window_closed = True
-                    log(f"Password step unavailable after account selection. Continuing. reason={exc.__class__.__name__}")
-
-                password_used = False
-                if password_field:
-                    if not password:
-                        log("Password required but MS_PASSWORD is empty.")
-                    else:
-                        password_field.send_keys(password)
-                        password_field.send_keys(Keys.RETURN)
-                        password_used = True
-
-                try:
-                    time.sleep(2)
-                    raise_for_microsoft_sign_in_error(driver)
-                    sign_in_button_after_password = WebDriverWait(driver, 6).until(
-                        EC.element_to_be_clickable((By.ID, "idSIButton9"))
-                    )
-                    sign_in_button_after_password.click()
-                    if password_used:
-                        log("Clicked sign-in button after password.")
-                    else:
-                        log("Clicked continue button after account selection.")
-                except TimeoutException:
-                    pass
-                except StaleElementReferenceException:
-                    try:
-                        sign_in_button_after_password = WebDriverWait(driver, 6).until(
-                            EC.element_to_be_clickable((By.ID, "idSIButton9"))
-                        )
-                        sign_in_button_after_password.click()
-                    except Exception:
-                        log("Failed to click final sign-in button. Continuing.")
-                except (NoSuchWindowException, WebDriverException) as exc:
-                    if isinstance(exc, NoSuchWindowException) or is_browser_transport_error(exc):
-                        auth_window_closed = True
-                    log(f"Microsoft continue step unavailable. Continuing. reason={exc.__class__.__name__}")
-
-                raise_for_microsoft_sign_in_error(driver)
-                if auth_window_closed:
-                    log("Microsoft auth window closed before DUO inspection. Continuing token recovery from Graph Explorer.")
-                else:
-                    try:
-                        WebDriverWait(driver, 10).until(
-                            lambda current_driver: find_duo_action_button(current_driver, "push")
-                            or find_duo_action_button(current_driver, "call")
-                            or find_duo_action_button(current_driver, "passcode")
-                        )
-                        duo_action, duo_passcode = request_duo_action()
-                        try:
-                            if duo_action == "passcode":
-                                if not duo_passcode:
-                                    raise RuntimeError("Enter a valid numeric DUO passcode.")
-                                log("Submitting DUO passcode.")
-                                submit_duo_passcode(driver, duo_passcode)
-                                delivery_state = wait_for_duo_request_confirmation(
-                                    driver, duo_action
-                                )
-                            else:
-                                duo_action_button = WebDriverWait(driver, 10).until(
-                                    lambda current_driver: find_duo_action_button(
-                                        current_driver, duo_action
-                                    )
-                                )
-                                state_before_click, duo_error = duo_request_state(
-                                    driver, duo_action
-                                )
-                                if state_before_click == "error" and duo_error:
-                                    raise RuntimeError(duo_error)
-                                action_label = "phone call" if duo_action == "call" else "push"
-                                log(f"Requesting DUO {action_label}.")
-                                duo_action_button.click()
-                                delivery_state = wait_for_duo_request_confirmation(
-                                    driver, duo_action
-                                )
-                        except TimeoutException as exc:
-                            action_label = {
-                                "call": "phone call",
-                                "push": "push",
-                                "passcode": "passcode",
-                            }[duo_action]
-                            raise RuntimeError(
-                                f"The DUO {action_label} button is not available on the sign-in page."
-                            ) from exc
-                        duo_clicked = True
-                        if duo_action == "passcode":
-                            log("DUO passcode accepted.")
-                            log("Waiting for Microsoft sign-in to finish.")
-                        elif duo_action == "call":
-                            log("DUO phone call request confirmed by DUO.")
-                            log("Waiting for DUO phone call approval.")
-                        else:
-                            log("DUO push request confirmed by DUO.")
-                            if delivery_state == "manual":
-                                log(
-                                    "Open Duo Mobile manually if no notification appears."
-                                )
-                            log("Waiting for DUO approval in Duo Mobile.")
-                        driver.switch_to.default_content()
-                    except TimeoutException:
-                        raise_for_microsoft_sign_in_error(driver)
-                        log("DUO verification buttons not found. Continuing.")
-                    except (NoSuchWindowException, WebDriverException, ProtocolError, OSError) as exc:
-                        if isinstance(exc, NoSuchWindowException) or is_browser_transport_error(exc):
-                            auth_window_closed = True
-                            log(
-                                "Microsoft auth window closed while checking DUO. "
-                                "Continuing token recovery from Graph Explorer."
-                            )
-                        else:
-                            raise
-
-                if duo_clicked:
+                walk = sign_in_at_microsoft(driver, anybody)
+                named = walk.named
+                closed = walk.end == "closed"
+                access_token = walk.token
+                if walk.end == "other":
+                    return None, named
+                if walk.end == "duo":
                     log(
                         "Waiting up to "
                         f"{DUO_MICROSOFT_REDIRECT_TIMEOUT_SECONDS} seconds for "
@@ -2019,11 +2510,9 @@ def sign_in_with_browser(browser: str, headless: bool, anybody: bool) -> tuple[s
                     )
                     if not access_token:
                         raise RuntimeError(missing_duo_redirect_message(driver))
-                elif not auth_window_closed:
+                elif walk.end == "open":
                     click_stay_signed_in_confirmation(driver)
-                    access_token = wait_for_microsoft_oauth_redirect(driver, 20)
-                else:
-                    access_token = None
+                    access_token = wait_for_microsoft_oauth_redirect(driver, 20 + walk.rest)
                 if access_token:
                     return access_token, named
             else:
@@ -2041,8 +2530,11 @@ def sign_in_with_browser(browser: str, headless: bool, anybody: bool) -> tuple[s
 
         log("Waiting for Graph access token.")
         try:
-            trigger_graph_query(driver)
-            access_token = wait_for_access_token(driver, 30, include_indexeddb=True)
+            # After the sign-in Graph Explorer asks by itself who has signed in. It needs a moment for that.
+            access_token = wait_for_access_token(driver, 2) if closed else None
+            if not access_token:
+                trigger_graph_query(driver)
+                access_token = wait_for_access_token(driver, 30, include_indexeddb=True)
             if not access_token:
                 log("Triggering token request from Graph Explorer UI.")
                 trigger_token_request(driver)
@@ -2096,19 +2588,22 @@ def account_of(token: str, username: str) -> tuple[str, bool]:
     return str(account or ""), username.casefold() in (str(name).casefold() for name in names)
 
 
-def obtain_graph_token_via_browser(browser: str, headless: bool) -> str:
-    """Signs in as the user in Settings. The browser stays signed in, and that can be somebody else."""
+def known_account(profile: str) -> str | None:
+    """The account that the saved user name signed in as in this profile. Without it nobody knows whose profile it is."""
+    try:
+        with open(os.path.join(profile, "hrs-account"), encoding="utf-8") as file:
+            return file.read()
+    except OSError:
+        return None
+
+
+def obtain_graph_token_via_browser(browser: str, headless: bool, **how) -> str:
+    """Signs in as the user in Settings. The browser stays signed in, and that can be somebody else. `how`: see sign_in_with_browser."""
     username = os.getenv("MS_USERNAME", "").strip()
     profile = os.getenv("MEETINGS_CHROME_PROFILE", "").strip()
-    # The account that this user name signed in as in this profile. Without it nobody knows whose profile it is.
-    note = os.path.join(profile, "hrs-account")
     for last_try in (False, True):
-        try:
-            with open(note, encoding="utf-8") as file:
-                known = file.read()
-        except OSError:
-            known = None
-        token, named = sign_in_with_browser(browser, headless, not username or known is not None or last_try)
+        known = known_account(profile)
+        token, named = sign_in_with_browser(browser, headless, not username or known is not None or last_try, **how)
         if token and not username:
             return token
         if token:
@@ -2116,11 +2611,14 @@ def obtain_graph_token_via_browser(browser: str, headless: bool) -> str:
             if named or same_name or (known is not None and (not known or not account or known == account)):
                 if profile:
                     try:
-                        with open(note, "w", encoding="utf-8") as file:
+                        with open(os.path.join(profile, "hrs-account"), "w", encoding="utf-8") as file:
                             file.write(account)
                     except OSError:
                         pass
                 return token
+        if unattended:
+            # The next try begins with the name and the password.
+            raise PermissionNeeded("person")
         log("Signing in again with the saved user name.")
         if os.path.basename(profile).startswith("meetings-chrome-profile"):
             # Windows keeps the files for a moment after the browser has closed.
@@ -2130,6 +2628,67 @@ def obtain_graph_token_via_browser(browser: str, headless: bool) -> str:
                     break
                 time.sleep(0.2)
     raise RuntimeError("Microsoft opened the calendar of another account than the saved user name.")
+
+
+def token_details(token: str) -> dict | None:
+    """The line about a token for the app, or None: Microsoft does not promise that a token can be read."""
+    claims = decode_jwt_payload(token)
+    expires, scopes = claims.get("exp"), claims.get("scp")
+    if not isinstance(expires, (int, float)) or not isinstance(scopes, str):
+        return None
+    names = [claims.get(name) for name in ("upn", "unique_name", "preferred_username", "email")]
+    account = next((name for name in names if isinstance(name, str) and name), os.getenv("MS_USERNAME", "").strip())
+    return {"token": normalize_token_value(token), "account": account, "expires": int(expires), "scopes": scopes.split()}
+
+
+def allows(scopes: list[str], need: str) -> bool:
+    """Whoever may change mails may also read them."""
+    have = {scope.lower() for scope in scopes}
+    return need.lower() in have or need.lower() + "write" in have
+
+
+def given_token(username: str) -> str | None:
+    """The token that the app still has from a moment ago, if it can read the calendar of the saved user. It saves a sign-in."""
+    # Taken out of the environment, so that no browser gets it.
+    token = normalize_token_value(os.environ.pop("GRAPH_ACCESS_TOKEN", ""))
+    details = token_details(token)
+    if not details or not username or details["expires"] < time.time() + 120 or not allows(details["scopes"], "Calendars.Read"):
+        return None
+    account, same_name = account_of(token, username)
+    known = known_account(os.getenv("MEETINGS_CHROME_PROFILE", "").strip())
+    return token if same_name or (known and known == account) else None
+
+
+CALENDAR_NEEDS = {
+    "permission": "Microsoft asks for your permission before the calendar can be read. Nothing was accepted for you.",
+    "admin": "Microsoft needs the approval of an administrator before the calendar can be read.",
+}
+
+
+def sign_in_for_calendar(args: argparse.Namespace, **how) -> str:
+    try:
+        return obtain_graph_token_via_browser(args.browser, args.headless, **how)
+    except PermissionNeeded as exc:
+        raise RuntimeError(CALENDAR_NEEDS[exc.problem]) from None
+
+
+def give_token(args: argparse.Namespace) -> int:
+    """Prints a token with the permission `args.need`, or why there is none. It goes to the app only, never into a log line."""
+    if not os.getenv("MS_USERNAME", "").strip():
+        raise RuntimeError("Save your Microsoft user name in HRS Desktop first.")
+    try:
+        details = token_details(obtain_graph_token_via_browser(
+            args.browser, args.headless, ask=args.need if args.ask else "", renew=args.renew
+        ))
+        if not details:
+            raise RuntimeError("Microsoft gave a token that does not say what it may read.")
+        if not allows(details["scopes"], args.need):
+            raise PermissionNeeded("permission")
+    except PermissionNeeded as exc:
+        print(json.dumps({"problem": exc.problem}))
+        return 3
+    print(json.dumps(details))
+    return 0
 
 
 def ipc_text(value, max_units: int) -> str:
@@ -2226,10 +2785,12 @@ def normalize_calendar_events(all_events, timezone_name, attendance_lookup=None)
 
 
 def main() -> int:
+    global unattended
     args = parse_args()
+    unattended = args.quiet
     stop_with_the_app()
-    username = os.getenv("MS_USERNAME", "").strip()
-    password = os.getenv("MS_PASSWORD", "")
+    if args.token:
+        return give_token(args)
 
     start_of_month, end_of_month, month_key = month_range(args.month, args.tz)
     api_url = (
@@ -2241,16 +2802,31 @@ def main() -> int:
     )
     log(f"Meeting date window: {month_key} ({start_of_month} -> {end_of_month}).")
 
-    access_token = obtain_graph_token_via_browser(args.browser, args.headless)
+    given = given_token(os.getenv("MS_USERNAME", "").strip())
+    if given:
+        log("Using the Microsoft sign-in of a moment ago.")
+    access_token = given or sign_in_for_calendar(args)
 
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Content-Type": "application/json",
-        "Prefer": f'outlook.timezone="{args.tz}"',
-    }
+    def read_month() -> tuple[dict, list[dict]]:
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json",
+            "Prefer": f'outlook.timezone="{args.tz}"',
+        }
+        log("Fetching calendarView events from Microsoft Graph.")
+        return headers, fetch_events(api_url, headers)
 
-    log("Fetching calendarView events from Microsoft Graph.")
-    all_events = fetch_events(api_url, headers)
+    try:
+        headers, all_events = read_month()
+    except RuntimeError as exc:
+        # Only a token from before is worth another sign-in, and only one. A new one that is refused would be refused again.
+        if access_token not in (given, from_before) or "(401)" not in str(exc):
+            raise
+        # With this line the app forgets it as well.
+        log("Microsoft no longer accepts the sign-in from before. Signing in again.")
+        given = None
+        access_token = sign_in_for_calendar(args, renew=True)
+        headers, all_events = read_month()
     log(f"Microsoft Graph returned {len(all_events)} raw calendar events.")
 
     attendance_lookup = (lambda url: fetch_attendance(url, headers)) if args.attendance else None
@@ -2281,6 +2857,11 @@ def main() -> int:
                     }
                 )
 
+    # The app keeps this sign-in for the mail. It asks for that, and an older one gets only the meetings.
+    if not given and os.getenv("MEETINGS_GIVE_SIGN_IN") == "1":
+        details = token_details(access_token)
+        if details:
+            print(json.dumps(details))
     output = {"month": month_key, "count": len(meetings), "meetings": meetings}
     print(json.dumps(output, ensure_ascii=True))
     return 0

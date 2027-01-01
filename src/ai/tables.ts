@@ -3,12 +3,14 @@ import { shiftDay } from '../capForecast'
 import { weekday } from '../commitments'
 import { monthEnd, monthTitle } from '../monthModel'
 import { recentMonths } from '../personalInsights'
-import type { Table } from './contract'
+import type { Query, Table } from './contract'
+import { either } from './names'
 
 // The time of a question, and how sums become the rows of a table. Every cell is final: an engine only repeats it.
 
 /** At most so many rows go to an engine, and so many months are read for one time. */
 export const ROWS = 40, MONTHS = 12
+const TEAM_MONTHS = 3
 export const NONE = '—'
 
 export type Span = {
@@ -19,7 +21,7 @@ export type Span = {
   notes: string[]
 }
 /** An engine can say 31 November, and the year 1 for a time without a beginning. */
-const realDay = (date: string) =>
+export const realDay = (date: string) =>
   !date.startsWith('20') ? '' : !Number.isNaN(weekday(date)) ? date : /^\d{4}-(?:0[1-9]|1[0-2])-/.test(date) ? monthEnd(date.slice(0, 7)) : ''
 
 /** The days that count. What is still to come counts only when the question is about nothing else. */
@@ -93,6 +95,21 @@ export function tabulate<T>({ title, heads, groups, columns: wanted, notes = [],
     notes: more > 0 ? [`and ${more} more${newest ? ', earlier' : ''}`, ...notes] : notes
   }
 }
+
+export const total = (items: { minutes: number }[]) => items.reduce((sum, item) => sum + item.minutes, 0)
+export const given = (names: string[]) => [...new Set(names.map(name => name.trim()).filter(Boolean))]
+export const several = (names: string[], most = 3) => names.slice(0, most).join(', ') + (names.length > most ? ` and ${names.length - most} more` : '')
+export const nothing = (title: string, notes: string[]): Table => ({ title, head: [], rows: [], total: [], notes })
+
+type Times = Pick<Query, 'from' | 'to' | 'versusFrom' | 'versusTo'>
+export const isCompared = (q: Times) => Boolean(q.versusFrom || q.versusTo)
+/** One time or two. For a team "always" is short, because every person and month is a request of its own. */
+export const spansOf = (q: Times, today: string, team = false) =>
+  [[q.from, q.to], ...(isCompared(q) ? [[q.versusFrom, q.versusTo]] : [])].map(([from, to]) => spanOf(from, to, today, team && !from ? TEAM_MONTHS : undefined))
+/** "export" or "ייצוא" */
+export const quoted = (words: string) => either(words).map(word => `"${word}"`).join(' or ')
+export const titled = (what: string, spans: Span[], { by = '', names = '', words = '' }) =>
+  `${what}${by && ` by ${by}`}${names && ` for ${names}`}${words && ` with ${quoted(words)}`}, ${spans.map(when).join(' and ')}`
 
 /** Both numbers, the difference and what it is in percent. An unknown one is compared with nothing. */
 export function against(now: number | null, then: number | null, text: (value: number) => string) {

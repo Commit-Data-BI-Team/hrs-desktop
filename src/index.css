@@ -201,7 +201,8 @@ body {
 }
 
 html[data-theme-mode='h4c37'] body {
-  font-family: "SF Mono", "JetBrains Mono", "Cascadia Code", "Menlo", "Consolas", monospace;
+  /* The first five have no Hebrew letters. Without a font of their own those would be as thin as a hair. */
+  font-family: "SF Mono", "JetBrains Mono", "Cascadia Code", "Menlo", "Consolas", "Arial Hebrew", "Segoe UI", monospace;
   letter-spacing: 0;
   text-shadow: 0 0 12px rgba(51, 255, 153, 0.08);
 }

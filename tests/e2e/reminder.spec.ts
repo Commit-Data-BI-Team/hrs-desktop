@@ -66,7 +66,7 @@ async function desk(world: World, verify: (desk: Desk) => Promise<void>) {
   const app = await electron.launch({ args: ['.', '--user-data-dir=' + dir], env: { ...process.env, HRS_E2E: '1', E2E_USE_FILE: '1' } })
   try {
     const page = await app.firstWindow()
-    await expect(page.getByRole('tab', { name: 'My month', exact: true })).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByRole('tab', { name: 'Log', exact: true })).toBeVisible({ timeout: 30_000 })
     await app.evaluate(({ ipcMain, Notification }, world) => {
       const state = { list: [] as Electron.Notification[], signedIn: world.signedIn !== false, phone: 0 }
       Object.assign(globalThis, { reminders: state })

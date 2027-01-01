@@ -68,7 +68,7 @@ const TOKEN = /\d{4}-\d\d-\d\d|\d{1,3}(?:,\d{3})+(?!\d)(?::\d\d|\.\d+)?|\d+:\d\d
 function tokens(text: string): Token[] {
   let end = 0
   return [...text.matchAll(TOKEN)].map(({ 0: found, index: at = 0 }) => {
-    const gap = /\s/.test(text.slice(end, at)), w = found.normalize('NFKC').toLowerCase().replace(/[\u0591-\u05c7]|['’׳"״]+$/g, '').replace(/^[–—−‑־]$/, '-')
+    const gap = /\s/.test(text.slice(end, at)), w = found.normalize('NFKC').toLowerCase().replace(/[\u0591-\u05bd\u05bf-\u05c7]|['’׳"״]+$/g, '').replace(/^[–—−‑־]$/, '-')
     end = at + found.length
     return { w: /^[½¼¾⅓⅔]$/.test(found) ? found : /^\d/.test(w) ? w.replace(/,/g, '') : w.replace(/^([ap])\.\s?m\.?$/, '$1m'), at, end, gap }
   })
@@ -97,6 +97,15 @@ function cardinal(t: Token[], i: number): Read | null {
   if (next === i + 1 && /ש[נת]י$/.test(t[i].w) && (/^[ובה]?(?:יום|ימי)$/.test(t[i - 1]?.w ?? '') || !/(?:ים|ות)$|^ה/.test(t[next]?.w ?? ''))) return null
   return { value: sum + part, next }
 }
+/** A length of the calendar, or one that has a name: "half a year", "חצי שנה". */
+const SPAN = /^(?:years?|months?|weeks?|quarters?|שנה|חודש|שבוע|רבעון)$/, THE_SPAN = /^(?:השנה|החודש|השבוע|הרבעון)$/, ORDER = /^ה?(?:ראשו(?:ן|נה)|שני(?:ה|יה)?|שלישית?|רביעית?|אחרו(?:ן|נה)|קודמת?|נוכחית?|באה?)$/
+/** What stands beside a part says that it is a time and no share: "half a year", "בחצי השנה האחרונה", "במחצית השנייה של 2026", "שנה וחצי". But "חצי השנה הלכה על Acme" is a share. */
+function isTime(t: Token[], i: number, next: number): boolean {
+  const word = (k: number) => t[k]?.w ?? '', k = /^(?:an?|-)$/.test(word(next)) ? next + 1 : next, at = /^ו?[בל]/.test(word(i)) && word(i).replace(/^ו?[בל]/, '') in PARTS
+  const back = /^an?$/.test(word(i - 1)) ? i - 1 : i, joint = word(back - 1) === 'and' ? back - 1 : back
+  if (/^(?:and$|ו)/.test(word(joint)) && [SPAN, THE_SPAN].some(span => span.test(word(joint - 1).replace(/^ב(?=ש|ח)/, '')))) return true
+  return SPAN.test(word(k)) || ORDER.test(word(k)) || (THE_SPAN.test(word(k)) && (at || ORDER.test(word(k + 1)))) || (at && (/^(?:19|20)\d\d$/.test(word(k)) || monthOf(word(k)) !== undefined))
+}
 /** "half", "a third", "two thirds", "שלושת רבעי". joined: only what belongs to a number before it, "and a half", "וחצי". */
 function fraction(t: Token[], i: number, joined = false): Read | null {
   const word = (k: number) => t[k]?.w ?? '', partOf = (w: string) => PARTS[w] ?? PARTS[w.replace(/s$|ים$|י$/, '')], bare = joined ? /^ו/ : /^ו?[בלמכ]?(?=[א-ת]{3})/
@@ -110,7 +119,8 @@ function fraction(t: Token[], i: number, joined = false): Read | null {
   // "the third", "last quarter" and "the first half" are none.
   if (!joined && !one && /^(?:third|quarter|fifth|tenth)$/.test(w) && word(k + 1) !== 'of') return null
   if (!joined && /^(?:the|first|second|third|fourth|last|this|next|other|previous)$/.test(word(i - 1))) return null
-  return { value, next: k + (one ? 2 : 1) }
+  const next = k + (one ? 2 : 1)
+  return !joined && isTime(t, i, next) ? null : { value, next }
 }
 const beside = (t: Token[], k: number) => { while (BESIDE.test(t[k]?.w ?? '') && t[k + 1]) k += 1; return k }
 
@@ -292,6 +302,13 @@ function known(step: Step, { turns, tables }: Talk, asked: string, clocks: strin
         Boolean(value % 1 && dates.some(date => date.month && Math.abs(date.value + date.month / 100 - value) < .001))
     }
   }
+}
+
+const NO_STEP: Step = { kind: 'answer', text: '', choices: [], table: 0, look: [], rows: [], edits: [] }
+/** The numbers of a text that stand in no table and that the person did not say, as they are written there. */
+export function unknownNumbers(texts: string[], tables: Table[], said: string[]): string[] {
+  const isKnown = known(NO_STEP, { turns: [], tables }, said.join('\n'), [])
+  return [...new Set(texts.flatMap(text => marksOf(text).filter(mark => !isKnown(mark)).map(({ from, to }) => plainText(text.slice(from, to)))))]
 }
 
 /** What is wrong with the numbers of a step, in words for the engine, or ''. clocks: when the meetings are that the facts name. An answer takes its numbers from a table. */

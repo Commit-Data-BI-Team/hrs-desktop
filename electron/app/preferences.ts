@@ -104,7 +104,7 @@ type Schema = {
   hrsCredentialFlowMigrationVersion?: number
 }
 
-const store = settingsStore<Schema>('hrs-preferences', 'automatic sign-in, reminder, calendar, favourite projects, links to Jira worklogs, days not in team data yet')
+const store = settingsStore<Schema>('hrs-preferences', 'automatic sign-in, reminder, calendar, favourite projects, links to Jira worklogs, days not in Supabase yet')
 
 const HRS_CREDENTIAL_FLOW_MIGRATION_VERSION = 1
 

@@ -1,0 +1,67 @@
+/* Botti. The look comes from tray-ui.css; here are the colours of the customers and what no other screen has.
+   The five colours were computed so that everybody can tell any two of them apart, also without red or green (docs/DESIGN.md). */
+:root {
+  --bo-1: #4385e4; --bo-2: #59c0ad; --bo-3: #dca2ff; --bo-4: #ee904d; --bo-5: #c95897;
+  --bo-rest: color-mix(in srgb, var(--ink) 34%, transparent);
+}
+:root[data-theme-mode='liquid'] {
+  --bo-1: #f5f5f6; --bo-2: #999ba0; --bo-3: #c9cacd; --bo-4: #6e7075; --bo-5: #4f5156;
+  --bo-rest: color-mix(in srgb, var(--ink) 16%, transparent);
+}
+/* A screen for reading: more room than the others have. */
+.bo { --tu-gap-line: 10px; --tu-gap-field: 14px; --tu-gap-block: 14px; }
+.bo .tu-card { padding: 16px; border-radius: 14px; }
+.bo .tu-title { font-size: 13px; }
+.bo-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--bo, var(--bo-rest)); }
+
+/* The question. The field is a surface of its own, with the engine and the way to send it inside, and what belongs to it stands around it. */
+.bo-ask { display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; }
+.bo-ask > :not(.bo-field, .bo-chips, .tu-card) { margin: 0 4px; }
+.bo-ask p { overflow-wrap: anywhere; }
+.bo-field { padding: 13px 10px 10px 16px; border: 1px solid transparent; border-radius: 14px; background: var(--tu-field); cursor: text; }
+.bo-field:focus-within { border-color: var(--tu-accent); }
+.bo-field > textarea {
+  display: block; width: 100%; min-width: 0; min-height: 42px; max-height: 128px; margin: 0; padding: 0 6px 0 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 14px; line-height: 1.45; text-align: start; unicode-bidi: isolate; resize: none; field-sizing: content;
+}
+.bo-field > textarea:focus { outline: none; }
+.bo-field > textarea::placeholder { color: var(--tu-muted); opacity: 1; }
+.bo-field-end { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; }
+.bo-field-end > :last-child { margin-inline-start: auto; }
+.bo-field.is-small { display: flex; align-items: flex-end; gap: 10px; padding-block: 6px; padding-inline-end: 6px; }
+.bo-field.is-small > textarea { flex: 1; min-height: 0; padding-block: 5px; }
+.bo-send { flex: none; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: var(--tu-accent); color: var(--tu-on-accent) !important; cursor: pointer; appearance: none; }
+.bo-send:hover:not(:disabled) { filter: brightness(1.06); }
+.bo-send:disabled { background: var(--tu-fill); color: var(--tu-muted) !important; cursor: default; }
+.bo-send.is-stop { background: var(--tu-fill); color: var(--ink) !important; }
+.bo-chips { display: flex; flex-wrap: wrap; gap: 7px; min-width: 0; }
+.bo-chips > .tu-btn { min-width: 0; max-width: 100%; overflow-wrap: anywhere; text-align: start; white-space: normal; }
+.bo-back { display: grid; gap: var(--tu-gap-line); }
+
+/* What the engine and the app do for this question. The last line is still going on. */
+.bo-steps { display: grid; gap: 7px; padding: 0; list-style: none; }
+.bo-steps > li { display: flex; align-items: center; gap: 9px; color: var(--ink); text-align: start; }
+.bo-steps > li::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--tu-accent); }
+.bo-steps > li.is-over { color: var(--tu-muted); }
+.bo-steps > li.is-over::before { background: var(--bo-rest); }
+/* The card below says what is going on right now, and more of it. */
+.bo-steps:has(+ .tu-card) > :last-child, .bo-steps:has(+ .tu-card):has(> :only-child) { display: none; }
+
+/* An answer takes the place of everything below the question. */
+.bo-answer, .bo-first { margin-top: 22px; }
+/* Before a question there is only how the month stands. */
+.bo-first { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--tu-gap-block); }
+.bo-first > p { margin: 0 4px; }
+.bo-question { display: flex; align-items: flex-start; gap: 10px; margin: 0 4px 12px; }
+.bo-back > .bo-question { margin: 0; }
+.bo-question > h2 { flex: 1; min-width: 0; margin: 0; color: var(--tu-muted); font-size: 13px; font-weight: 400; line-height: 1.45; overflow-wrap: anywhere; text-align: start; unicode-bidi: plaintext; }
+.bo-question > .tu-icon { margin-block: -5px; margin-inline: 0 -8px; }
+.bo-old { margin: -4px 4px 12px; }
+.bo-before { margin-top: var(--tu-gap-block); }
+.bo-before > .tu-title { margin: 0 0 4px; }
+.bo-before .tu-name { flex: 1; text-align: left; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .bo-steps > li { animation: tu-fade 260ms var(--tu-ease) backwards; }
+  .bo-steps > li:last-child::before { animation: bo-going 1.3s ease-in-out infinite; }
+}
+@keyframes bo-going { 50% { opacity: 0.25; transform: scale(0.7); } }

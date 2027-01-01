@@ -57,7 +57,7 @@ const day = (page: Page, number: number) =>
 
 test('screens are named tabs, and looking at another month never moves the day being reported', async () => {
   await withTray('manager', async (page, app) => {
-    await expect(page.getByRole('tab')).toHaveText(['Log', 'Team', 'My month', 'Sprint', 'Settings'])
+    await expect(page.getByRole('tab')).toHaveText(['Log', 'Botti', 'Team', 'Settings'])
     await expect(tab(page, 'Log')).toHaveAttribute('aria-selected', 'true')
     await expect(page.locator('#tray-panel')).toHaveAttribute('aria-labelledby', 'tray-tab-log')
 
@@ -67,7 +67,7 @@ test('screens are named tabs, and looking at another month never moves the day b
     await expect(page.getByLabel('Report date')).toHaveValue(chosen.format('YYYY-MM-DD'))
     await page.getByLabel('Comment', { exact: true }).fill('Half written')
 
-    await tab(page, 'My month').click()
+    await tab(page, 'Botti').click()
     await page.getByRole('button', { name: 'Previous month', exact: true }).click()
     await page.getByRole('button', { name: 'Previous month', exact: true }).click()
     await expect(page.locator('.tray-month-label')).toHaveText(chosen.subtract(2, 'month').format('MMMM YYYY'))
@@ -82,8 +82,8 @@ test('screens are named tabs, and looking at another month never moves the day b
     await expect(page.getByLabel('Report date')).toHaveValue(chosen.subtract(1, 'month').format('YYYY-MM-DD'))
 
     await tab(page, 'Log').press('ArrowRight')
-    await expect(tab(page, 'Team')).toBeFocused()
-    await expect(tab(page, 'Team')).toHaveAttribute('aria-selected', 'true')
+    await expect(tab(page, 'Botti')).toBeFocused()
+    await expect(tab(page, 'Botti')).toHaveAttribute('aria-selected', 'true')
     await page.keyboard.press('End')
     await expect(tab(page, 'Settings')).toHaveAttribute('aria-selected', 'true')
     await expect(page.locator('.tray-month-label')).toHaveCount(0) // Settings has no month
@@ -108,7 +108,7 @@ test('screens are named tabs, and looking at another month never moves the day b
 
 test('Log work names what is missing, goes there, and then shows how the day will look', async () => {
   await withTray('employee', async (page, app) => {
-    await expect(page.getByRole('tab')).toHaveText(['Log', 'My month', 'Sprint', 'Settings'])
+    await expect(page.getByRole('tab')).toHaveText(['Log', 'Botti', 'Settings'])
     await day(page, 1).click()
     await openManualReport(page)
     const go = page.getByRole('button', { name: 'Log work', exact: true })

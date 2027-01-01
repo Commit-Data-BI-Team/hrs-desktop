@@ -62,6 +62,10 @@ test('percents and parts', () => {
   for (const text of ['61%', '63 percent', 'half of it', 'חצי מהזמן', 'a third of it', 'two thirds', 'שליש', 'about half', 'less than a quarter of it', 'פחות מרבע', 'more than two thirds', '37.5%', '12%', 'ten percent']) expect(said(text, [CUSTOMERS]), text).not.toBe('')
   for (const text of ['27% less', '22:15 less', '22 and a quarter hours less', 'ירידה של 27%', '3 days more', '11% more reports', 'after 15 workdays it was 70 hours', '22 workdays', 'November had 22']) expect(said(text, [VERSUS]), text).toBe('')
   for (const text of ['28% less', '22 hours less', '23 workdays', '3 reports more', '15 reports', '10 days']) expect(said(text, [VERSUS]), text).not.toBe('')
+  // A half that is a time says nothing about the hours, in both languages. A half of a time that went somewhere does.
+  for (const text of ['בחצי השנה האחרונה', 'במחצית השנייה של השנה', 'בחצי הראשון של החודש', 'בשליש הראשון של החודש', 'ברבע האחרון של השנה', 'במחצית החודש', 'בחצי השנה', 'לאורך חצי שנה', 'במחצית דצמבר', 'שנה וחצי', 'בשנה וחצי האחרונות', 'כחצי שנה',
+    'Half a year', 'in the last half year', 'a half-year report', 'the last year and a half', 'half a month']) expect(said(text, [CUSTOMERS]), text).toBe('')
+  for (const text of ['חצי השנה הלכה עליהם', 'מחצית החודש הלכה עליהם', 'יותר מחצי השבוע', 'כחצי החודש', 'חצי מהחודש', 'half the year went there', 'half of the month', 'a year of work, half of it there']) expect(said(text, [table({ title: 'Hours', head: ['Customer', 'Hours', 'Share'], rows: [['Acme', '10:00', '12%'], ['Globex', '73:20', '88%']] })]), text).not.toBe('')
   // A half or a quarter of something else is no number.
   for (const text of ['in the first half of December', 'last quarter of the year', 'the other half', 'the third one', 'the third week', 'החצי השני']) expect(said(text, [CUSTOMERS]), text).toBe('')
 })
@@ -88,6 +92,9 @@ test('days and times of the tables, and no other', () => {
     'on 16 December', 'on 14 December', '15 November', 'ב-15 בנובמבר', '15 December 2025', 'Dec 14', '14.12', '14/12', '2026-12-14', 'on the 14th', 'on the 15th and 16th', 'ב-14 בדצמבר', 'ב-15 וב-16 בדצמבר', '15 and 16 December', 'in December 2025', 'from 9:00 to 13:00', '09:00–12:00', 'at 10', 'at 5 pm', 'בחמש', 'עד 19:00',
     'Sprint 15 planning', 'PROJ-121', '14 days'
   ]) expect(said(text, [REPORTS]), text).not.toBe('')
+  // The Hebrew dash is a dash and no vowel sign.
+  for (const text of ['ב־15 בדצמבר', 'ב־15 ו־17 בדצמבר', 'ב־15 וב־17 בדצמבר', 'מ־9:00 עד 12:30', 'ב־3 דיווחים', '3:30 ב־15.12', 'בין ה־15 ל־17 בדצמבר']) expect(said(text, [REPORTS]), text).toBe('')
+  for (const text of ['ב־16 בדצמבר', 'ב־15 ו־16 בדצמבר', 'מ־8:00 עד 12:30', 'ב־4 דיווחים']) expect(said(text, [REPORTS]), text).not.toBe('')
   // "In December 22 workdays" is a count and no day of December.
   expect(said('In November 22 workdays', [VERSUS])).toBe('')
   expect(said('In December 23 workdays', [VERSUS])).not.toBe('')

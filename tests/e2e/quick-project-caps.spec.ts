@@ -26,7 +26,7 @@ const roomIn = (details: Locator) => details.evaluate(element => {
 test('tray lists only my actual month projects with cap progress or plain hours', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'hrs-quick-project-caps-'))
   const now = new Date()
-  const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-04`
+  const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`
   const monthLabel = (offset: number) =>
     new Date(now.getFullYear(), now.getMonth() + offset, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' })
   const app = await electron.launch({
@@ -115,6 +115,27 @@ test('tray lists only my actual month projects with cap progress or plain hours'
         Boolean(document.querySelector(a)!.compareDocumentPosition(document.querySelector(b)!) & Node.DOCUMENT_POSITION_FOLLOWING)
       return follows('.log-overview', '.quick-project-caps') && follows('.quick-project-caps', '.tray-calendar-shell')
     })).toBe(true)
+
+    // The customer gets another name here. HRS keeps its own, and Reset brings that back.
+    const line = (name: string) => caps.locator('.quick-project-toggle').filter({ hasText: name })
+    const rename = (name: string) => caps.getByRole('button', { name: `Rename customer ${name}`, exact: true })
+    await line('Northwind').click()
+    await rename('Northwind').click()
+    const field = caps.getByRole('textbox', { name: /^Customer name/ })
+    await expect(field).toBeFocused()
+    await field.fill('Blue North')
+    await caps.getByRole('button', { name: 'Save customer name', exact: true }).click()
+    await expect(line('Blue North')).toContainText('Core platform')
+    await expect(line('Northwind')).toHaveCount(0)
+    await expect(caps).toContainText('In HRS: Northwind')
+    await expect(rename('Blue North')).toBeFocused()
+    await page.reload()
+    await page.evaluate(() => window.hrs.setTrayPinned(true))
+    await expect(line('Blue North')).toBeVisible()
+    await line('Blue North').click()
+    await rename('Blue North').click()
+    await caps.getByRole('button', { name: 'Reset', exact: true }).click()
+    await expect(line('Northwind')).toBeVisible()
 
     await page.getByRole('button', { name: 'Next month', exact: true }).click()
     await expect(page.locator('.tray-month-label')).toHaveText(monthLabel(1))
@@ -231,7 +252,7 @@ test('goal and cap of a project in one short row, details in place, folded while
     await expect(box.locator('.quick-project-cap').last()).toContainText('New Client')
 
     // One click opens everything about the project in place, a second click closes it.
-    const toggle = row('Orchid Bank').getByRole('button', { name: /Orchid Bank/ })
+    const toggle = row('Orchid Bank').getByRole('button', { name: /^Orchid Bank/ })
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
     await toggle.click()
     await expect(toggle).toHaveAttribute('aria-expanded', 'true')

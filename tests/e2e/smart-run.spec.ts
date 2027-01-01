@@ -244,12 +244,37 @@ test('every report of a list knows what its day has to hold just before it', asy
 
 test('a report that only waits its turn is asked again, and a warning does not stop the list', async () => {
   const { it, api } = fake((_fill, n) => (n === 2 ? { saved: false, warning: 'Another report is being saved.', wait: true }
-    : n === 4 ? { saved: true, warning: 'Hours saved in HRS. Do not log them again. Not in the team data yet.' } : saved))
+    : n === 4 ? { saved: true, warning: 'Saved in HRS. Jira DEMO-7 stays as it is.' } : saved))
   const store = await list(api, dates.slice(0, 3).map(row))
   await saveBatch(store, api, routes)
   expect(it.sent.map(f => f.date)).toEqual([dates[0], dates[1], dates[1], dates[2]])
   expect(stats(store)).toEqual(['saved', 'saved', 'saved, warning'])
-  expect(store.get().batch!.note).toBe('All 3 reports saved in HRS. Do not log them again. Needs attention: Tue 15 Dec 09:00: Not in the team data yet.')
+  expect(store.get().batch!.note).toBe('All 3 reports saved in HRS. Do not log them again. Needs attention: Tue 15 Dec 09:00: Jira DEMO-7 stays as it is.')
+})
+
+test('what comes by itself is part of the good news of one report, and a list says nothing of it', async () => {
+  const later = 'Saved in HRS. Supabase gets it later.'
+  const { api } = fake(() => ({ saved: true, later })), store = await list(api, dates.slice(0, 2).map(row))
+  await saveBatch(store, api, routes)
+  expect(stats(store)).toEqual(['saved', 'saved'])
+  expect(store.get().batch!.note).toBe('All 2 reports saved.')
+})
+
+test('what waits for the person is said once for the whole list, and it stays when a day is settled later', async () => {
+  const settings = 'Supabase gets it once it is connected in Settings.', jira = 'Jira gets it once it is connected again in Settings.', ask = 'Supabase does not take it yet. Ask an administrator.'
+  for (const [later, says] of [
+    [`Saved in HRS. ${settings}`, settings], [`Saved in HRS. ${ask}`, ask], [`Saved in HRS. Jira gets it later. ${ask}`, ask], [`Saved in HRS. ${jira} Supabase gets it later.`, jira], [`Saved in HRS. ${jira} ${settings}`, `${jira} ${settings}`]
+  ]) {
+    const { api } = fake(() => ({ saved: true, later })), store = await list(api, dates.slice(0, 2).map(row))
+    await saveBatch(store, api, routes)
+    expect(store.get().batch!.note).toBe(`All 2 reports saved. ${says}`)
+  }
+  const { api } = fake((_fill, n) => (n === 1 ? { saved: true, warning: 'Saved in HRS. Jira DEMO-7 stays as it is.' } : n === 2 ? { saved: true, later: `Saved in HRS. ${settings}` } : { saved: false, warning: 'HRS_PENDING_VERIFICATION' })), store = await list(api, dates.slice(0, 3).map(row))
+  await saveBatch(store, api, routes)
+  expect(store.get().batch!.note).toBe('Stopped at Tue 15 Dec. HRS did not answer, so it is not clear yet whether this report was saved. This is checked by itself. Saved 2 of 3. ' +
+    `${settings} Already in HRS: Sun 13 Dec – Mon 14 Dec. Do not log them again. Needs attention: Sun 13 Dec 09:00: Jira DEMO-7 stays as it is.`)
+  settleDay(store, dates[2], { committed: true, other: false })
+  expect(store.get().batch!.note).toMatch(/^All 3 reports saved\. Supabase gets it once it is connected in Settings\. Already in HRS/)
 })
 
 test('another account stops the list before its next report and keeps no text', async () => {
@@ -340,4 +365,57 @@ test('one choice is enough for all days with the same unknown name', () => {
   expect(tasks(batch).slice(0, 3)).toEqual(['r102', 'r102', 'r102'])
   expect(batch.items[4]).toMatchObject({ routeId: '', aliasSource: 'Borealis' })
   expect(batch.items[4].customerName).toBeUndefined()
+})
+
+// Words that come from another screen, such as "Log" beside a missing day in Botti.
+const AT = () => ({ today: dates[4], day: dates[4] })
+test('words from another screen take the place of what is written, which can be brought back', () => {
+  const store = createSmartStore(), taken: string[] = []
+  store.set({ sentence: 'Acme 9-12' })
+  store.hand('Contoso 3 hours today', AT, () => taken.push('yes'))
+  expect(store.get()).toMatchObject({ sentence: 'Contoso 3 hours today', cleared: { sentence: 'Acme 9-12' } })
+  expect(taken).toEqual(['yes'])
+})
+test('while a report is saved, words from another screen wait for its end and stand beside its answer', async () => {
+  let answer = (_: SaveAnswer) => {}
+  const { api } = fake(() => new Promise(done => { answer = done })), taken: string[] = [], fill = { route: routes[0], date: dates[0], from: '09:00', to: '12:00', comment: 'slides' }
+  const begin = () => {
+    const store = createSmartStore()
+    store.set({ sentence: 'Acme 9-12', draft: { comment: 'slides' } as Preview })
+    const run = saveDraft(store, api, fill)
+    store.hand('Contoso first', AT, () => taken.push('first'))
+    store.hand('Contoso 3 hours', AT, () => taken.push('second'))
+    return { store, run }
+  }
+  const good = begin()
+  await expect.poll(() => String(answer)).not.toBe('(_) => {}')
+  expect(good.store.get()).toMatchObject({ sentence: 'Acme 9-12', busy: 'save' })
+  answer(saved); await good.run
+  expect(good.store.get()).toMatchObject({ sentence: 'Contoso 3 hours', saved: 'Report saved.', draft: null, busy: '' })
+  expect(taken).toEqual(['second'])
+  // Only once: whatever is saved after that has nothing to do with these words.
+  good.store.clear({ sentence: '' }); good.store.set({ busy: '' })
+  expect(good.store.get().sentence).toBe('')
+
+  // HRS refused it. The report and the reason stay, and nobody took the words.
+  taken.length = 0
+  const bad = begin()
+  await new Promise(done => setTimeout(done)); answer({ saved: false, warning: 'HRS does not allow this day.' }); await bad.run
+  expect(bad.store.get()).toMatchObject({ sentence: 'Acme 9-12', draft: { comment: 'slides' }, error: expect.stringContaining('not allow') })
+  expect(taken).toEqual([])
+
+  // Somebody else signed in meanwhile.
+  const other = begin()
+  other.store.unhand(); other.store.clear()
+  expect([other.store.get().sentence, taken]).toEqual(['', []])
+})
+test('a list that is saved keeps its last word beside the words that waited', async () => {
+  const { api } = fake(async () => saved), store = await list(api), run = saveBatch(store, api, routes)
+  store.hand('Contoso 3 hours', AT)
+  await run
+  expect(store.get()).toMatchObject({ sentence: 'Contoso 3 hours', saved: 'All 5 reports saved.', batch: null, error: '' })
+  const half = fake(async (_fill, n) => (n > 1 ? { saved: false, warning: 'No.' } : saved)), stopped = await list(half.api), going = saveBatch(stopped, half.api, routes)
+  stopped.hand('Contoso 3 hours', AT)
+  await going
+  expect(stopped.get()).toMatchObject({ sentence: 'Acme 9-12 all week', batch: { phase: 'done' } })
 })

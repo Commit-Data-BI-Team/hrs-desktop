@@ -21,6 +21,7 @@ import {
   setPendingReportSyncMonths,
   updatePreferences
 } from '../app/preferences'
+import { emptyMail } from '../mail/empty'
 import { calendarUserChanged } from './meetings'
 
 const PREF_PATCH_KEYS = [
@@ -391,7 +392,11 @@ export function registerPreferencesIpc() {
   ipcMain.handle('app:setPreferences', async (_event, next: unknown) => {
     const before = getPreferences().meetingsUsername
     const saved = await updatePreferences(validatePreferencesPatch(next))
-    if (saved.meetingsUsername !== before) await calendarUserChanged(saved.meetingsUsername)
+    if (saved.meetingsUsername !== before) {
+      const changed = calendarUserChanged(saved.meetingsUsername)
+      emptyMail()
+      await changed
+    }
     return saved
   })
 

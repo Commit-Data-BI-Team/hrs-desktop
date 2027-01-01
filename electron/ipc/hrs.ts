@@ -6,6 +6,7 @@ import { assertValidDay, needsDayDetails, resolveDayRows, type DayRow, withTimes
 import { NoAnswer, RejectedWrite, writeDay, written } from '../hrs/dayWriter'
 import { discardLegacyHrsTokens, clearCustomAuth, getCustomAuth, setCustomAuth } from '../hrs/config'
 import { clearHrsCredentials, getHrsCredentials, setHrsCredentials } from '../hrs/credentials'
+import { emptyMail, mailIsFor } from '../mail/empty'
 import {
   validateDate,
   validateExactObject,
@@ -867,6 +868,7 @@ export async function getHrsSessionLogin(remembered = false): Promise<string | n
     const login = res.ok ? adminSessionLogin(await res.text()) : null
     if (cookie === await getCookieHeader(getLoginSession())) {
       if (res.status < 500) knownLogin = { session, login }
+      if (login) mailIsFor(login)
       return login
     }
   } catch { /* Unknown login requires user confirmation. */ }
@@ -1117,6 +1119,8 @@ export function registerHrsIpc(
   discardLegacyHrsTokens()
   ipcMain.handle('hrs:connectViaAdminLogin', async () => {
     await openLoginWindow()
+    // Anybody can sign in there. What is kept for the one before goes away when HRS says who it was.
+    await getHrsSessionLogin(true)
     try {
       await ensureCustomAuth(getLoginSession())
     } catch (err) {
@@ -1145,12 +1149,17 @@ export function registerHrsIpc(
     const login = await getHrsSessionLogin(true), saved = login && namesOne(login) ? null : (await getHrsCredentials()).username
     await setHrsCredentials(safeUsername, safePassword)
     // Another person: hours that are logged from now on may not go into the record of the one before.
-    if (!isSignedInAs(safeUsername, login, saved)) await getLoginSession().cookies.remove(HRS_ORIGIN + '/api/', 'sessionid')
+    if (!isSignedInAs(safeUsername, login, saved)) {
+      await getLoginSession().cookies.remove(HRS_ORIGIN + '/api/', 'sessionid')
+      // Where nobody was known before, it need not be another one. Nor is it one when only the password is new: HRS can greet with a first name in Hebrew.
+      if ((login || saved) && !isSignedInAs(safeUsername, null, saved)) emptyMail()
+    }
     return true
   })
 
   ipcMain.handle('hrs:clearCredentials', async () => {
     closeLoginWindow?.()
+    emptyMail()
     return clearHrsCredentials()
   })
 

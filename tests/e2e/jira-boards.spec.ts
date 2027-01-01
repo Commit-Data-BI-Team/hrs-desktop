@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { answer, connectJira, jiraMain } from './jira-main'
 import { run, tab } from './saving-app'
+import { hiddenTest } from './hidden-screens'
 
 // Atlassian takes the addresses that the Sprint tab read its issues from away on 30 January 2027. This Jira speaks both
 // forms: the older one counts from the start and tells a total, the newer one names the next page. Nothing here is real.
@@ -152,7 +153,7 @@ test('an issue that was changed here is read anew on every page, and not for eve
 })
 
 test('Start work and the last confirmation take the step they mean, and none when only a person can tell', async () => {
-  // Somebody is signed in to the team data, and everybody has confirmed the task.
+  // Somebody is signed in to Supabase, and everybody has confirmed the task.
   const row = { select: () => row, eq: () => row, maybeSingle: async () => ({ data: { id: 'task' }, error: null }) }
   const team = { auth: { onAuthStateChange() {}, getUser: async () => ({ data: { user: { id: 'u-dana' } }, error: null }) }, from: () => row,
     rpc: async () => ({ data: [{ required_count: 1, completed_count: 1 }], error: null }) }
@@ -180,7 +181,7 @@ test('Start work and the last confirmation take the step they mean, and none whe
   expect(await step('done', 'indeterminate: In Review', 'done: Cancelled', 'done: Closed as duplicate')).toBe('No Jira transition to Done is available.')
 })
 
-test('the Sprint tab shows the whole sprint after the date', async () => run({}, async ({ app, page }) => {
+hiddenTest('the Sprint tab shows the whole sprint after the date', async () => run({}, async ({ app, page }) => {
   const jira = await boards({ agile: 410 })
   await connectJira(app, jira)
   await page.reload()

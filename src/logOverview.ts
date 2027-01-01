@@ -29,6 +29,8 @@ export function syncHint(duo: DuoState, sending: DuoMethod | null = null, progre
   // After half a minute it says that an approval still counts.
   const left = /approval.*\((\d+)s remaining\)/i.exec(progress ?? '')
   if (left && Number(left[1]) <= 45 && (duo === 'push' || duo === 'call')) return 'Still waiting for approval'
+  // Microsoft and Duo can also ask in a window of their own. Nobody but the person answers there.
+  if (/answer in its window/i.test(progress ?? '')) return 'Answer in the browser window'
   if (duo === 'push') return 'Open Duo Mobile now'
   if (duo === 'call') return 'Answer the call'
   return ''
@@ -53,6 +55,8 @@ const PROBLEMS: Array<[RegExp, string, 'access'?]> = [
   [/account is locked/i, 'Microsoft has locked this account. Unlock it, then sync again.'],
   [/too many attempts/i, 'There were too many sign-in attempts. Wait a few minutes, check the saved password, then sync again.', 'access'],
   [/organizational access policy/i, 'Your organization does not allow this sign-in. Ask your IT team.'],
+  [/asks for your permission/i, 'Microsoft asks for your permission first. Sign in to Graph Explorer in your browser and accept it, then sync again.'],
+  [/approval of an administrator/i, 'Your organization has to allow this first. Ask your IT team.'],
   [/authentication could not be completed|graph access token/i, 'The Microsoft sign-in did not finish. Check the saved sign-in, then try again and approve it in Duo.', 'access'],
   [/request was denied/i, 'The sign-in was declined in Duo. Try again and approve it.'],
   [/rejected the passcode/i, 'Duo did not accept the passcode. Take a new one from Duo Mobile and try again.'],

@@ -1,0 +1,43 @@
+/* Tasks out of the mail. What to do comes first, one quiet line stands under it, and everything else after a press.
+   It stands between other cards, so its rows have the room and the sizes of all the rows on a page of Botti. */
+.mt { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--tu-gap-field); }
+/* The page has given the card a title already. */
+.mt-name { padding-bottom: 3px; font-weight: 600; }
+
+/* The arrow stands beside what to do. The quiet line has the whole width, so that who, whether and until when fit into it. */
+.mt-task > .tu-open { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px; min-height: 36px; padding-block: 6px; }
+.mt-task > .tu-open > .tu-chevron { align-self: start; margin-block: 5px 0; margin-inline: 4px 3px; }
+/* A Hebrew text begins at the left edge of the list, like all the others, and still reads from right to left. */
+.mt-todo { display: -webkit-box; width: fit-content; max-width: 100%; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.mt-task > [aria-expanded='true'] > .mt-todo { -webkit-line-clamp: none; }
+/* On a Hebrew page the list begins at the right, and so do the lines of an English text in it. */
+[dir='rtl'] :is(.mt-todo, .mt-quote, .mt-moves .tu-name) { text-align: right; }
+.mt-about { display: flex; grid-column: 1 / -1; column-gap: 10px; min-width: 0; }
+.mt-about > :not(.tu-name) { flex: none; }
+.mt-about > .mt-due { margin-inline-start: auto; }
+.mt-short { display: none; }
+@container (max-width: 350px) {
+  .mt-long { display: none; }
+  .mt-short { display: inline; }
+}
+
+.mt-quote { width: fit-content; max-width: 100%; overflow-wrap: anywhere; }
+.mt-quote > q { margin-inline-end: 4px; quotes: '“' '”'; }
+.mt-quote > q:dir(rtl) { quotes: '”' '”'; }
+.mt-facts { display: grid; gap: 6px; }
+.mt-facts > div { display: grid; grid-template-columns: 5.6em minmax(0, 1fr); }
+.mt-facts dd { overflow-wrap: anywhere; }
+.mt-moves { display: grid; grid-template-columns: fit-content(60%) auto; justify-content: start; gap: 4px 12px; }
+.mt-moves > li { display: contents; }
+.mt-moves .tu-link { grid-column: 1 / -1; }
+/* Links are higher than their line on a phone, and one must not lie on the other. */
+.mt-acts { display: flex; flex-wrap: wrap; align-items: center; gap: max(6px, calc(var(--tap, 24px) / 2 - 9px)) 14px; padding-top: 2px; }
+.mt-acts > .tu-btn + .tu-btn { margin-inline-start: -6px; }
+.mt-more { display: flex; flex: 1 0 auto; justify-content: space-between; gap: 14px; }
+
+.mt-gone { display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; gap: 4px; min-height: 43px; }
+.mt-all { justify-self: start; margin-block: -4px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .mt-inside, .mt-gone { animation: tu-fade 240ms var(--tu-ease); }
+}

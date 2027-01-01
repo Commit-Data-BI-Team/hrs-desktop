@@ -71,7 +71,7 @@ async function startTray(startup: Startup, verify: (tray: Tray) => Promise<void>
   try {
     const page = await app.firstWindow()
     await page.waitForLoadState('domcontentloaded')
-    await expect(page.getByRole('tab', { name: 'My month', exact: true })).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByRole('tab', { name: 'Log', exact: true })).toBeVisible({ timeout: 30_000 })
     await page.evaluate(() => window.hrs.setTrayPinned(true))
     const browserWindow = await app.browserWindow(page)
     await browserWindow.evaluate(current => {
@@ -253,7 +253,7 @@ test('a slow successful session check never shows the tray login prompt', () =>
     await page.waitForTimeout(1_000)
     await release('checkSession')
 
-    await expect(page.getByRole('tab', { name: 'My month', exact: true })).toBeVisible()
+    await expect(page.getByRole('tab', { name: 'Log', exact: true })).toBeVisible()
     expect(await seen()).toEqual([])
     expect((await mock()).calls.autoLogin).toBe(0)
   }))
@@ -270,7 +270,7 @@ test('auto-login after late credentials shows the DUO wait without login control
 
       // The DUO push is approved: auto-login resolves and the recheck succeeds.
       await release('autoLogin')
-      await expect(page.getByRole('tab', { name: 'My month', exact: true })).toBeVisible()
+      await expect(page.getByRole('tab', { name: 'Log', exact: true })).toBeVisible()
       await expect(page.getByText(DUO_WAITING, { exact: true })).toBeHidden()
       expect(await seen()).toEqual([])
       expect((await mock()).calls.autoLogin).toBe(1)
@@ -321,7 +321,7 @@ for (const [end, says] of [
       expect((await mock()).calls.autoLogin).toBe(1)
       await expect(page.getByText(says, { exact: true })).toBeVisible()
       await press.click()
-      await expect(page.getByRole('tab', { name: 'My month', exact: true })).toBeVisible()
+      await expect(page.getByRole('tab', { name: 'Log', exact: true })).toBeVisible()
       expect((await mock()).calls.autoLogin).toBe(2)
     }))
 }
@@ -339,7 +339,7 @@ test('a refused saved password is not sent again: the button opens the HRS windo
     expect((await mock()).calls.autoLogin).toBe(1)
     await expect(page.getByText('HRS did not accept the saved sign-in.', { exact: true })).toBeVisible()
     await release('autoLogin')
-    await expect(page.getByRole('tab', { name: 'My month', exact: true })).toBeVisible()
+    await expect(page.getByRole('tab', { name: 'Log', exact: true })).toBeVisible()
     expect((await mock()).calls.autoLogin).toBe(1)
   }))
 
@@ -347,7 +347,7 @@ test('a sign-in page of HRS that does not answer is asked again every minute, be
   startTray({ checks: ['approved'], savedLogin: true, ends: ['away', 'away'], shortMinute: true }, async ({ page, mock }) => {
     await expect(page.getByText('HRS does not answer.', { exact: true })).toBeVisible()
     await expect(button(page, RETRY)).toBeVisible()
-    await expect(page.getByRole('tab', { name: 'My month', exact: true })).toBeVisible()
+    await expect(page.getByRole('tab', { name: 'Log', exact: true })).toBeVisible()
     expect((await mock()).calls.autoLogin).toBe(3)
   }))
 
@@ -356,14 +356,14 @@ test('while nobody is at the computer the screen speaks of no phone, and it sign
     await expect(page.getByText(SIGN_IN, { exact: true })).toBeVisible()
     await expect(button(page, LOGIN)).toBeVisible()
     await expect(page.getByText(/phone/)).toHaveCount(0)
-    await expect(page.getByRole('tab', { name: 'My month', exact: true })).toBeVisible()
+    await expect(page.getByRole('tab', { name: 'Log', exact: true })).toBeVisible()
     expect(await mock()).toMatchObject({ byHand: 0, calls: { autoLogin: 3 } })
   }))
 
 test('the button signs in, also on a computer that still calls itself locked', () =>
   startTray({ checks: ['approved'], savedLogin: true, locked: true }, async ({ page, mock }) => {
     await button(page, LOGIN).click()
-    await expect(page.getByRole('tab', { name: 'My month', exact: true })).toBeVisible()
+    await expect(page.getByRole('tab', { name: 'Log', exact: true })).toBeVisible()
     expect(await mock()).toMatchObject({ byHand: 0, calls: { autoLogin: 2 } })
   }))
 
@@ -373,12 +373,12 @@ test('while the window of HRS is open for typing the button brings it to the fro
     await expect.poll(async () => (await mock()).byHand).toBe(1)
     await expect(button(page, LOGIN)).toBeVisible()
     await release('autoLogin')
-    await expect(page.getByRole('tab', { name: 'My month', exact: true })).toBeVisible()
+    await expect(page.getByRole('tab', { name: 'Log', exact: true })).toBeVisible()
   }))
 
 test('a sign-in that HRS ends while the window is closed sends nothing to the phone until somebody opens it', () =>
   startTray({ checks: ['approved'], savedLogin: true, shortMinute: true }, async ({ page, mock, release, signOut, hide, open }) => {
-    await expect(page.getByRole('tab', { name: 'My month', exact: true })).toBeVisible()
+    await expect(page.getByRole('tab', { name: 'Log', exact: true })).toBeVisible()
     await hide()
     await signOut()
     await button(page, 'Next month').click()
@@ -396,7 +396,7 @@ test('a sign-in that HRS ends while the window is closed sends nothing to the ph
     await page.waitForTimeout(1_000)
     expect((await mock()).calls.autoLogin).toBe(2)
     await release('autoLogin')
-    await expect(page.getByRole('tab', { name: 'My month', exact: true })).toBeVisible()
+    await expect(page.getByRole('tab', { name: 'Log', exact: true })).toBeVisible()
   }))
 
 test('opening the window sends no second request after one that nobody approved', () =>
@@ -413,7 +413,7 @@ test('without a saved password HRS is asked again every minute too, and no windo
   startTray({ checks: ['network', 'network', 'network', 'network', 'network', true], savedLogin: false, shortMinute: true }, async ({ page, mock }) => {
     await expect(page.getByText('HRS does not answer.', { exact: true })).toBeVisible({ timeout: 20_000 })
     await expect(page.getByText('Trying again every minute.', { exact: true })).toBeVisible()
-    await expect(page.getByRole('tab', { name: 'My month', exact: true })).toBeVisible()
+    await expect(page.getByRole('tab', { name: 'Log', exact: true })).toBeVisible()
     expect(await mock()).toMatchObject({ windows: 0, byHand: 0, calls: { autoLogin: 0 } })
   }))
 
@@ -476,7 +476,7 @@ for (const [still, windows] of [[true, 0], [false, 1]] as const) {
     startTray({ checks: ['network', 'network', 'network', still], savedLogin: false }, async ({ page, mock }) => {
       await expect(button(page, RETRY)).toBeVisible({ timeout: 20_000 })
       await button(page, RETRY).click()
-      await expect(still ? page.getByRole('tab', { name: 'My month', exact: true }) : button(page, LOGIN)).toBeVisible()
+      await expect(still ? page.getByRole('tab', { name: 'Log', exact: true }) : button(page, LOGIN)).toBeVisible()
       await expect.poll(async () => (await mock()).windows).toBe(windows)
     }))
 }
@@ -487,7 +487,7 @@ test('an expired session without a saved password offers login and reset', () =>
     await expect(button(page, LOGIN)).toBeVisible()
     await expect(button(page, RESET)).toBeVisible()
     await expect(button(page, RETRY)).toBeHidden()
-    await expect(page.getByRole('tab', { name: 'My month', exact: true })).toBeHidden()
+    await expect(page.getByRole('tab', { name: 'Log', exact: true })).toBeHidden()
     // Also proves the probe sees this UI when it does render.
     expect(await seen()).toEqual(expect.arrayContaining([SIGN_IN, LOGIN, RESET]))
     expect((await mock()).calls.autoLogin).toBe(0)
@@ -570,14 +570,14 @@ test('title, close and pin stay at their places from the start to the month, and
     expect(await places()).toEqual(start)
     expect(await covered()).toBe(false)
     await release('autoLogin')
-    await expect(page.getByRole('tab', { name: 'My month', exact: true })).toBeVisible()
+    await expect(page.getByRole('tab', { name: 'Log', exact: true })).toBeVisible()
     expect(await places()).toEqual(start)
   }))
 
 test('transient network errors recover on retry without a login prompt', () =>
   startTray({ checks: ['network', 'network', true], savedLogin: true }, async ({ page, mock, seen }) => {
     // Two failed checks, each retried after 1200ms, then a successful third.
-    await expect(page.getByRole('tab', { name: 'My month', exact: true })).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByRole('tab', { name: 'Log', exact: true })).toBeVisible({ timeout: 20_000 })
     expect(await seen()).toEqual([])
     expect((await mock()).calls.autoLogin).toBe(0)
   }))
@@ -590,7 +590,7 @@ test('a lasting outage ends on Try again, never on login controls', () =>
     await expect(button(page, RETRY)).toBeVisible()
     await expect(button(page, LOGIN)).toBeHidden()
     await expect(button(page, RESET)).toBeHidden()
-    await expect(page.getByRole('tab', { name: 'My month', exact: true })).toBeHidden()
+    await expect(page.getByRole('tab', { name: 'Log', exact: true })).toBeHidden()
     await expect(page.getByText('HRS does not answer.', { exact: true })).toBeVisible()
     expect(await seen()).toEqual([])
     expect((await mock()).calls.autoLogin).toBe(0)
@@ -598,7 +598,7 @@ test('a lasting outage ends on Try again, never on login controls', () =>
 
 test('a sign-in that HRS ends while the app runs is renewed at once, in plain words', () =>
   startTray({ checks: ['approved'], savedLogin: true }, async ({ page, mock, release, signOut }) => {
-    await expect(page.getByRole('tab', { name: 'My month', exact: true })).toBeVisible()
+    await expect(page.getByRole('tab', { name: 'Log', exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Open Smart Log' }).click()
     await page.getByLabel('Describe work').fill('a sentence that is not finished')
     await signOut()
@@ -647,7 +647,7 @@ test('a change that HRS refused with an ended sign-in is told on Log, not lost w
 
 test('somebody else who signs in to HRS does not see the Supabase account of the person before', () =>
   startTray({ checks: ['approved'], savedLogin: true, thenSomebodyElse: true }, async ({ page, release, signOut }) => {
-    const team = page.getByRole('button', { name: /^Team data/ })
+    const team = page.getByRole('button', { name: /^Supabase/ })
     const access = async () => {
       await page.getByRole('tab', { name: 'Settings', exact: true }).click()
       await team.click()
@@ -659,7 +659,7 @@ test('somebody else who signs in to HRS does not see the Supabase account of the
     await page.getByRole('button', { name: 'Next month', exact: true }).click()
     await expect(page.getByText(DUO_WAITING, { exact: true })).toBeVisible()
     await release('autoLogin')
-    await expect(page.getByRole('tab', { name: 'My month', exact: true })).toBeVisible()
+    await expect(page.getByRole('tab', { name: 'Log', exact: true })).toBeVisible()
     await access()
     await expect(team).toContainText('Belongs to somebody else')
     await expect(page.getByLabel('Supabase e-mail', { exact: true })).toBeVisible()

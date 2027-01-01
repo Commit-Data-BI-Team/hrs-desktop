@@ -159,8 +159,11 @@ const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/
 const minutes = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5))
 const clock = (total: number) => String(Math.floor(total / 60)).padStart(2, '0') + ':' + String(total % 60).padStart(2, '0')
 
+/** HRS writes the midnight at which a report ends as 00:00. */
 export function lengthOf(from: string, to: string) {
-  return TIME.test(from) && TIME.test(to) && minutes(to) > minutes(from) ? clock(minutes(to) - minutes(from)) : null
+  if (!TIME.test(from) || !TIME.test(to)) return null
+  const length = (minutes(to) || 1440) - minutes(from)
+  return length > 0 && length < 1440 ? clock(length) : null
 }
 /** A length for people: 4:30 and not 04:30, which is a time of day. */
 export const shortLength = (length: string) => length.replace(/^0(?=\d:)/, '')
@@ -183,7 +186,7 @@ export function exactForm(row: ReportRow, { from, to, minutes: length, comment }
   const end = length && TIME.test(start) ? minutes(start) + length : 0
   // A length alone names no hour, so it ends at six and begins earlier.
   const back = !from && !to && end > CLOSE && !evening(now.to) ? bySix(length) : null
-  return { ...now, from: start, to: to || (end ? end < 1440 ? clock(end) : '' : now.to), ...back }
+  return { ...now, from: start, to: to || (end ? end < 1440 ? clock(end) : end > 1440 ? '' : now.to === '00:00' ? now.to : '23:59' : now.to), ...back }
 }
 /**
  * What a change in words made of these times. named: the words say the hours. Otherwise a report that would go on after six ends there and
@@ -191,14 +194,14 @@ export function exactForm(row: ReportRow, { from, to, minutes: length, comment }
  */
 export function retimed(was: { from: string; to: string }, now: { from: string; to: string }, named: boolean): { from: string; to: string; chosen: boolean } {
   const { from, to } = now, chosen = !named && !!lengthOf(from, to) && (from !== was.from || to !== was.to)
-  const back = chosen && evening(to) && !evening(was.to) ? bySix(minutes(to) - minutes(from)) : null
+  const back = chosen && evening(to) && !evening(was.to) ? bySix((minutes(to) || 1440) - minutes(from)) : null
   return { from, to, ...back, chosen }
 }
 /** The other reports of this day. */
 const beside = (rows: ReportRow[], index: number) => rows.flatMap((row, i): Span[] => i !== index && row.from && row.to ? [[minutes(row.from), minutes(row.to) || 1440, row.taskId]] : [])
 /** Hours that the app chose leave the other reports of this HRS task alone as long as the day has a place for that. The nearest one is taken. */
 export function apart<T extends { from: string; to: string }>(times: T, rows: ReportRow[], index: number, taskId: number): T {
-  const from = minutes(times.from), to = minutes(times.to), start = from >= OPEN && to <= CLOSE ? better([from, to, taskId], beside(rows, index), true) : undefined
+  const from = minutes(times.from), to = minutes(times.to) || 1440, start = from >= OPEN && to <= CLOSE ? better([from, to, taskId], beside(rows, index), true) : undefined
   return start === undefined ? times : { ...times, from: clock(start), to: clock(start + to - from) }
 }
 const oneLine = (comment: string) => shownComment(comment).replace(/\s+/g, ' ').trim()
@@ -236,14 +239,14 @@ export function checkEdit(date: string, rows: ReportRow[], index: number, form: 
   try {
     const after = editedDay(rows, new Map([[index, change]]))
     try { assertValidDay(after, rows) } catch (error) {
-      if (!chosen || inTheWay([minutes(form.from), minutes(form.to), task?.taskId ?? row.taskId], beside(rows, index))) throw error
+      if (!chosen || inTheWay([minutes(form.from), minutes(form.to) || 1440, task?.taskId ?? row.taskId], beside(rows, index))) throw error
       assertValidDay(after, rows, true)
       change.overlap = true
     }
     assertDurationChanges(rows, after)
   } catch (error) {
     const taskId = task?.taskId ?? row.taskId
-    const clash = !only && others.find(r => r.taskId === taskId && r.from && r.to && form.from < r.to && r.from < form.to)
+    const clash = !only && others.find(r => r.taskId === taskId && r.from && r.to && minutes(form.from) < (minutes(r.to) || 1440) && minutes(r.from) < (minutes(form.to) || 1440))
     return clash ? stop(`This time overlaps another report of the same HRS task (${clash.from}–${clash.to}).`, 'from')
       : stop(error instanceof Error ? error.message : String(error))
   }

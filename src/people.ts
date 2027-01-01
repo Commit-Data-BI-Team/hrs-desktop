@@ -27,9 +27,9 @@ export const samePerson = (was: SignIn, now: SignIn, person: Person) => was.sess
 
 /** Who noted what waits here longer than a sign-in: the mark of HRS, and the saved user with whom the app signs in by itself. */
 export type Author = { mark: string; user: string }
-/** `owner`: the account of the team data, or without one the sign-in at HRS. `jira`: the account that has to do it, '' when Jira has nothing to do. */
+/** `owner`: the account of Supabase, or without one the sign-in at HRS. `jira`: the account that has to do it, '' when Jira has nothing to do. */
 type Waiting = { owner: string; by?: Author; jira: string }
-/** `profile`: the account of the team data. `jira`: the one that is connected, `foreign` when somebody else connected it. '' for none. */
+/** `profile`: the account of Supabase. `jira`: the one that is connected, `foreign` when somebody else connected it. '' for none. */
 type Here = Author & { session: string; profile: string; jira: string; foreign: boolean }
 
 /** Whether a change that waits for Jira is of whoever is here now. 'maybe': nobody can tell who noted it. Only its Jira account can do

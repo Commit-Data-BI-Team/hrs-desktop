@@ -282,18 +282,19 @@ test('what waits is no matter of Settings: nothing is listed, nothing asks for a
   await page.waitForTimeout(2000)
   expect(await tries()).toBeLessThan(DAYS.length)
   expect(await sentDays(screen)).toEqual([])
+  // Jira gets no report that HRS does not have. That is said on Log, and it is no question either.
+  await tab(page, 'Log').click()
+  await expect(page.getByText('Jira VDA-147 did not get the hours for Thu 17 Dec, because this report was changed in HRS since. Look there yourself.')).toBeVisible()
 
   await set({ away: '' })
   await page.reload()
   const sent = async () => (await sentDays(screen)).map(day => [day.startDate, day.endDate, ...day.coveredDates].join(' ')).sort()
   await expect.poll(sent, { timeout: 30_000 }).toEqual(DAYS.map(date => [date, date, date].join(' ')))
-  // Every day once, and nothing of it is left. Jira gets no report that HRS does not have. That is said once on Log, and it is no question either.
+  // Every day once, and nothing of it is left.
   await page.waitForTimeout(1500)
   expect(await sent()).toHaveLength(DAYS.length)
   expect(await page.evaluate(() => window.hrs.getPendingReportSyncMonths())).toEqual([])
   expect(await kept()).toBe(0)
-  await tab(page, 'Log').click()
-  await expect(page.getByText('Jira VDA-147 did not get the hours for Thu 17 Dec, because this report was changed in HRS since. Look there yourself.')).toBeVisible()
   await settings(page)
   await expect(needsYou(page)).toHaveCount(0)
 }, {
